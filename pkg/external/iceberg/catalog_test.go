@@ -92,6 +92,18 @@ func TestRESTCatalogClassifiesFailures(t *testing.T) {
 	require.True(t, errors.Is(err, ErrInvalidMetadata))
 }
 
+func TestPruneTasksRemovesImpossibleFiles(t *testing.T) {
+	tasks := []ScanTask{
+		{SnapshotID: "7", Manifest: "a", DataFiles: []string{"region=us/file.parquet"}},
+		{SnapshotID: "7", Manifest: "b", DataFiles: []string{"region=eu/file.parquet"}},
+	}
+	pruned := PruneTasks(tasks, func(task ScanTask) bool {
+		return len(task.DataFiles) > 0 && task.DataFiles[0] == "region=us/file.parquet"
+	})
+	require.Len(t, pruned, 1)
+	require.Equal(t, "a", pruned[0].Manifest)
+}
+
 type fakeCatalog struct{ metadata TableMetadata }
 
 func (f fakeCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
