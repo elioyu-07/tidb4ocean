@@ -86,6 +86,7 @@ var identityProviders sync.Map // map[string]TableProvider
 type ScanMetrics struct {
 	SnapshotID    int64
 	SelectedFiles int64
+	PrunedFiles   int64
 	ReadFiles     int64
 	Rows          int64
 	Bytes         int64

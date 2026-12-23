@@ -79,6 +79,33 @@ func TestProviderPlansDeterministicManifestTasksForFixedSnapshot(t *testing.T) {
 	require.Equal(t, int64(7), metrics.SnapshotID)
 }
 
+func TestProviderPrunesManifestTasksBeforeReader(t *testing.T) {
+	provider := &Provider{
+		Namespace: "analytics", Table: "orders",
+		Catalog: fakeCatalog{metadata: TableMetadata{
+			CurrentSchemaID: 0,
+			Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+			CurrentSnapshot: 7,
+			Snapshots:       []Snapshot{{SnapshotID: 7, ManifestList: "manifest-list-7"}},
+			ManifestLists:   map[int64]string{7: "manifest-list-7"},
+		}},
+		Manifests: JSONManifestLoader{Load: func(_ context.Context, path string) ([]string, error) {
+			if path == "manifest-list-7" {
+				return []string{"manifest-a", "manifest-b"}, nil
+			}
+			return []string{"file-" + path + ".parquet"}, nil
+		}},
+		Prune: func(task ScanTask) bool { return task.Manifest == "manifest-a" },
+	}
+	result, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	reader := result.(*reader)
+	require.Len(t, reader.Tasks(), 1)
+	metrics := reader.ScanMetrics()
+	require.Equal(t, int64(1), metrics.SelectedFiles)
+	require.Equal(t, int64(1), metrics.PrunedFiles)
+}
+
 func TestRESTCatalogClassifiesFailures(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()

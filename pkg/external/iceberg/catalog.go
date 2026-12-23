@@ -118,6 +118,7 @@ type Provider struct {
 	Namespace string
 	Table     string
 	Manifests ManifestLoader
+	Prune     func(ScanTask) bool
 }
 
 // CatalogLoader is the narrow seam used by Provider and deterministic tests.
@@ -179,7 +180,16 @@ func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.
 			return nil, err
 		}
 	}
-	return &reader{tasks: tasks, snapshotID: metadata.CurrentSnapshot}, nil
+	allTasks := tasks
+	tasks = PruneTasks(tasks, p.Prune)
+	prunedFiles := int64(0)
+	for _, task := range allTasks {
+		prunedFiles += int64(len(task.DataFiles))
+	}
+	for _, task := range tasks {
+		prunedFiles -= int64(len(task.DataFiles))
+	}
+	return &reader{tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles}, nil
 }
 
 // ScanTask is deterministic work derived from one fixed snapshot.
@@ -219,9 +229,10 @@ func (l JSONManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 }
 
 type reader struct {
-	tasks      []ScanTask
-	snapshotID int64
-	opened     bool
+	tasks       []ScanTask
+	snapshotID  int64
+	prunedFiles int64
+	opened      bool
 }
 
 func (r *reader) Open(context.Context) error { r.opened = true; return nil }
@@ -243,7 +254,7 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 	for _, task := range r.tasks {
 		selected += int64(len(task.DataFiles))
 	}
-	return external.ScanMetrics{SnapshotID: r.snapshotID, SelectedFiles: selected}
+	return external.ScanMetrics{SnapshotID: r.snapshotID, SelectedFiles: selected, PrunedFiles: r.prunedFiles}
 }
 
 func mapType(icebergType string) (*types.FieldType, error) {

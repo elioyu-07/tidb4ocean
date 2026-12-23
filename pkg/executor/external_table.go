@@ -156,6 +156,7 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		sourceMetrics := provider.ScanMetrics()
 		metrics.SnapshotID = sourceMetrics.SnapshotID
 		metrics.SelectedFiles = sourceMetrics.SelectedFiles
+		metrics.PrunedFiles = sourceMetrics.PrunedFiles
 		metrics.ReadFiles = sourceMetrics.ReadFiles
 	}
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
