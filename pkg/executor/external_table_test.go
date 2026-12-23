@@ -65,6 +65,12 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	tk.MustQuery("SELECT id FROM orders ORDER BY id").Check(testkit.Rows("1", "2"))
 	tk.MustQuery("SELECT amount FROM orders WHERE id = 2").Check(testkit.Rows("20"))
 	tk.MustQuery("SELECT id, amount FROM orders WHERE id = 2").Check(testkit.Rows("2 20"))
+	tk.MustQuery("SELECT id + 1 FROM orders ORDER BY id").Check(testkit.Rows("2", "3"))
+	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
+	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
+	require.Equal(t, "root", explain[0][2])
+	tk.MustQuery("SELECT id FROM orders LIMIT 1").Check(testkit.Rows("1"))
+	tk.MustQuery("SELECT id FROM orders ORDER BY id LIMIT 1").Check(testkit.Rows("1"))
 
 	// Turning the optional Lake Capability off does not alter a representative
 	// Native Table query.

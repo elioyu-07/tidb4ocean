@@ -63,6 +63,43 @@ func attachPlan2Task(p base.PhysicalPlan, t base.Task) base.Task {
 	return t
 }
 
+// copTaskContainsExternalTable reports whether a cop task reads an External
+// Table. External readers execute in TiDB and do not participate in the
+// coprocessor pushdown protocol, so operators above them must remain in the
+// root task.
+func copTaskContainsExternalTable(cop *CopTask) bool {
+	if cop == nil {
+		return false
+	}
+	var containsExternal func(base.PhysicalPlan) bool
+	containsExternal = func(plan base.PhysicalPlan) bool {
+		if plan == nil {
+			return false
+		}
+		if ts, ok := plan.(*PhysicalTableScan); ok {
+			return ts.Table != nil && ts.Table.IsExternal
+		}
+		if is, ok := plan.(*PhysicalIndexScan); ok {
+			return is.Table != nil && is.Table.IsExternal
+		}
+		for _, child := range plan.Children() {
+			if containsExternal(child) {
+				return true
+			}
+		}
+		return false
+	}
+	if containsExternal(cop.tablePlan) || containsExternal(cop.indexPlan) {
+		return true
+	}
+	for _, plan := range cop.idxMergePartPlans {
+		if containsExternal(plan) {
+			return true
+		}
+	}
+	return false
+}
+
 // finishIndexPlan means we no longer add plan to index plan, and compute the network cost for it.
 func (t *CopTask) finishIndexPlan() {
 	if t.indexPlanFinished {
@@ -638,6 +675,13 @@ func (p *PhysicalLimit) Attach2Task(tasks ...base.Task) base.Task {
 
 	sunk := false
 	if cop, ok := t.(*CopTask); ok {
+		if copTaskContainsExternalTable(cop) {
+			t = cop.ConvertToRootTask(p.SCtx())
+			if len(p.GetPartitionBy()) > 0 {
+				return t
+			}
+			return attachPlan2Task(p, t)
+		}
 		suspendLimitAboveTablePlan := func() {
 			newCount := p.Offset + p.Count
 			childProfile := cop.tablePlan.StatsInfo()
@@ -1045,6 +1089,13 @@ func (p *PhysicalTopN) pushLimitDownToTiDBCop(copTsk *CopTask) (base.Task, bool)
 func (p *PhysicalTopN) Attach2Task(tasks ...base.Task) base.Task {
 	t := tasks[0].Copy()
 	if copTask, ok := t.(*CopTask); ok {
+		if copTaskContainsExternalTable(copTask) {
+			t = copTask.ConvertToRootTask(p.SCtx())
+			if len(p.GetPartitionBy()) > 0 {
+				return t
+			}
+			return attachPlan2Task(p, t)
+		}
 		if copTask.partialOrderMatchResult != nil && copTask.partialOrderMatchResult.Matched {
 			return handlePartialOrderTopN(p, copTask)
 		}
@@ -1221,6 +1272,10 @@ func (p *PhysicalExpand) Attach2Task(tasks ...base.Task) base.Task {
 func (p *PhysicalProjection) Attach2Task(tasks ...base.Task) base.Task {
 	t := tasks[0].Copy()
 	if cop, ok := t.(*CopTask); ok {
+		if copTaskContainsExternalTable(cop) {
+			t = cop.ConvertToRootTask(p.SCtx())
+			return attachPlan2Task(p, t)
+		}
 		if (len(cop.rootTaskConds) == 0 && len(cop.idxMergePartPlans) == 0) && expression.CanExprsPushDown(util.GetPushDownCtx(p.SCtx()), p.Exprs, cop.getStoreType()) {
 			copTask := attachPlan2Task(p, cop)
 			return copTask
@@ -1943,6 +1998,11 @@ func computePartialCursorOffset(name string) int {
 func (p *PhysicalStreamAgg) Attach2Task(tasks ...base.Task) base.Task {
 	t := tasks[0].Copy()
 	if cop, ok := t.(*CopTask); ok {
+		if copTaskContainsExternalTable(cop) {
+			t = cop.ConvertToRootTask(p.SCtx())
+			attachPlan2Task(p, t)
+			return t
+		}
 		// We should not push agg down across
 		//  1. double read, since the data of second read is ordered by handle instead of index. The `extraHandleCol` is added
 		//     if the double read needs to keep order. So we just use it to decided
@@ -2459,6 +2519,11 @@ func (p *PhysicalHashAgg) attach2TaskForMpp(tasks ...base.Task) base.Task {
 func (p *PhysicalHashAgg) Attach2Task(tasks ...base.Task) base.Task {
 	t := tasks[0].Copy()
 	if cop, ok := t.(*CopTask); ok {
+		if copTaskContainsExternalTable(cop) {
+			t = cop.ConvertToRootTask(p.SCtx())
+			attachPlan2Task(p, t)
+			return t
+		}
 		if len(cop.rootTaskConds) == 0 && len(cop.idxMergePartPlans) == 0 {
 			copTaskType := cop.getStoreType()
 			partialAgg, finalAgg := p.newPartialAggregate(copTaskType, false)
