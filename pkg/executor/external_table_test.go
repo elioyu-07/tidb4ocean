@@ -7,7 +7,9 @@ package executor_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/external"
@@ -19,6 +21,32 @@ import (
 	"github.com/pingcap/tidb/pkg/util/sqlexec"
 	"github.com/stretchr/testify/require"
 )
+
+type cancelProvider struct{ reader *cancelReader }
+
+func (p cancelProvider) NewReader(context.Context, *metamodel.TableInfo) (external.BatchReader, error) {
+	return p.reader, nil
+}
+
+type cancelReader struct {
+	started chan struct{}
+	closed  atomic.Bool
+}
+
+func (r *cancelReader) Open(context.Context) error {
+	close(r.started)
+	return nil
+}
+
+func (r *cancelReader) Next(ctx context.Context) (external.ExternalBatch, error) {
+	<-ctx.Done()
+	return external.ExternalBatch{}, ctx.Err()
+}
+
+func (r *cancelReader) Close() error {
+	r.closed.Store(true)
+	return nil
+}
 
 func TestMockExternalTableEndToEnd(t *testing.T) {
 	store := testkit.CreateMockStore(t)
@@ -101,4 +129,40 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	external.UnregisterProvider(tableInfo.Meta().ID)
 	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "external table provider is not registered")
+}
+
+func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-cancel"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-cancel", Secret: "secret"}))
+	tk.MustExec("use test")
+	tk.MustExec("CREATE EXTERNAL TABLE cancel_orders (id INT) WITH (connector='mock', catalog_profile='catalog-cancel', namespace='analytics', table='cancel_orders', credential_profile='credential-cancel')")
+	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
+		context.Background(), model.NewCIStr("test"), model.NewCIStr("cancel_orders"),
+	)
+	require.NoError(t, err)
+	reader := &cancelReader{started: make(chan struct{})}
+	external.RegisterProvider(tableInfo.Meta().ID, cancelProvider{reader: reader})
+	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
+
+	rs, err := tk.Exec("SELECT id FROM cancel_orders")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- rs.Next(ctx, rs.NewChunk(nil))
+	}()
+	select {
+	case <-reader.started:
+	case <-time.After(time.Second):
+		t.Fatal("external reader did not open")
+	}
+	cancel()
+	require.ErrorIs(t, <-errCh, context.Canceled)
+	require.True(t, reader.closed.Load())
+	require.NoError(t, rs.Close())
 }
