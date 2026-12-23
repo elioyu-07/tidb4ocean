@@ -62,7 +62,24 @@ type TableProvider interface {
 	NewReader(context.Context, *model.TableInfo) (BatchReader, error)
 }
 
-var providers sync.Map // map[int64]TableProvider
+// ExternalIdentity names a Catalog table without embedding endpoint or secret
+// values in SQL or TableInfo.
+type ExternalIdentity struct {
+	Connector         string
+	CatalogProfile    string
+	Namespace         string
+	Table             string
+	CredentialProfile string
+}
+
+// SchemaProvider is implemented by providers whose Catalog schema is
+// authoritative during registration.
+type SchemaProvider interface {
+	Schema(context.Context, ExternalIdentity) ([]*model.ColumnInfo, error)
+}
+
+var providers sync.Map         // map[int64]TableProvider
+var identityProviders sync.Map // map[string]TableProvider
 
 // RegisterProvider installs a provider for a table ID. It is intentionally
 // process-local for the first mock vertical slice.
@@ -73,6 +90,29 @@ func RegisterProvider(tableID int64, provider TableProvider) {
 // UnregisterProvider removes a process-local provider.
 func UnregisterProvider(tableID int64) {
 	providers.Delete(tableID)
+}
+
+// RegisterIdentityProvider installs a provider before SQL registration, so
+// CREATE EXTERNAL TABLE can load an authoritative Catalog schema.
+func RegisterIdentityProvider(identity ExternalIdentity, provider TableProvider) {
+	identityProviders.Store(identityKey(identity), provider)
+}
+
+// ResolveSchema loads a Catalog schema through the registered provider.
+func ResolveSchema(ctx context.Context, identity ExternalIdentity) ([]*model.ColumnInfo, error) {
+	value, ok := identityProviders.Load(identityKey(identity))
+	if !ok {
+		return nil, fmt.Errorf("%w: external identity %s", ErrProviderNotRegistered, identityKey(identity))
+	}
+	provider, ok := value.(SchemaProvider)
+	if !ok {
+		return nil, errors.New("external table provider does not expose a schema")
+	}
+	return provider.Schema(ctx, identity)
+}
+
+func identityKey(identity ExternalIdentity) string {
+	return identity.Connector + "\x00" + identity.CatalogProfile + "\x00" + identity.Namespace + "\x00" + identity.Table + "\x00" + identity.CredentialProfile
 }
 
 // NewReader resolves the registered provider and creates a reader for a
@@ -93,7 +133,8 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 
 // MockProvider is a deterministic provider for SQL integration tests.
 type MockProvider struct {
-	Batches []ExternalBatch
+	Batches       []ExternalBatch
+	SchemaColumns []*model.ColumnInfo
 }
 
 // NewReader implements TableProvider.
@@ -102,6 +143,11 @@ func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader,
 	// cannot change which batches an in-flight query observes.
 	batches := append([]ExternalBatch(nil), p.Batches...)
 	return &mockBatchReader{batches: batches}, nil
+}
+
+// Schema implements SchemaProvider for registration tests.
+func (p MockProvider) Schema(context.Context, ExternalIdentity) ([]*model.ColumnInfo, error) {
+	return p.SchemaColumns, nil
 }
 
 type mockBatchReader struct {

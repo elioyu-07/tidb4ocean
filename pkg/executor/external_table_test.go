@@ -11,7 +11,9 @@ import (
 
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/external"
+	metamodel "github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/testkit"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -25,6 +27,17 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-test"}))
 	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-test", Secret: "secret"}))
 	tk.MustExec("use test")
+	identity := external.ExternalIdentity{Connector: "mock", CatalogProfile: "catalog-test", Namespace: "analytics", Table: "catalog_orders", CredentialProfile: "credential-test"}
+	external.RegisterIdentityProvider(identity, external.MockProvider{SchemaColumns: []*metamodel.ColumnInfo{{
+		Name: model.NewCIStr("id"), Offset: 0, State: metamodel.StatePublic,
+		FieldType: *types.NewFieldType(mysql.TypeLonglong),
+	}, {Name: model.NewCIStr("amount"), Offset: 1, State: metamodel.StatePublic,
+		FieldType: *types.NewFieldType(mysql.TypeLonglong),
+	}}})
+	tk.MustExec("CREATE EXTERNAL TABLE catalog_orders WITH (connector='mock', catalog_profile='catalog-test', namespace='analytics', table='catalog_orders', credential_profile='credential-test')")
+	catalogInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(context.Background(), model.NewCIStr("test"), model.NewCIStr("catalog_orders"))
+	require.NoError(t, err)
+	require.Len(t, catalogInfo.Meta().Columns, 2)
 	tk.MustExec("CREATE EXTERNAL TABLE orders (id INT, amount INT) WITH (connector='mock', catalog_profile='catalog-test', namespace='analytics', table='orders', credential_profile='credential-test')")
 
 	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(

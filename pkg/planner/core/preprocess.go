@@ -993,7 +993,7 @@ func (p *preprocessor) checkCreateTableGrammar(stmt *ast.CreateTableStmt) {
 		// it like what CREATE VIEW does.
 		p.err = errors.New("'CREATE TABLE ... SELECT' is not implemented yet")
 		return
-	} else if len(stmt.Cols) == 0 && stmt.ReferTable == nil {
+	} else if len(stmt.Cols) == 0 && stmt.ReferTable == nil && !stmt.IsExternal {
 		p.err = dbterror.ErrTableMustHaveColumns
 		return
 	}

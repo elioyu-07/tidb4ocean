@@ -13,6 +13,8 @@ import (
 
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	pmodel "github.com/pingcap/tidb/pkg/parser/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
@@ -65,4 +67,19 @@ func TestValidateRegistrationResolvesNamedProfiles(t *testing.T) {
 		external.ValidateRegistration("iceberg", "missing", "analytics", "orders", "credential-test"),
 		external.ErrCatalogProfileNotFound,
 	)
+}
+
+func TestResolveSchemaThroughIdentityProvider(t *testing.T) {
+	identity := external.ExternalIdentity{
+		Connector: "mock", CatalogProfile: "catalog-test", Namespace: "analytics",
+		Table: "orders", CredentialProfile: "credential-test",
+	}
+	external.RegisterIdentityProvider(identity, external.MockProvider{SchemaColumns: []*model.ColumnInfo{{
+		Name: pmodel.NewCIStr("id"), Offset: 0, State: model.StatePublic,
+		FieldType: *types.NewFieldType(mysql.TypeLonglong),
+	}}})
+	columns, err := external.ResolveSchema(context.Background(), identity)
+	require.NoError(t, err)
+	require.Len(t, columns, 1)
+	require.Equal(t, "id", columns[0].Name.O)
 }

@@ -823,6 +823,22 @@ func BuildTableInfoWithStmt(ctx *metabuild.Context, s *ast.CreateTableStmt, dbCh
 		); err != nil {
 			return nil, errors.Trace(err)
 		}
+		if len(s.Cols) == 0 && s.ExternalConnector != "" {
+			columns, err := external.ResolveSchema(context.Background(), external.ExternalIdentity{
+				Connector:         s.ExternalConnector,
+				CatalogProfile:    s.ExternalCatalogProfile,
+				Namespace:         s.ExternalNamespace,
+				Table:             s.ExternalTableName,
+				CredentialProfile: s.ExternalCredentialProfile,
+			})
+			if err != nil {
+				return nil, errors.Trace(err)
+			}
+			if len(columns) == 0 {
+				return nil, errors.New("external Catalog schema is empty")
+			}
+			tbInfo.Columns = columns
+		}
 	}
 	if err = setTemporaryType(tbInfo, s); err != nil {
 		return nil, errors.Trace(err)
