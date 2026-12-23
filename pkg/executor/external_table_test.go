@@ -69,7 +69,9 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	// Turning the optional Lake Capability off does not alter a representative
 	// Native Table query.
 	tk.MustExec("CREATE TABLE native_orders (id INT PRIMARY KEY, amount INT)")
-	tk.MustExec("INSERT INTO native_orders VALUES (1, 100), (2, 200)")
+	tk.MustExec("INSERT INTO native_orders VALUES (1, 100), (2, 200), (3, 300)")
 	external.SetLakeCapabilityEnabled(false)
-	tk.MustQuery("SELECT id, amount FROM native_orders ORDER BY id").Check(testkit.Rows("1 100", "2 200"))
+	tk.MustQuery("SELECT id, amount FROM native_orders ORDER BY id").Check(testkit.Rows("1 100", "2 200", "3 300"))
+	external.SetLakeCapabilityEnabled(true)
+	tk.MustQuery("SELECT n.id, o.amount FROM native_orders n INNER JOIN orders o ON n.id = o.id ORDER BY n.id").Check(testkit.Rows("1 10", "2 20"))
 }
