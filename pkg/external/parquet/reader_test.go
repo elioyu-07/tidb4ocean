@@ -64,6 +64,13 @@ func TestReaderCancellationAndPermanentFailure(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestReadFooterClassifiesTransientRetryExhaustion(t *testing.T) {
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": []byte("ignored")}, transient: 3}
+	_, err := ReadFooter(context.Background(), store, "orders.parquet", 1)
+	require.ErrorIs(t, err, ErrObjectRead)
+	require.ErrorIs(t, err, ErrTransient)
+}
+
 type fakeDecoder struct{ batches []external.ExternalBatch }
 
 func (d fakeDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {

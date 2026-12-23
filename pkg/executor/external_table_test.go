@@ -16,6 +16,7 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/testkit"
 	"github.com/pingcap/tidb/pkg/types"
+	"github.com/pingcap/tidb/pkg/util/sqlexec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,6 +80,14 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "root", explain[0][2])
 	tk.MustQuery("SELECT id FROM orders LIMIT 1").Check(testkit.Rows("1"))
 	tk.MustQuery("SELECT id FROM orders ORDER BY id LIMIT 1").Check(testkit.Rows("1"))
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rs, err := tk.ExecWithContext(canceledCtx, "SELECT id FROM orders")
+	if err == nil {
+		_, err = sqlexec.DrainRecordSet(canceledCtx, rs, 1024)
+		_ = rs.Close()
+	}
+	require.ErrorIs(t, err, context.Canceled)
 	// Turning the optional Lake Capability off does not alter a representative
 	// Native Table query.
 	tk.MustExec("CREATE TABLE native_orders (id INT PRIMARY KEY, amount INT)")

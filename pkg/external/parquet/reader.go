@@ -43,7 +43,7 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 		if ctx.Err() != nil {
 			return Footer{}, ctx.Err()
 		}
-		return Footer{}, fmt.Errorf("%w: size %s: %v", ErrObjectRead, key, err)
+		return Footer{}, fmt.Errorf("%w: size %s: %w", ErrObjectRead, key, err)
 	}
 	if size < 8 {
 		return Footer{}, fmt.Errorf("%w: object %s is %d bytes", ErrInvalidFooter, key, size)
@@ -53,7 +53,7 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 		if ctx.Err() != nil {
 			return Footer{}, ctx.Err()
 		}
-		return Footer{}, fmt.Errorf("%w: footer %s: %v", ErrObjectRead, key, err)
+		return Footer{}, fmt.Errorf("%w: footer %s: %w", ErrObjectRead, key, err)
 	}
 	if len(tail) != 8 || string(tail[4:]) != "PAR1" {
 		return Footer{}, fmt.Errorf("%w: missing PAR1 magic for %s", ErrInvalidFooter, key)
@@ -70,7 +70,7 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 		if ctx.Err() != nil {
 			return Footer{}, ctx.Err()
 		}
-		return Footer{}, fmt.Errorf("%w: metadata %s: %v", ErrObjectRead, key, err)
+		return Footer{}, fmt.Errorf("%w: metadata %s: %w", ErrObjectRead, key, err)
 	}
 	if int64(len(metadata)) != metadataLen {
 		return Footer{}, fmt.Errorf("%w: short metadata for %s", ErrInvalidFooter, key)

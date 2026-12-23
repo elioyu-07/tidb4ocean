@@ -78,6 +78,10 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 
 // Next returns one chunk of mock External Source rows.
 func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) error {
+	if err := ctx.Err(); err != nil {
+		_ = e.Close()
+		return err
+	}
 	req.GrowAndReset(e.MaxChunkSize())
 	for req.NumRows() < e.MaxChunkSize() {
 		for e.rowIdx < len(e.rows) && req.NumRows() < e.MaxChunkSize() {
@@ -106,6 +110,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			break
 		}
 		if err != nil {
+			_ = e.Close()
 			return err
 		}
 		e.rows = append(e.rows[:0], batch.Rows...)
