@@ -1,0 +1,98 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package parquet
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/types"
+	"github.com/stretchr/testify/require"
+)
+
+func TestReadFooterUsesTailAndMetadataRanges(t *testing.T) {
+	object := make([]byte, 4+3+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:7], "meta")
+	binary.LittleEndian.PutUint32(object[7:11], 3)
+	copy(object[11:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	footer, err := ReadFooter(context.Background(), store, "orders.parquet", 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(4), footer.MetadataOffset)
+	require.Equal(t, []byte("meta"[:3]), footer.Metadata)
+	require.Equal(t, []rangeCall{{offset: 7, length: 8}, {offset: 4, length: 3}}, store.ranges)
+}
+
+func TestReaderRetriesTransientReadsAndHasDeterministicLifecycle(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}, transient: 1}
+	decoder := fakeDecoder{batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}}}
+	reader := NewReader(store, []string{"orders.parquet"}, []int{0}, decoder, 2)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), batch.Rows[0][0].GetInt64())
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, reader.Close())
+}
+
+func TestReaderCancellationAndPermanentFailure(t *testing.T) {
+	store := &memoryStore{objects: map[string][]byte{"bad": []byte("bad")}}
+	reader := NewReader(store, []string{"bad"}, nil, fakeDecoder{}, 1)
+	require.ErrorIs(t, reader.Open(context.Background()), ErrInvalidFooter)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := ReadFooter(ctx, store, "bad", 1)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+type fakeDecoder struct{ batches []external.ExternalBatch }
+
+func (d fakeDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
+	return d.batches, nil
+}
+
+type rangeCall struct{ offset, length int64 }
+type memoryStore struct {
+	objects   map[string][]byte
+	ranges    []rangeCall
+	transient int
+}
+
+func (s *memoryStore) Size(_ context.Context, key string) (int64, error) {
+	if s.transient > 0 {
+		s.transient--
+		return 0, ErrTransient
+	}
+	value, ok := s.objects[key]
+	if !ok {
+		return 0, errors.New("missing object")
+	}
+	return int64(len(value)), nil
+}
+
+func (s *memoryStore) ReadRange(_ context.Context, key string, offset, length int64) ([]byte, error) {
+	if s.transient > 0 {
+		s.transient--
+		return nil, ErrTransient
+	}
+	value, ok := s.objects[key]
+	if !ok {
+		return nil, errors.New("missing object")
+	}
+	s.ranges = append(s.ranges, rangeCall{offset: offset, length: length})
+	return value[offset : offset+length], nil
+}
