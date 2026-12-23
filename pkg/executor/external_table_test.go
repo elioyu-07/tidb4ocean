@@ -79,7 +79,6 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "root", explain[0][2])
 	tk.MustQuery("SELECT id FROM orders LIMIT 1").Check(testkit.Rows("1"))
 	tk.MustQuery("SELECT id FROM orders ORDER BY id LIMIT 1").Check(testkit.Rows("1"))
-
 	// Turning the optional Lake Capability off does not alter a representative
 	// Native Table query.
 	tk.MustExec("CREATE TABLE native_orders (id INT PRIMARY KEY, amount INT)")
@@ -88,4 +87,9 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	tk.MustQuery("SELECT id, amount FROM native_orders ORDER BY id").Check(testkit.Rows("1 100", "2 200", "3 300"))
 	external.SetLakeCapabilityEnabled(true)
 	tk.MustQuery("SELECT n.id, o.amount FROM native_orders n INNER JOIN orders o ON n.id = o.id ORDER BY n.id").Check(testkit.Rows("1 10", "2 20"))
+	external.SetLakeCapabilityEnabled(false)
+	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "lake capability is disabled")
+	external.SetLakeCapabilityEnabled(true)
+	external.UnregisterProvider(tableInfo.Meta().ID)
+	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "external table provider is not registered")
 }
