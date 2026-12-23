@@ -243,7 +243,7 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 	for _, task := range r.tasks {
 		selected += int64(len(task.DataFiles))
 	}
-	return external.ScanMetrics{SelectedFiles: selected}
+	return external.ScanMetrics{SnapshotID: r.snapshotID, SelectedFiles: selected}
 }
 
 func mapType(icebergType string) (*types.FieldType, error) {

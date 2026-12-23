@@ -154,6 +154,7 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 	metrics := e.metrics
 	if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
 		sourceMetrics := provider.ScanMetrics()
+		metrics.SnapshotID = sourceMetrics.SnapshotID
 		metrics.SelectedFiles = sourceMetrics.SelectedFiles
 		metrics.ReadFiles = sourceMetrics.ReadFiles
 	}

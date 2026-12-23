@@ -84,6 +84,7 @@ var identityProviders sync.Map // map[string]TableProvider
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
 type ScanMetrics struct {
+	SnapshotID    int64
 	SelectedFiles int64
 	ReadFiles     int64
 	Rows          int64
