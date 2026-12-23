@@ -270,6 +270,14 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 			buffer.WriteString(runtimeFilter.ExplainInfo(false))
 		}
 	}
+	if p.Table.IsExternal {
+		fmt.Fprintf(&buffer, ", external source:connector=%s, catalog=%s, namespace=%s, table=%s",
+			p.Table.ExternalConnector,
+			p.Table.ExternalCatalogProfile,
+			p.Table.ExternalNamespace,
+			p.Table.ExternalTableName,
+		)
+	}
 	if p.AnnIndexExtra != nil && p.AnnIndexExtra.PushDownQueryInfo != nil {
 		buffer.WriteString(", annIndex:")
 		buffer.WriteString(p.AnnIndexExtra.PushDownQueryInfo.GetDistanceMetric().String())
