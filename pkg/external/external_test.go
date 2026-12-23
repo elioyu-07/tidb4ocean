@@ -1,0 +1,52 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package external_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/types"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMockProviderBatchReaderLifecycle(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(42)
+	external.RegisterProvider(tableID, external.MockProvider{
+		Batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(7)}}}},
+	})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+
+	reader, err := external.NewReader(context.Background(), &model.TableInfo{ID: tableID})
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Len(t, batch.Rows, 1)
+	require.Equal(t, int64(7), batch.Rows[0][0].GetInt64())
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, reader.Close())
+}
+
+func TestNewReaderRequiresCapabilityAndProvider(t *testing.T) {
+	const tableID = int64(43)
+	external.SetLakeCapabilityEnabled(false)
+	_, err := external.NewReader(context.Background(), &model.TableInfo{ID: tableID})
+	require.ErrorIs(t, err, external.ErrCapabilityDisabled)
+
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	_, err = external.NewReader(context.Background(), &model.TableInfo{ID: tableID})
+	require.Error(t, err)
+	require.True(t, errors.Is(err, external.ErrProviderNotRegistered))
+}

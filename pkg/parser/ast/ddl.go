@@ -1110,6 +1110,8 @@ type CreateTableStmt struct {
 	ddlNode
 
 	IfNotExists bool
+	// IsExternal marks a read-only table backed by an External Source.
+	IsExternal bool
 	TemporaryKeyword
 	// Meanless when TemporaryKeyword is not TemporaryGlobal.
 	// ON COMMIT DELETE ROWS => true
@@ -1129,7 +1131,11 @@ type CreateTableStmt struct {
 func (n *CreateTableStmt) Restore(ctx *format.RestoreCtx) error {
 	switch n.TemporaryKeyword {
 	case TemporaryNone:
-		ctx.WriteKeyWord("CREATE TABLE ")
+		if n.IsExternal {
+			ctx.WriteKeyWord("CREATE EXTERNAL TABLE ")
+		} else {
+			ctx.WriteKeyWord("CREATE TABLE ")
+		}
 	case TemporaryGlobal:
 		ctx.WriteKeyWord("CREATE GLOBAL TEMPORARY TABLE ")
 	case TemporaryLocal:

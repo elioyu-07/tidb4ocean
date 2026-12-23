@@ -697,6 +697,7 @@ import (
 	workload              "WORKLOAD"
 	x509                  "X509"
 	yearType              "YEAR"
+	external              "EXTERNAL"
 
 	/* The following tokens belong to NotKeywordToken. Notice: make sure these tokens are contained in NotKeywordToken. */
 	addDate               "ADDDATE"
@@ -1252,6 +1253,7 @@ import (
 	FormatOpt                              "FORMAT 'SQL FILE'..."
 	OfTablesOpt                            "OF table_name [, ...]"
 	OptFull                                "Full or empty"
+	ExternalOpt                            "EXTERNAL or empty"
 	OptTemporary                           "TEMPORARY or empty"
 	OptOrder                               "Optional ordering keyword: ASC/DESC. Default to ASC"
 	Order                                  "Ordering keyword: ASC or DESC"
@@ -4527,43 +4529,54 @@ DatabaseOptionList:
  *      )
  *******************************************************************/
 CreateTableStmt:
-	"CREATE" OptTemporary "TABLE" IfNotExists TableName TableElementListOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
+	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName TableElementListOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
 	{
-		stmt := $6.(*ast.CreateTableStmt)
-		stmt.Table = $5.(*ast.TableName)
-		stmt.IfNotExists = $4.(bool)
+		stmt := $7.(*ast.CreateTableStmt)
+		stmt.Table = $6.(*ast.TableName)
+		stmt.IfNotExists = $5.(bool)
+		stmt.IsExternal = $3.(bool)
 		stmt.TemporaryKeyword = $2.(ast.TemporaryKeyword)
-		stmt.Options = $7.([]*ast.TableOption)
-		if $8 != nil {
-			stmt.Partition = $8.(*ast.PartitionOptions)
+		stmt.Options = $8.([]*ast.TableOption)
+		if $9 != nil {
+			stmt.Partition = $9.(*ast.PartitionOptions)
 		}
-		stmt.OnDuplicate = $9.(ast.OnDuplicateKeyHandlingType)
-		stmt.Select = $11.(*ast.CreateTableStmt).Select
-		if ($12 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $12 == nil) {
+		stmt.OnDuplicate = $10.(ast.OnDuplicateKeyHandlingType)
+		stmt.Select = $12.(*ast.CreateTableStmt).Select
+		if ($13 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $13 == nil) {
 			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
 		} else {
 			if stmt.TemporaryKeyword == ast.TemporaryGlobal {
-				stmt.OnCommitDelete = $12.(bool)
+				stmt.OnCommitDelete = $13.(bool)
 			}
 		}
 		$$ = stmt
 	}
-|	"CREATE" OptTemporary "TABLE" IfNotExists TableName LikeTableWithOrWithoutParen OnCommitOpt
+|	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName LikeTableWithOrWithoutParen OnCommitOpt
 	{
 		tmp := &ast.CreateTableStmt{
-			Table:            $5.(*ast.TableName),
-			ReferTable:       $6.(*ast.TableName),
-			IfNotExists:      $4.(bool),
+			Table:            $6.(*ast.TableName),
+			ReferTable:       $7.(*ast.TableName),
+			IfNotExists:      $5.(bool),
+			IsExternal:       $3.(bool),
 			TemporaryKeyword: $2.(ast.TemporaryKeyword),
 		}
-		if ($7 != nil && tmp.TemporaryKeyword != ast.TemporaryGlobal) || (tmp.TemporaryKeyword == ast.TemporaryGlobal && $7 == nil) {
+		if ($8 != nil && tmp.TemporaryKeyword != ast.TemporaryGlobal) || (tmp.TemporaryKeyword == ast.TemporaryGlobal && $8 == nil) {
 			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
 		} else {
 			if tmp.TemporaryKeyword == ast.TemporaryGlobal {
-				tmp.OnCommitDelete = $7.(bool)
+				tmp.OnCommitDelete = $8.(bool)
 			}
 		}
 		$$ = tmp
+	}
+
+ExternalOpt:
+	{
+		$$ = false
+	}
+|	"EXTERNAL"
+	{
+		$$ = true
 	}
 
 OnCommitOpt:
@@ -6849,6 +6862,7 @@ UnReservedKeyword:
 |	"EVOLVE"
 |	"EXECUTE"
 |	"EXTENDED"
+|	"EXTERNAL"
 |	"FIELDS"
 |	"FILE"
 |	"FIRST"

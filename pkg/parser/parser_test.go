@@ -33,6 +33,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCreateExternalTableSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("CREATE EXTERNAL TABLE lake.orders", "", "")
+	require.NoError(t, err)
+	create, ok := stmt.(*ast.CreateTableStmt)
+	require.True(t, ok)
+	require.True(t, create.IsExternal)
+
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "CREATE EXTERNAL TABLE `lake`.`orders`", restored.String())
+}
+
 func TestMaxParenthesesDepth(t *testing.T) {
 	p := parser.New()
 	nestedExpr := func(depth int) string {

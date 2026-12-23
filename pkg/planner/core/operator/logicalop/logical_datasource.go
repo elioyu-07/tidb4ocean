@@ -237,6 +237,13 @@ func (ds *DataSource) PredicatePushDown(predicates []expression.Expression, opt 
 	// TODO: remove it to the place building logical plan
 	predicates = utilfuncp.AddPrefix4ShardIndexes(ds, ds.SCtx(), predicates)
 	ds.AllConds = predicates
+	// External Sources do not yet publish a capability contract for predicate
+	// pushdown. Keep predicates in TiDB's normal Selection executor so the mock
+	// connector cannot change query results by silently ignoring a filter.
+	if ds.TableInfo.IsExternal {
+		ds.PushedDownConds = nil
+		return predicates, ds
+	}
 	ds.PushedDownConds, predicates = expression.PushDownExprs(util.GetPushDownCtx(ds.SCtx()), predicates, kv.UnSpecified)
 	appendDataSourcePredicatePushDownTraceStep(ds, opt)
 	return predicates, ds

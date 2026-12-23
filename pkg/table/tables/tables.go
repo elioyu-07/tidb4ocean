@@ -219,12 +219,49 @@ func TableFromMeta(allocs autoid.Allocators, tblInfo *model.TableInfo) (table.Ta
 		if err := initTableIndices(&t); err != nil {
 			return nil, err
 		}
+		if tblInfo.IsExternal {
+			return &ExternalTable{TableCommon: t}, nil
+		}
 		if tblInfo.TableCacheStatusType != model.TableCacheStatusDisable {
 			return newCachedTable(&t)
 		}
 		return &t, nil
 	}
 	return newPartitionedTable(&t, tblInfo)
+}
+
+// ExternalTable is the metadata-backed table object for a read-only External Source.
+// Scan execution is provided by the external executor; this object exists so the
+// normal InfoSchema and planner table-resolution path can be reused.
+type ExternalTable struct {
+	TableCommon
+}
+
+// Type implements table.Table.
+func (*ExternalTable) Type() table.Type {
+	return table.ExternalTable
+}
+
+// AddRecord rejects writes to an External Table.
+func (*ExternalTable) AddRecord(
+	table.MutateContext, kv.Transaction, []types.Datum, ...table.AddRecordOption,
+) (kv.Handle, error) {
+	return nil, table.ErrUnsupportedOp
+}
+
+// UpdateRecord rejects writes to an External Table.
+func (*ExternalTable) UpdateRecord(
+	table.MutateContext, kv.Transaction, kv.Handle, []types.Datum, []types.Datum, []bool,
+	...table.UpdateRecordOption,
+) error {
+	return table.ErrUnsupportedOp
+}
+
+// RemoveRecord rejects writes to an External Table.
+func (*ExternalTable) RemoveRecord(
+	table.MutateContext, kv.Transaction, kv.Handle, []types.Datum, ...table.RemoveRecordOption,
+) error {
+	return table.ErrUnsupportedOp
 }
 
 func buildGeneratedExpr(tblInfo *model.TableInfo, genExpr string) (ast.ExprNode, error) {

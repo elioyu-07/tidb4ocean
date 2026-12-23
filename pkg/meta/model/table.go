@@ -183,6 +183,8 @@ type TableInfo struct {
 	// IsColumnar means the table is column-oriented.
 	// It's true when the engine of the table is TiFlash only.
 	IsColumnar bool `json:"is_columnar"`
+	// IsExternal marks a read-only table backed by an External Source.
+	IsExternal bool `json:"is_external,omitempty"`
 
 	TempTableType        `json:"temp_table_type"`
 	TableCacheStatusType `json:"cache_table_status"`

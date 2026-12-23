@@ -49,11 +49,18 @@ const (
 	VirtualTable
 	// ClusterTable contains the `VirtualTable` in the all cluster tidb nodes.
 	ClusterTable
+	// ExternalTable is backed by an External Source Connector.
+	ExternalTable
 )
 
 // IsNormalTable checks whether the table is a normal table type.
 func (tp Type) IsNormalTable() bool {
 	return tp == NormalTable
+}
+
+// IsExternalTable checks whether the table is backed by an External Source.
+func (tp Type) IsExternalTable() bool {
+	return tp == ExternalTable
 }
 
 // IsVirtualTable checks whether the table is a virtual table type.

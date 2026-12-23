@@ -31,6 +31,7 @@ import (
 	"github.com/pingcap/tidb/pkg/domain/infosync"
 	"github.com/pingcap/tidb/pkg/errctx"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	infoschemactx "github.com/pingcap/tidb/pkg/infoschema/context"
 	"github.com/pingcap/tidb/pkg/kv"
@@ -772,6 +773,12 @@ func BuildSessionTemporaryTableInfo(ctx *metabuild.Context, store kv.Storage, is
 
 // BuildTableInfoWithStmt builds model.TableInfo from a SQL statement without validity check
 func BuildTableInfoWithStmt(ctx *metabuild.Context, s *ast.CreateTableStmt, dbCharset, dbCollate string, placementPolicyRef *model.PolicyRefInfo) (*model.TableInfo, error) {
+	if s.IsExternal && !external.LakeCapabilityEnabled() {
+		return nil, external.ErrCapabilityDisabled
+	}
+	if s.IsExternal && (s.TemporaryKeyword != ast.TemporaryNone || s.Partition != nil || s.Select != nil) {
+		return nil, errors.New("CREATE EXTERNAL TABLE supports only a non-temporary, non-partitioned definition")
+	}
 	colDefs := s.Cols
 	tableCharset, tableCollate, err := GetCharsetAndCollateInTableOption(0, s.Options, ctx.GetDefaultCollationForUTF8MB4())
 	if err != nil {
@@ -800,6 +807,7 @@ func BuildTableInfoWithStmt(ctx *metabuild.Context, s *ast.CreateTableStmt, dbCh
 	if err != nil {
 		return nil, errors.Trace(err)
 	}
+	tbInfo.IsExternal = s.IsExternal
 	if err = setTemporaryType(tbInfo, s); err != nil {
 		return nil, errors.Trace(err)
 	}
@@ -1226,6 +1234,9 @@ func setColumnFlagWithConstraint(colMap map[string]*table.Column, v *ast.Constra
 
 // BuildTableInfoWithLike builds a new table info according to CREATE TABLE ... LIKE statement.
 func BuildTableInfoWithLike(ident ast.Ident, referTblInfo *model.TableInfo, s *ast.CreateTableStmt) (*model.TableInfo, error) {
+	if s.IsExternal {
+		return nil, errors.New("CREATE EXTERNAL TABLE LIKE is not supported")
+	}
 	// Check the referred table is a real table object.
 	if referTblInfo.IsSequence() || referTblInfo.IsView() {
 		return nil, dbterror.ErrWrongObject.GenWithStackByArgs(ident.Schema, referTblInfo.Name, "BASE TABLE")
