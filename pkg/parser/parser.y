@@ -1254,6 +1254,10 @@ import (
 	OfTablesOpt                            "OF table_name [, ...]"
 	OptFull                                "Full or empty"
 	ExternalOpt                            "EXTERNAL or empty"
+	ExternalTableOptionsOpt                "External table registration options or empty"
+	ExternalTableOptionList                "External table registration option list"
+	ExternalTableOption                    "External table registration option"
+	ExternalTableOptionName                "External table registration option name"
 	OptTemporary                           "TEMPORARY or empty"
 	OptOrder                               "Optional ordering keyword: ASC/DESC. Default to ASC"
 	Order                                  "Ordering keyword: ASC or DESC"
@@ -4529,24 +4533,29 @@ DatabaseOptionList:
  *      )
  *******************************************************************/
 CreateTableStmt:
-	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName TableElementListOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
+	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName TableElementListOpt ExternalTableOptionsOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
 	{
 		stmt := $7.(*ast.CreateTableStmt)
 		stmt.Table = $6.(*ast.TableName)
 		stmt.IfNotExists = $5.(bool)
 		stmt.IsExternal = $3.(bool)
 		stmt.TemporaryKeyword = $2.(ast.TemporaryKeyword)
-		stmt.Options = $8.([]*ast.TableOption)
-		if $9 != nil {
-			stmt.Partition = $9.(*ast.PartitionOptions)
+		stmt.Options = $9.([]*ast.TableOption)
+		if $8 != nil {
+			for key, value := range $8.(map[string]string) {
+				stmt.SetExternalOption(key, value)
+			}
 		}
-		stmt.OnDuplicate = $10.(ast.OnDuplicateKeyHandlingType)
-		stmt.Select = $12.(*ast.CreateTableStmt).Select
-		if ($13 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $13 == nil) {
+		if $10 != nil {
+			stmt.Partition = $10.(*ast.PartitionOptions)
+		}
+		stmt.OnDuplicate = $11.(ast.OnDuplicateKeyHandlingType)
+		stmt.Select = $13.(*ast.CreateTableStmt).Select
+		if ($14 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $14 == nil) {
 			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
 		} else {
 			if stmt.TemporaryKeyword == ast.TemporaryGlobal {
-				stmt.OnCommitDelete = $13.(bool)
+				stmt.OnCommitDelete = $14.(bool)
 			}
 		}
 		$$ = stmt
@@ -4577,6 +4586,46 @@ ExternalOpt:
 |	"EXTERNAL"
 	{
 		$$ = true
+	}
+
+ExternalTableOptionsOpt:
+	/* empty */ %prec lowerThanWith
+	{
+		$$ = nil
+	}
+|	"WITH" '(' ExternalTableOptionList ')'
+	{
+		$$ = $3
+	}
+
+ExternalTableOptionList:
+	ExternalTableOption
+	{
+		option := $1.([]string)
+		$$ = map[string]string{option[0]: option[1]}
+	}
+|	ExternalTableOptionList ',' ExternalTableOption
+	{
+		option := $3.([]string)
+		options := $1.(map[string]string)
+		options[option[0]] = option[1]
+		$$ = options
+	}
+
+ExternalTableOption:
+	ExternalTableOptionName EqOpt StringLiteral
+	{
+		$$ = []string{$1.(string), $3.(ast.ValueExpr).GetString()}
+	}
+
+ExternalTableOptionName:
+	Identifier
+	{
+		$$ = $1
+	}
+|	"TABLE"
+	{
+		$$ = "table"
 	}
 
 OnCommitOpt:

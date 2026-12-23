@@ -185,6 +185,13 @@ type TableInfo struct {
 	IsColumnar bool `json:"is_columnar"`
 	// IsExternal marks a read-only table backed by an External Source.
 	IsExternal bool `json:"is_external,omitempty"`
+	// External registration references are names only; secrets and endpoints
+	// remain server-side profile configuration.
+	ExternalConnector         string `json:"external_connector,omitempty"`
+	ExternalCatalogProfile    string `json:"external_catalog_profile,omitempty"`
+	ExternalNamespace         string `json:"external_namespace,omitempty"`
+	ExternalTableName         string `json:"external_table_name,omitempty"`
+	ExternalCredentialProfile string `json:"external_credential_profile,omitempty"`
 
 	TempTableType        `json:"temp_table_type"`
 	TableCacheStatusType `json:"cache_table_status"`

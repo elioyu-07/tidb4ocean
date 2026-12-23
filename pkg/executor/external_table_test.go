@@ -22,14 +22,22 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	tk := testkit.NewTestKit(t, store)
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-test"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-test", Secret: "secret"}))
 	tk.MustExec("use test")
-	tk.MustExec("CREATE EXTERNAL TABLE orders (id INT, amount INT)")
+	tk.MustExec("CREATE EXTERNAL TABLE orders (id INT, amount INT) WITH (connector='mock', catalog_profile='catalog-test', namespace='analytics', table='orders', credential_profile='credential-test')")
 
 	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
 		context.Background(), model.NewCIStr("test"), model.NewCIStr("orders"),
 	)
 	require.NoError(t, err)
 	require.True(t, tableInfo.Meta().IsExternal)
+	require.Equal(t, "mock", tableInfo.Meta().ExternalConnector)
+	require.Equal(t, "catalog-test", tableInfo.Meta().ExternalCatalogProfile)
+	require.Equal(t, "credential-test", tableInfo.Meta().ExternalCredentialProfile)
+	showCreate := tk.MustQuery("SHOW CREATE TABLE orders").Rows()
+	require.Contains(t, showCreate[0][1], "CREATE EXTERNAL TABLE")
+	require.Contains(t, showCreate[0][1], "catalog_profile='catalog-test'")
 	external.RegisterProvider(tableInfo.Meta().ID, external.MockProvider{
 		Batches: []external.ExternalBatch{{
 			Rows: [][]types.Datum{

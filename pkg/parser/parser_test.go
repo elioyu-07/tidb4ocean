@@ -44,6 +44,15 @@ func TestCreateExternalTableSyntax(t *testing.T) {
 	var restored strings.Builder
 	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
 	require.Equal(t, "CREATE EXTERNAL TABLE `lake`.`orders`", restored.String())
+
+	stmt, err = p.ParseOneStmt("CREATE EXTERNAL TABLE orders (id INT) WITH (connector='iceberg', catalog_profile='prod', namespace='analytics', table='orders', credential_profile='lake')", "", "")
+	require.NoError(t, err)
+	create = stmt.(*ast.CreateTableStmt)
+	require.Equal(t, "iceberg", create.ExternalConnector)
+	require.Equal(t, "prod", create.ExternalCatalogProfile)
+	require.Equal(t, "analytics", create.ExternalNamespace)
+	require.Equal(t, "orders", create.ExternalTableName)
+	require.Equal(t, "lake", create.ExternalCredentialProfile)
 }
 
 func TestMaxParenthesesDepth(t *testing.T) {

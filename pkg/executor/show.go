@@ -1103,7 +1103,11 @@ func constructResultOfShowCreateTable(ctx sessionctx.Context, dbName *pmodel.CIS
 	case model.TempTableLocal:
 		fmt.Fprintf(buf, "CREATE TEMPORARY TABLE %s (\n", tableName)
 	default:
-		fmt.Fprintf(buf, "CREATE TABLE %s (\n", tableName)
+		if tableInfo.IsExternal {
+			fmt.Fprintf(buf, "CREATE EXTERNAL TABLE %s (\n", tableName)
+		} else {
+			fmt.Fprintf(buf, "CREATE TABLE %s (\n", tableName)
+		}
 	}
 	var pkCol *model.ColumnInfo
 	var hasAutoIncID bool
@@ -1358,7 +1362,17 @@ func constructResultOfShowCreateTable(ctx sessionctx.Context, dbName *pmodel.CIS
 
 	buf.WriteString("\n")
 
-	buf.WriteString(") ENGINE=InnoDB")
+	buf.WriteString(")")
+	if tableInfo.IsExternal && (tableInfo.ExternalConnector != "" || tableInfo.ExternalCatalogProfile != "" || tableInfo.ExternalNamespace != "" || tableInfo.ExternalTableName != "" || tableInfo.ExternalCredentialProfile != "") {
+		fmt.Fprintf(buf, " WITH (connector='%s', catalog_profile='%s', namespace='%s', table='%s', credential_profile='%s')",
+			format.OutputFormat(tableInfo.ExternalConnector),
+			format.OutputFormat(tableInfo.ExternalCatalogProfile),
+			format.OutputFormat(tableInfo.ExternalNamespace),
+			format.OutputFormat(tableInfo.ExternalTableName),
+			format.OutputFormat(tableInfo.ExternalCredentialProfile),
+		)
+	}
+	buf.WriteString(" ENGINE=InnoDB")
 	// We need to explicitly set the default charset and collation
 	// to make it work on MySQL server which has default collate utf8_general_ci.
 	if len(tblCollate) == 0 || tblCollate == "binary" {

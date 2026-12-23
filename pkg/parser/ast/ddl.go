@@ -1112,6 +1112,13 @@ type CreateTableStmt struct {
 	IfNotExists bool
 	// IsExternal marks a read-only table backed by an External Source.
 	IsExternal bool
+	// External registration references are names only; secrets and endpoints
+	// remain server-side configuration.
+	ExternalConnector         string
+	ExternalCatalogProfile    string
+	ExternalNamespace         string
+	ExternalTableName         string
+	ExternalCredentialProfile string
 	TemporaryKeyword
 	// Meanless when TemporaryKeyword is not TemporaryGlobal.
 	// ON COMMIT DELETE ROWS => true
@@ -1177,6 +1184,32 @@ func (n *CreateTableStmt) Restore(ctx *format.RestoreCtx) error {
 		}
 		ctx.WritePlain(")")
 	}
+	if n.IsExternal && n.hasExternalOptions() {
+		ctx.WriteKeyWord(" WITH (")
+		options := []struct{ key, value string }{
+			{"connector", n.ExternalConnector},
+			{"catalog_profile", n.ExternalCatalogProfile},
+			{"namespace", n.ExternalNamespace},
+			{"table", n.ExternalTableName},
+			{"credential_profile", n.ExternalCredentialProfile},
+		}
+		first := true
+		for _, option := range options {
+			if option.value == "" {
+				continue
+			}
+			if !first {
+				ctx.WritePlain(",")
+			}
+			ctx.WriteKeyWord(option.key)
+			ctx.WritePlain(" = ")
+			ctx.WritePlain("'")
+			ctx.WritePlain(option.value)
+			ctx.WritePlain("'")
+			first = false
+		}
+		ctx.WritePlain(")")
+	}
 
 	options := tableOptionsWithRestoreTTLFlag(ctx.Flags, n.Options)
 	for i, option := range options {
@@ -1217,6 +1250,28 @@ func (n *CreateTableStmt) Restore(ctx *format.RestoreCtx) error {
 	}
 
 	return nil
+}
+
+func (n *CreateTableStmt) hasExternalOptions() bool {
+	return n.ExternalConnector != "" || n.ExternalCatalogProfile != "" ||
+		n.ExternalNamespace != "" || n.ExternalTableName != "" || n.ExternalCredentialProfile != ""
+}
+
+// SetExternalOption records one server-side profile/identity reference parsed
+// from CREATE EXTERNAL TABLE ... WITH (...).
+func (n *CreateTableStmt) SetExternalOption(name, value string) {
+	switch strings.ToLower(name) {
+	case "connector":
+		n.ExternalConnector = value
+	case "catalog_profile":
+		n.ExternalCatalogProfile = value
+	case "namespace":
+		n.ExternalNamespace = value
+	case "table":
+		n.ExternalTableName = value
+	case "credential_profile":
+		n.ExternalCredentialProfile = value
+	}
 }
 
 // Accept implements Node Accept interface.

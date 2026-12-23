@@ -808,6 +808,22 @@ func BuildTableInfoWithStmt(ctx *metabuild.Context, s *ast.CreateTableStmt, dbCh
 		return nil, errors.Trace(err)
 	}
 	tbInfo.IsExternal = s.IsExternal
+	if s.IsExternal {
+		tbInfo.ExternalConnector = s.ExternalConnector
+		tbInfo.ExternalCatalogProfile = s.ExternalCatalogProfile
+		tbInfo.ExternalNamespace = s.ExternalNamespace
+		tbInfo.ExternalTableName = s.ExternalTableName
+		tbInfo.ExternalCredentialProfile = s.ExternalCredentialProfile
+		if err := external.ValidateRegistration(
+			s.ExternalConnector,
+			s.ExternalCatalogProfile,
+			s.ExternalNamespace,
+			s.ExternalTableName,
+			s.ExternalCredentialProfile,
+		); err != nil {
+			return nil, errors.Trace(err)
+		}
+	}
 	if err = setTemporaryType(tbInfo, s); err != nil {
 		return nil, errors.Trace(err)
 	}

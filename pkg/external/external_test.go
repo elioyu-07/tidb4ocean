@@ -50,3 +50,19 @@ func TestNewReaderRequiresCapabilityAndProvider(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, errors.Is(err, external.ErrProviderNotRegistered))
 }
+
+func TestValidateRegistrationResolvesNamedProfiles(t *testing.T) {
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{
+		Name: "catalog-test", Endpoint: "https://catalog.invalid", Warehouse: "warehouse",
+	}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{
+		Name: "credential-test", Secret: "do-not-log",
+	}))
+	require.NoError(t, external.ValidateRegistration(
+		"iceberg", "catalog-test", "analytics", "orders", "credential-test",
+	))
+	require.ErrorIs(t,
+		external.ValidateRegistration("iceberg", "missing", "analytics", "orders", "credential-test"),
+		external.ErrCatalogProfileNotFound,
+	)
+}
