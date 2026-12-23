@@ -238,6 +238,14 @@ func (r *reader) Close() error      { r.opened = false; return nil }
 func (r *reader) Tasks() []ScanTask { return append([]ScanTask(nil), r.tasks...) }
 func (r *reader) SnapshotID() int64 { return r.snapshotID }
 
+func (r *reader) ScanMetrics() external.ScanMetrics {
+	var selected int64
+	for _, task := range r.tasks {
+		selected += int64(len(task.DataFiles))
+	}
+	return external.ScanMetrics{SelectedFiles: selected}
+}
+
 func mapType(icebergType string) (*types.FieldType, error) {
 	switch strings.ToLower(icebergType) {
 	case "boolean":

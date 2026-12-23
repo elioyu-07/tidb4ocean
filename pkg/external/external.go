@@ -81,6 +81,42 @@ type SchemaProvider interface {
 var providers sync.Map         // map[int64]TableProvider
 var identityProviders sync.Map // map[string]TableProvider
 
+// ScanMetrics summarizes the work performed by one External Table scan.
+// Providers may report file counts while the TiDB executor fills rows/bytes.
+type ScanMetrics struct {
+	SelectedFiles int64
+	ReadFiles     int64
+	Rows          int64
+	Bytes         int64
+}
+
+// ScanMetricsProvider is an optional reader interface for source-specific
+// file metrics. Row and byte counts are still recorded by the executor.
+type ScanMetricsProvider interface {
+	ScanMetrics() ScanMetrics
+}
+
+var scanMetrics sync.Map // map[int64]ScanMetrics
+
+// SetScanMetrics publishes the latest metrics for a table ID.
+func SetScanMetrics(tableID int64, metrics ScanMetrics) {
+	scanMetrics.Store(tableID, metrics)
+}
+
+// LastScanMetrics returns the latest metrics published for a table ID.
+func LastScanMetrics(tableID int64) (ScanMetrics, bool) {
+	value, ok := scanMetrics.Load(tableID)
+	if !ok {
+		return ScanMetrics{}, false
+	}
+	return value.(ScanMetrics), true
+}
+
+// ResetScanMetrics removes the latest metrics for a table ID.
+func ResetScanMetrics(tableID int64) {
+	scanMetrics.Delete(tableID)
+}
+
 // RegisterProvider installs a provider for a table ID. It is intentionally
 // process-local for the first mock vertical slice.
 func RegisterProvider(tableID int64, provider TableProvider) {

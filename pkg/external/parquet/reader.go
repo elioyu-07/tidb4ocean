@@ -95,6 +95,7 @@ type Reader struct {
 	batches    []external.ExternalBatch
 	idx        int
 	opened     bool
+	metrics    external.ScanMetrics
 	mu         sync.Mutex
 }
 
@@ -110,6 +111,7 @@ func (r *Reader) Open(ctx context.Context) error {
 	}
 	r.batches = nil
 	r.idx = 0
+	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files))}
 	for _, key := range r.files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -123,6 +125,15 @@ func (r *Reader) Open(ctx context.Context) error {
 			return err
 		}
 		r.batches = append(r.batches, batches...)
+		r.metrics.ReadFiles++
+		for _, batch := range batches {
+			r.metrics.Rows += int64(len(batch.Rows))
+			for _, row := range batch.Rows {
+				for _, datum := range row {
+					r.metrics.Bytes += datum.EstimatedMemUsage()
+				}
+			}
+		}
 	}
 	r.opened = true
 	return nil
@@ -152,6 +163,12 @@ func (r *Reader) Close() error {
 	r.batches = nil
 	r.idx = 0
 	return nil
+}
+
+func (r *Reader) ScanMetrics() external.ScanMetrics {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.metrics
 }
 
 func retry[T any](ctx context.Context, attempts int, operation func() (T, error)) (T, error) {

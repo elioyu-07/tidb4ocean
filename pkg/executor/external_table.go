@@ -30,6 +30,7 @@ type ExternalTableReaderExec struct {
 	rowIdx        int
 	eof           bool
 	columnOffsets []int
+	metrics       external.ScanMetrics
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -70,6 +71,8 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rows = e.rows[:0]
 	e.rowIdx = 0
 	e.eof = false
+	e.metrics = external.ScanMetrics{}
+	external.ResetScanMetrics(e.tableInfo.ID)
 	return nil
 }
 
@@ -83,6 +86,10 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 				return err
 			}
 			req.AppendRow(chunk.MutRowFromDatums(row).ToRow())
+			e.metrics.Rows++
+			for _, datum := range row {
+				e.metrics.Bytes += datum.EstimatedMemUsage()
+			}
 			e.rowIdx++
 		}
 		if req.NumRows() >= e.MaxChunkSize() || e.eof {
@@ -91,6 +98,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		batch, err := e.reader.Next(ctx)
 		if err == io.EOF {
 			e.eof = true
+			e.publishMetrics()
 			if closeErr := e.reader.Close(); closeErr != nil {
 				return closeErr
 			}
@@ -123,6 +131,7 @@ func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, 
 // Close releases statement-local rows.
 func (e *ExternalTableReaderExec) Close() error {
 	var err error
+	e.publishMetrics()
 	if e.reader != nil {
 		err = e.reader.Close()
 		e.reader = nil
@@ -131,4 +140,17 @@ func (e *ExternalTableReaderExec) Close() error {
 	e.rowIdx = 0
 	e.eof = false
 	return err
+}
+
+func (e *ExternalTableReaderExec) publishMetrics() {
+	if e.tableInfo == nil {
+		return
+	}
+	metrics := e.metrics
+	if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
+		sourceMetrics := provider.ScanMetrics()
+		metrics.SelectedFiles = sourceMetrics.SelectedFiles
+		metrics.ReadFiles = sourceMetrics.ReadFiles
+	}
+	external.SetScanMetrics(e.tableInfo.ID, metrics)
 }

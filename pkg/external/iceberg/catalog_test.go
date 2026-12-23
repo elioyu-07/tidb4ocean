@@ -74,6 +74,7 @@ func TestProviderPlansDeterministicManifestTasksForFixedSnapshot(t *testing.T) {
 		{SnapshotID: "7", Manifest: "manifest-a", DataFiles: []string{"file-manifest-a.parquet"}},
 		{SnapshotID: "7", Manifest: "manifest-b", DataFiles: []string{"file-manifest-b.parquet"}},
 	}, tasks)
+	require.Equal(t, int64(2), result.(*reader).ScanMetrics().SelectedFiles)
 }
 
 func TestRESTCatalogClassifiesFailures(t *testing.T) {
