@@ -90,6 +90,8 @@ type ScanMetrics struct {
 	ReadFiles     int64
 	Rows          int64
 	Bytes         int64
+	PushedDown    string
+	Residual      string
 }
 
 // ScanMetricsProvider is an optional reader interface for source-specific
@@ -173,6 +175,8 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 type MockProvider struct {
 	Batches       []ExternalBatch
 	SchemaColumns []*model.ColumnInfo
+	PushedDown    string
+	Residual      string
 }
 
 // NewReader implements TableProvider.
@@ -180,7 +184,7 @@ func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader,
 	// Copy the batch slice so appending to the fixture after statement start
 	// cannot change which batches an in-flight query observes.
 	batches := append([]ExternalBatch(nil), p.Batches...)
-	return &mockBatchReader{batches: batches}, nil
+	return &mockBatchReader{batches: batches, metrics: ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}}, nil
 }
 
 // Schema implements SchemaProvider for registration tests.
@@ -192,7 +196,10 @@ type mockBatchReader struct {
 	batches []ExternalBatch
 	idx     int
 	opened  bool
+	metrics ScanMetrics
 }
+
+func (r *mockBatchReader) ScanMetrics() ScanMetrics { return r.metrics }
 
 func (r *mockBatchReader) Open(context.Context) error {
 	r.idx = 0

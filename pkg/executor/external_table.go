@@ -148,7 +148,7 @@ func (e *ExternalTableReaderExec) Close() error {
 }
 
 func (e *ExternalTableReaderExec) publishMetrics() {
-	if e.tableInfo == nil {
+	if e.tableInfo == nil || e.reader == nil {
 		return
 	}
 	metrics := e.metrics
@@ -158,6 +158,8 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		metrics.SelectedFiles = sourceMetrics.SelectedFiles
 		metrics.PrunedFiles = sourceMetrics.PrunedFiles
 		metrics.ReadFiles = sourceMetrics.ReadFiles
+		metrics.PushedDown = sourceMetrics.PushedDown
+		metrics.Residual = sourceMetrics.Residual
 	}
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
 }

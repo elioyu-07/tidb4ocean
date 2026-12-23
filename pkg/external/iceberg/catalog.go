@@ -189,7 +189,14 @@ func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.
 	for _, task := range tasks {
 		prunedFiles -= int64(len(task.DataFiles))
 	}
-	return &reader{tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles}, nil
+	pushedDown := ""
+	if p.Prune != nil {
+		pushedDown = "partition-pruning"
+	}
+	return &reader{
+		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
+		pushedDown: pushedDown, residual: "sql-filter",
+	}, nil
 }
 
 // ScanTask is deterministic work derived from one fixed snapshot.
@@ -232,6 +239,8 @@ type reader struct {
 	tasks       []ScanTask
 	snapshotID  int64
 	prunedFiles int64
+	pushedDown  string
+	residual    string
 	opened      bool
 }
 
@@ -254,7 +263,10 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 	for _, task := range r.tasks {
 		selected += int64(len(task.DataFiles))
 	}
-	return external.ScanMetrics{SnapshotID: r.snapshotID, SelectedFiles: selected, PrunedFiles: r.prunedFiles}
+	return external.ScanMetrics{
+		SnapshotID: r.snapshotID, SelectedFiles: selected, PrunedFiles: r.prunedFiles,
+		PushedDown: r.pushedDown, Residual: r.residual,
+	}
 }
 
 func mapType(icebergType string) (*types.FieldType, error) {

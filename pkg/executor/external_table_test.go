@@ -87,6 +87,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 				{types.NewIntDatum(2), types.NewIntDatum(20)},
 			},
 		}},
+		PushedDown: "projection",
+		Residual:   "filter,limit,aggregate",
 	})
 	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
 
@@ -100,6 +102,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int64(2), metrics.Rows)
 	require.Greater(t, metrics.Bytes, int64(0))
+	require.Equal(t, "projection", metrics.PushedDown)
+	require.Equal(t, "filter,limit,aggregate", metrics.Residual)
 	externalExplain := tk.MustQuery("EXPLAIN SELECT id FROM orders").Rows()
 	require.Contains(t, externalExplain[1][4], "external source:connector=mock")
 	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")

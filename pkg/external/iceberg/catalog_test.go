@@ -104,6 +104,8 @@ func TestProviderPrunesManifestTasksBeforeReader(t *testing.T) {
 	metrics := reader.ScanMetrics()
 	require.Equal(t, int64(1), metrics.SelectedFiles)
 	require.Equal(t, int64(1), metrics.PrunedFiles)
+	require.Equal(t, "partition-pruning", metrics.PushedDown)
+	require.Equal(t, "sql-filter", metrics.Residual)
 }
 
 func TestRESTCatalogClassifiesFailures(t *testing.T) {
