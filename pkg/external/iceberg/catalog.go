@@ -1,0 +1,260 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+// Package iceberg implements the first Iceberg REST Catalog TableProvider.
+package iceberg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/meta/model"
+	pmodel "github.com/pingcap/tidb/pkg/parser/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
+	"github.com/pingcap/tidb/pkg/types"
+)
+
+var (
+	ErrCatalogUnavailable = errors.New("iceberg REST Catalog unavailable")
+	ErrCatalogNotFound    = errors.New("iceberg table not found")
+	ErrInvalidMetadata    = errors.New("invalid Iceberg table metadata")
+)
+
+// TableMetadata is the subset of Iceberg metadata required by the MVP.
+type TableMetadata struct {
+	CurrentSchemaID int              `json:"current-schema-id"`
+	Schemas         []Schema         `json:"schemas"`
+	CurrentSnapshot int64            `json:"current-snapshot-id"`
+	Snapshots       []Snapshot       `json:"snapshots"`
+	ManifestLists   map[int64]string `json:"-"`
+}
+
+type catalogResponse struct {
+	MetadataLocation string        `json:"metadata-location"`
+	Metadata         TableMetadata `json:"metadata"`
+}
+
+type Schema struct {
+	SchemaID int     `json:"schema-id"`
+	Fields   []Field `json:"fields"`
+}
+
+type Field struct {
+	ID       int    `json:"id"`
+	Name     string `json:"name"`
+	Required bool   `json:"required"`
+	Type     string `json:"type"`
+}
+
+type Snapshot struct {
+	SnapshotID   int64  `json:"snapshot-id"`
+	ManifestList string `json:"manifest-list"`
+}
+
+// RESTCatalog loads Iceberg table metadata using the REST Catalog protocol.
+type RESTCatalog struct {
+	BaseURL    string
+	HTTPClient *http.Client
+}
+
+func (c *RESTCatalog) LoadTable(ctx context.Context, namespace, table string) (TableMetadata, error) {
+	base := strings.TrimRight(c.BaseURL, "/")
+	path := "/v1/namespaces/" + url.PathEscape(namespace) + "/tables/" + url.PathEscape(table)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	if err != nil {
+		return TableMetadata{}, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	client := c.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return TableMetadata{}, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return TableMetadata{}, ErrCatalogNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return TableMetadata{}, fmt.Errorf("%w: HTTP %d", ErrCatalogUnavailable, resp.StatusCode)
+	}
+	var payload catalogResponse
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return TableMetadata{}, fmt.Errorf("%w: %v", ErrInvalidMetadata, err)
+	}
+	metadata := payload.Metadata
+	if len(metadata.Schemas) == 0 || metadata.CurrentSnapshot == 0 {
+		return TableMetadata{}, fmt.Errorf("%w: schema or current snapshot missing", ErrInvalidMetadata)
+	}
+	foundSnapshot := false
+	for _, snapshot := range metadata.Snapshots {
+		if snapshot.SnapshotID == metadata.CurrentSnapshot {
+			foundSnapshot = true
+			metadata.ManifestLists = map[int64]string{snapshot.SnapshotID: snapshot.ManifestList}
+			break
+		}
+	}
+	if !foundSnapshot {
+		return TableMetadata{}, fmt.Errorf("%w: current snapshot %d missing", ErrInvalidMetadata, metadata.CurrentSnapshot)
+	}
+	return metadata, nil
+}
+
+// Provider resolves one Iceberg table and fixes its latest snapshot when a
+// statement opens a reader.
+type Provider struct {
+	Catalog   CatalogLoader
+	Namespace string
+	Table     string
+	Manifests ManifestLoader
+}
+
+// CatalogLoader is the narrow seam used by Provider and deterministic tests.
+type CatalogLoader interface {
+	LoadTable(context.Context, string, string) (TableMetadata, error)
+}
+
+func (p *Provider) load(ctx context.Context) (TableMetadata, error) {
+	if p.Catalog == nil {
+		return TableMetadata{}, fmt.Errorf("%w: REST Catalog is nil", ErrCatalogUnavailable)
+	}
+	return p.Catalog.LoadTable(ctx, p.Namespace, p.Table)
+}
+
+// Schema implements external.SchemaProvider.
+func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*model.ColumnInfo, error) {
+	metadata, err := p.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, schema := range metadata.Schemas {
+		if schema.SchemaID != metadata.CurrentSchemaID {
+			continue
+		}
+		columns := make([]*model.ColumnInfo, 0, len(schema.Fields))
+		for offset, field := range schema.Fields {
+			fieldType, err := mapType(field.Type)
+			if err != nil {
+				return nil, err
+			}
+			columns = append(columns, &model.ColumnInfo{
+				ID:        int64(field.ID),
+				Name:      pmodel.NewCIStr(field.Name),
+				Offset:    offset,
+				State:     model.StatePublic,
+				FieldType: *fieldType,
+			})
+		}
+		return columns, nil
+	}
+	return nil, fmt.Errorf("%w: current schema %d missing", ErrInvalidMetadata, metadata.CurrentSchemaID)
+}
+
+// NewReader implements external.TableProvider. Manifest planning is performed
+// once here, so all tasks returned by the reader share one immutable snapshot.
+func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.BatchReader, error) {
+	metadata, err := p.load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
+	if manifestPath == "" {
+		return nil, fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
+	}
+	var tasks []ScanTask
+	if p.Manifests != nil {
+		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &reader{tasks: tasks, snapshotID: metadata.CurrentSnapshot}, nil
+}
+
+// ScanTask is deterministic work derived from one fixed snapshot.
+type ScanTask struct {
+	SnapshotID string   `json:"snapshot_id"`
+	Manifest   string   `json:"manifest"`
+	DataFiles  []string `json:"data_files"`
+}
+
+// ManifestLoader plans manifest-backed scan tasks. A production implementation
+// can decode Avro manifests; tests use deterministic JSON fixtures.
+type ManifestLoader interface {
+	Plan(context.Context, int64, string) ([]ScanTask, error)
+}
+
+type JSONManifestLoader struct {
+	Load func(context.Context, string) ([]string, error)
+}
+
+func (l JSONManifestLoader) Plan(ctx context.Context, snapshotID int64, manifestList string) ([]ScanTask, error) {
+	if l.Load == nil {
+		return nil, nil
+	}
+	manifests, err := l.Load(ctx, manifestList)
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]ScanTask, 0, len(manifests))
+	for _, manifest := range manifests {
+		files, err := l.Load(ctx, manifest)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifest, DataFiles: files})
+	}
+	return tasks, nil
+}
+
+type reader struct {
+	tasks      []ScanTask
+	snapshotID int64
+	opened     bool
+}
+
+func (r *reader) Open(context.Context) error { r.opened = true; return nil }
+func (r *reader) Next(ctx context.Context) (external.ExternalBatch, error) {
+	if err := ctx.Err(); err != nil {
+		return external.ExternalBatch{}, err
+	}
+	if !r.opened {
+		return external.ExternalBatch{}, errors.New("iceberg reader is not open")
+	}
+	return external.ExternalBatch{}, io.EOF
+}
+func (r *reader) Close() error      { r.opened = false; return nil }
+func (r *reader) Tasks() []ScanTask { return append([]ScanTask(nil), r.tasks...) }
+func (r *reader) SnapshotID() int64 { return r.snapshotID }
+
+func mapType(icebergType string) (*types.FieldType, error) {
+	switch strings.ToLower(icebergType) {
+	case "boolean":
+		return types.NewFieldType(mysql.TypeTiny), nil
+	case "int":
+		return types.NewFieldType(mysql.TypeLong), nil
+	case "long":
+		return types.NewFieldType(mysql.TypeLonglong), nil
+	case "float":
+		return types.NewFieldType(mysql.TypeFloat), nil
+	case "double":
+		return types.NewFieldType(mysql.TypeDouble), nil
+	case "string":
+		return types.NewFieldType(mysql.TypeVarString), nil
+	case "binary":
+		return types.NewFieldType(mysql.TypeBlob), nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported Iceberg type %q", ErrInvalidMetadata, icebergType)
+	}
+}

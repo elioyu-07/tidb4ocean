@@ -1,0 +1,99 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package iceberg
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRESTCatalogLoadsLatestSnapshotAndSchema(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/namespaces/analytics/tables/orders", r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"metadata": map[string]any{
+				"current-schema-id": 0,
+				"schemas": []any{map[string]any{"schema-id": 0, "fields": []any{
+					map[string]any{"id": 1, "name": "id", "required": true, "type": "long"},
+					map[string]any{"id": 2, "name": "name", "required": false, "type": "string"},
+				}}},
+				"current-snapshot-id": 42,
+				"snapshots":           []any{map[string]any{"snapshot-id": 42, "manifest-list": "manifests-42"}},
+			},
+		})
+	}))
+	defer server.Close()
+
+	provider := &Provider{Catalog: &RESTCatalog{BaseURL: server.URL}, Namespace: "analytics", Table: "orders"}
+	columns, err := provider.Schema(context.Background(), external.ExternalIdentity{})
+	require.NoError(t, err)
+	require.Len(t, columns, 2)
+	require.Equal(t, "id", columns[0].Name.O)
+	require.Equal(t, "name", columns[1].Name.O)
+
+	result, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	r := result.(*reader)
+	require.Equal(t, int64(42), r.SnapshotID())
+	require.NoError(t, r.Open(context.Background()))
+}
+
+func TestProviderPlansDeterministicManifestTasksForFixedSnapshot(t *testing.T) {
+	provider := &Provider{
+		Catalog:   &RESTCatalog{BaseURL: "http://catalog.invalid"},
+		Namespace: "analytics", Table: "orders",
+		Manifests: JSONManifestLoader{Load: func(_ context.Context, path string) ([]string, error) {
+			if path == "manifest-list-7" {
+				return []string{"manifest-a", "manifest-b"}, nil
+			}
+			return []string{"file-" + path + ".parquet"}, nil
+		}},
+	}
+	provider.Catalog = fakeCatalog{metadata: TableMetadata{
+		CurrentSchemaID: 0,
+		Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+		CurrentSnapshot: 7,
+		Snapshots:       []Snapshot{{SnapshotID: 7, ManifestList: "manifest-list-7"}},
+		ManifestLists:   map[int64]string{7: "manifest-list-7"},
+	}}
+	result, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	tasks := result.(*reader).Tasks()
+	require.Equal(t, []ScanTask{
+		{SnapshotID: "7", Manifest: "manifest-a", DataFiles: []string{"file-manifest-a.parquet"}},
+		{SnapshotID: "7", Manifest: "manifest-b", DataFiles: []string{"file-manifest-b.parquet"}},
+	}, tasks)
+}
+
+func TestRESTCatalogClassifiesFailures(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	_, err := (&RESTCatalog{BaseURL: server.URL}).LoadTable(context.Background(), "analytics", "missing")
+	require.ErrorIs(t, err, ErrCatalogNotFound)
+
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer bad.Close()
+	_, err = (&RESTCatalog{BaseURL: bad.URL}).LoadTable(context.Background(), "analytics", "orders")
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrInvalidMetadata))
+}
+
+type fakeCatalog struct{ metadata TableMetadata }
+
+func (f fakeCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
+	return f.metadata, nil
+}
