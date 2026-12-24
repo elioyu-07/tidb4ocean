@@ -407,10 +407,14 @@ func setupExternalConnector() {
 		return
 	}
 	external.SetLakeCapabilityEnabled(true)
-	external.RegisterConnector("iceberg", iceberg.NewConnectorFactoryWithReader(
+	icebergFactory := iceberg.NewConnectorFactoryWithReader(
 		&iceberg.RESTCatalog{BaseURL: catalogURL}, iceberg.AvroManifestLoader{Store: store}, store,
 		externalparquet.ArrowDecoder{Store: store, Retries: 2}, 2,
-	))
+	)
+	external.RegisterConnector("iceberg", icebergFactory)
+	// Catalog descriptors use the provider name `iceberg-rest`; keep that
+	// identity stable while accepting it at the execution connector seam.
+	external.RegisterConnector("iceberg-rest", icebergFactory)
 	// Install the Catalog-native planner hooks for every new SQL session. The
 	// session supplies its persistent registry, current principal, and SET
 	// CATALOG state; this factory only closes over server-side REST/S3 wiring.

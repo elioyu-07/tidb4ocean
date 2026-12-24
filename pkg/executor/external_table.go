@@ -32,6 +32,7 @@ type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
 	tableInfo     *model.TableInfo
 	objectContext *external.ExternalObjectContext
+	authorization *external.CatalogAuthorizationBinding
 	reader        external.BatchReader
 	rows          [][]types.Datum
 	rowIdx        int
@@ -59,7 +60,15 @@ func newExternalTableReaderExec(
 ) *ExternalTableReaderExec {
 	columnOffsets := make([]int, len(columns))
 	for i, column := range columns {
-		columnOffsets[i] = column.Index
+		// A non-primary-key TiDB table may carry the synthetic _tidb_rowid in
+		// the scan schema. External sources do not expose that virtual column;
+		// projectRow supplies a deterministic placeholder instead of indexing
+		// past the source row.
+		if column.ID == model.ExtraHandleID {
+			columnOffsets[i] = -1
+		} else {
+			columnOffsets[i] = column.Index
+		}
 	}
 	reader := &ExternalTableReaderExec{
 		BaseExecutorV2: exec.NewBaseExecutorV2(vars, schema, id),
@@ -83,8 +92,13 @@ func newExternalTableReaderExecFromPlan(
 	columns []*expression.Column,
 	scanPlanID int,
 	objectContext *external.ExternalObjectContext,
+	authorization ...external.CatalogAuthorizationBinding,
 ) (*ExternalTableReaderExec, error) {
 	reader := newExternalTableReaderExec(vars, schema, id, tableInfo, columns, scanPlanID)
+	if len(authorization) > 0 {
+		binding := authorization[0]
+		reader.authorization = &binding
+	}
 	if objectContext != nil {
 		if err := reader.SetObjectContext(*objectContext); err != nil {
 			return nil, err
@@ -139,6 +153,13 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 	var reader external.BatchReader
 	var err error
 	if e.objectContext != nil {
+		if e.authorization != nil && e.authorization.Authorizer != nil {
+			principal := ""
+			if e.authorization.Principal != nil {
+				principal = e.authorization.Principal()
+			}
+			ctx = external.WithCatalogAuthorization(ctx, principal, e.authorization.Authorizer())
+		}
 		reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
 	} else {
 		reader, err = external.NewReader(ctx, e.tableInfo)
@@ -231,6 +252,10 @@ func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, 
 	}
 	projected := make([]types.Datum, len(e.columnOffsets))
 	for i, offset := range e.columnOffsets {
+		if offset == -1 {
+			projected[i] = types.NewIntDatum(0)
+			continue
+		}
 		if offset < 0 || offset >= len(row) {
 			return nil, errors.Errorf("external batch row has %d columns, requested column offset %d", len(row), offset)
 		}

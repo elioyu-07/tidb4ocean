@@ -91,9 +91,14 @@ func installCatalogRuntime(s *session) {
 	if err != nil || registry == nil {
 		return
 	}
+	authorizer := &sessionCatalogAuthorizer{session: s}
+	external.SetCatalogAuthorizationBinding(s, external.CatalogAuthorizationBinding{
+		Principal:  func() string { return sessionCatalogPrincipal(s) },
+		Authorizer: func() external.CatalogAuthorizer { return authorizer },
+	})
 	external.InstallCatalogRuntime(s, external.CatalogRuntimeContext{
 		Registry:   registry,
-		Authorizer: &sessionCatalogAuthorizer{session: s},
+		Authorizer: authorizer,
 		Principal:  func() string { return sessionCatalogPrincipal(s) },
 		Session:    func() external.CatalogSession { return external.CatalogSessionFromContext(s) },
 	})

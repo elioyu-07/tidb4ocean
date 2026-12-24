@@ -35,6 +35,34 @@ type CatalogRuntime struct {
 // behavior while still failing closed for Catalog-qualified names.
 type CatalogRuntimeFactory func(CatalogRuntimeContext) CatalogRuntime
 
+// CatalogAuthorizationBinding carries the worker re-authorization callback
+// from a session into an executor context without exposing session internals
+// to the external reader package.
+type CatalogAuthorizationBinding struct {
+	Principal  func() string
+	Authorizer func() CatalogAuthorizer
+}
+
+type CatalogAuthorizationBindingKey struct{}
+
+func (CatalogAuthorizationBindingKey) String() string {
+	return "external.catalog_authorization_binding"
+}
+
+func SetCatalogAuthorizationBinding(ctx interface{ SetValue(fmt.Stringer, any) }, binding CatalogAuthorizationBinding) {
+	if ctx != nil {
+		ctx.SetValue(CatalogAuthorizationBindingKey{}, binding)
+	}
+}
+
+func CatalogAuthorizationBindingFromContext(ctx interface{ Value(fmt.Stringer) any }) (CatalogAuthorizationBinding, bool) {
+	if ctx == nil {
+		return CatalogAuthorizationBinding{}, false
+	}
+	binding, ok := ctx.Value(CatalogAuthorizationBindingKey{}).(CatalogAuthorizationBinding)
+	return binding, ok && binding.Authorizer != nil
+}
+
 var catalogRuntimeFactory struct {
 	sync.RWMutex
 	factory CatalogRuntimeFactory

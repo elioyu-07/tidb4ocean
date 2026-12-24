@@ -43,6 +43,15 @@ func TestExternalTableReaderExecPassesPinnedContextToProvider(t *testing.T) {
 	require.NoError(t, exec.Close())
 }
 
+func TestExternalTableReaderExecSynthesizesExtraHandleColumn(t *testing.T) {
+	column := &expression.Column{ID: model.ExtraHandleID, Index: 1}
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	row, err := exec.projectRow([]types.Datum{types.NewIntDatum(7)})
+	require.NoError(t, err)
+	require.Len(t, row, 1)
+	require.Equal(t, int64(0), row[0].GetInt64())
+}
+
 type executorPinnedProvider struct{}
 
 func (executorPinnedProvider) NewReader(ctx context.Context, _ *model.TableInfo) (external.BatchReader, error) {

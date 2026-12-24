@@ -16,7 +16,7 @@ query_pid=$!
 query_id=""
 for _ in $(seq 1 100); do
   query_id=$("${MYSQL[@]}" -N -B -e \
-    "SELECT ID FROM information_schema.processlist WHERE COMMAND='Query' AND INFO LIKE '%${CANCELLATION_TABLE}%' ORDER BY TIME DESC LIMIT 1;" \
+    "SELECT ID FROM information_schema.processlist WHERE COMMAND='Query' AND ID <> CONNECTION_ID() AND INFO LIKE '%${CANCELLATION_TABLE}%' ORDER BY TIME DESC LIMIT 1;" \
     2>/dev/null | head -1 || true)
   if [[ -n "$query_id" ]]; then
     break

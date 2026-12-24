@@ -54,6 +54,7 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/unionexec"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
@@ -3875,8 +3876,12 @@ func (b *executorBuilder) buildTableReader(v *plannercore.PhysicalTableReader) e
 	}
 	assertByItemsAreColumns(ts.ByItems)
 	if ts.Table.IsExternal {
+		var authorization []external.CatalogAuthorizationBinding
+		if binding, ok := external.CatalogAuthorizationBindingFromContext(b.sctx); ok {
+			authorization = append(authorization, binding)
+		}
 		reader, err := newExternalTableReaderExecFromPlan(
-			b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns, ts.ID(), ts.ExternalObjectContext,
+			b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns, ts.ID(), ts.ExternalObjectContext, authorization...,
 		)
 		if err != nil {
 			b.err = err

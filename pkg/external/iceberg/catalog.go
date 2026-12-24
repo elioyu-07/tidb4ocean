@@ -226,6 +226,14 @@ type CatalogProvider interface {
 
 var _ CatalogProvider = (*RESTCatalog)(nil)
 
+// SchemaFromMetadata materializes columns from an already pinned metadata
+// record. Keeping this on RESTCatalog lets the Catalog-native resolver use the
+// same provider instance for remote identity, schema materialization, and
+// snapshot pinning without performing a second metadata load.
+func (c *RESTCatalog) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
+	return schemaColumnsFromMetadata(metadata)
+}
+
 func (c *RESTCatalog) endpoint(parts ...string) string {
 	path := "/v1"
 	if prefix := strings.Trim(c.Prefix, "/"); prefix != "" {
@@ -437,6 +445,10 @@ func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*
 // metadata record. It performs no remote I/O, so the schema and snapshot used
 // by a statement come from one metadata load.
 func (p *Provider) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
+	return schemaColumnsFromMetadata(metadata)
+}
+
+func schemaColumnsFromMetadata(metadata TableMetadata) ([]*model.ColumnInfo, error) {
 	for _, schema := range metadata.Schemas {
 		if schema.SchemaID != metadata.CurrentSchemaID {
 			continue
