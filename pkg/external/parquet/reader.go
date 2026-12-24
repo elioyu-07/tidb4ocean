@@ -96,6 +96,7 @@ type Reader struct {
 	idx        int
 	opened     bool
 	metrics    external.ScanMetrics
+	fileIdx    int
 	mu         sync.Mutex
 }
 
@@ -111,30 +112,8 @@ func (r *Reader) Open(ctx context.Context) error {
 	}
 	r.batches = nil
 	r.idx = 0
+	r.fileIdx = 0
 	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files))}
-	for _, key := range r.files {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		footer, err := ReadFooter(ctx, r.store, key, r.retries)
-		if err != nil {
-			return err
-		}
-		batches, err := r.decoder.Decode(ctx, key, footer, r.projection)
-		if err != nil {
-			return err
-		}
-		r.batches = append(r.batches, batches...)
-		r.metrics.ReadFiles++
-		for _, batch := range batches {
-			r.metrics.Rows += int64(len(batch.Rows))
-			for _, row := range batch.Rows {
-				for _, datum := range row {
-					r.metrics.Bytes += datum.EstimatedMemUsage()
-				}
-			}
-		}
-	}
 	r.opened = true
 	return nil
 }
@@ -148,8 +127,31 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	if !r.opened {
 		return external.ExternalBatch{}, errors.New("Parquet reader is not open")
 	}
-	if r.idx >= len(r.batches) {
-		return external.ExternalBatch{}, io.EOF
+	for r.idx >= len(r.batches) {
+		if r.fileIdx >= len(r.files) {
+			return external.ExternalBatch{}, io.EOF
+		}
+		key := r.files[r.fileIdx]
+		r.fileIdx++
+		footer, err := ReadFooter(ctx, r.store, key, r.retries)
+		if err != nil {
+			return external.ExternalBatch{}, err
+		}
+		batches, err := r.decoder.Decode(ctx, key, footer, r.projection)
+		if err != nil {
+			return external.ExternalBatch{}, err
+		}
+		r.batches = batches
+		r.idx = 0
+		r.metrics.ReadFiles++
+		for _, batch := range batches {
+			r.metrics.Rows += int64(len(batch.Rows))
+			for _, row := range batch.Rows {
+				for _, datum := range row {
+					r.metrics.Bytes += datum.EstimatedMemUsage()
+				}
+			}
+		}
 	}
 	batch := r.batches[r.idx]
 	r.idx++
@@ -162,6 +164,7 @@ func (r *Reader) Close() error {
 	r.opened = false
 	r.batches = nil
 	r.idx = 0
+	r.fileIdx = 0
 	return nil
 }
 

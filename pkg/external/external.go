@@ -262,6 +262,25 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 	return provider.NewReader(ctx, tableInfo)
 }
 
+// ValidateReader checks the lightweight statement-start prerequisites without
+// creating a provider or opening any external files. The executor uses this to
+// preserve early capability/provider errors while deferring source I/O.
+func ValidateReader(tableInfo *model.TableInfo) error {
+	if !LakeCapabilityEnabled() {
+		return ErrCapabilityDisabled
+	}
+	if tableInfo == nil {
+		return errors.New("external table metadata is nil")
+	}
+	if _, ok := providers.Load(tableInfo.ID); ok {
+		return nil
+	}
+	if _, ok := connectorFactories.Load(strings.ToLower(tableInfo.ExternalConnector)); !ok {
+		return fmt.Errorf("%w: table ID %d", ErrProviderNotRegistered, tableInfo.ID)
+	}
+	return nil
+}
+
 // MockProvider is a deterministic provider for SQL integration tests.
 type MockProvider struct {
 	Batches       []ExternalBatch

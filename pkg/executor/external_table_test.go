@@ -134,6 +134,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "projection", metricRows[0][7])
 	require.Equal(t, "filter,limit,aggregate", metricRows[0][8])
 	externalExplain := tk.MustQuery("EXPLAIN SELECT id FROM orders").Rows()
+	// External scans execute in TiDB, not in a TiKV coprocessor task.
+	require.Equal(t, "root", externalExplain[1][2])
 	require.Contains(t, externalExplain[1][4], "external source:connector=mock")
 	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")
 	require.Contains(t, externalExplain[1][4], "pushed-down:projection")
@@ -144,6 +146,7 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	// TableFullScan source; a zero source count hides real scan work.
 	require.Equal(t, "2", analyzed[1][2])
 	require.Equal(t, "2", analyzed[2][2])
+	require.Equal(t, "root", analyzed[2][3])
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])
