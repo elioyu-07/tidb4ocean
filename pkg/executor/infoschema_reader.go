@@ -16,6 +16,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -39,6 +40,7 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/executor/internal/pdhelper"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	infoschemacontext "github.com/pingcap/tidb/pkg/infoschema/context"
 	"github.com/pingcap/tidb/pkg/keyspace"
@@ -88,6 +90,34 @@ import (
 	pd "github.com/tikv/pd/client/http"
 	"go.uber.org/zap"
 )
+
+// externalScanMetricsRetriever exposes the latest completed External Table
+// scan for operational diagnostics. It intentionally returns one row per
+// table ID and does not include credentials or endpoint details.
+type externalScanMetricsRetriever struct {
+	dummyCloser
+	table     *model.TableInfo
+	retrieved bool
+}
+
+func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.Context) ([][]types.Datum, error) {
+	if e.retrieved {
+		return nil, nil
+	}
+	e.retrieved = true
+	metrics := external.SnapshotScanMetrics()
+	rows := make([][]types.Datum, 0, len(metrics))
+	for tableID, metric := range metrics {
+		rows = append(rows, types.MakeDatums(
+			tableID, metric.SnapshotID, metric.SelectedFiles, metric.PrunedFiles,
+			metric.ReadFiles, metric.Rows, metric.Bytes, metric.PushedDown, metric.Residual,
+		))
+	}
+	slices.SortFunc(rows, func(a, b []types.Datum) int {
+		return cmp.Compare(a[0].GetInt64(), b[0].GetInt64())
+	})
+	return rows, nil
+}
 
 var lowerPrimaryKeyName = strings.ToLower(mysql.PrimaryKeyName)
 

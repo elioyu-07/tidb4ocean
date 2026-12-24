@@ -148,6 +148,24 @@ func ResetScanMetrics(tableID int64) {
 	scanMetrics.Delete(tableID)
 }
 
+// SnapshotScanMetrics returns a point-in-time copy of the latest metrics for
+// every external table that has completed a scan.
+func SnapshotScanMetrics() map[int64]ScanMetrics {
+	metrics := make(map[int64]ScanMetrics)
+	scanMetrics.Range(func(key, value any) bool {
+		tableID, ok := key.(int64)
+		if !ok {
+			return true
+		}
+		entry, ok := value.(ScanMetrics)
+		if ok {
+			metrics[tableID] = entry
+		}
+		return true
+	})
+	return metrics
+}
+
 // RegisterProvider installs a provider for a table ID. It is intentionally
 // process-local for the first mock vertical slice.
 func RegisterProvider(tableID int64, provider TableProvider) {

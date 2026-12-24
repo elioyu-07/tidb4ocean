@@ -8,6 +8,7 @@ package executor_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -123,6 +124,15 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Greater(t, metrics.Bytes, int64(0))
 	require.Equal(t, "projection", metrics.PushedDown)
 	require.Equal(t, "filter,limit,aggregate", metrics.Residual)
+	// Runtime scan diagnostics are exposed through INFORMATION_SCHEMA so an
+	// operator can inspect the last completed external scan without reaching
+	// into process-local Go state.
+	metricRows := tk.MustQuery("SELECT table_id, snapshot_id, selected_files, pruned_files, read_files, `rows`, bytes, pushed_down, residual FROM information_schema.tidb_external_scan_metrics WHERE table_id = " + fmt.Sprint(tableInfo.Meta().ID)).Rows()
+	require.Len(t, metricRows, 1)
+	require.Equal(t, fmt.Sprint(tableInfo.Meta().ID), metricRows[0][0])
+	require.Equal(t, "2", metricRows[0][5])
+	require.Equal(t, "projection", metricRows[0][7])
+	require.Equal(t, "filter,limit,aggregate", metricRows[0][8])
 	externalExplain := tk.MustQuery("EXPLAIN SELECT id FROM orders").Rows()
 	require.Contains(t, externalExplain[1][4], "external source:connector=mock")
 	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")

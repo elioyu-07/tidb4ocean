@@ -2287,6 +2287,13 @@ func (b *executorBuilder) buildMemTable(v *plannercore.PhysicalMemTable) exec.Ex
 			},
 		}
 	case util.InformationSchemaName.L:
+		if v.Table.Name.L == strings.ToLower(infoschema.TableTiDBExternalScanMetrics) {
+			return &MemTableReaderExec{
+				BaseExecutor: exec.NewBaseExecutor(b.sctx, v.Schema(), v.ID()),
+				table:        v.Table,
+				retriever:    &externalScanMetricsRetriever{table: v.Table},
+			}
+		}
 		switch v.Table.Name.L {
 		case strings.ToLower(infoschema.TableClusterConfig):
 			return &MemTableReaderExec{

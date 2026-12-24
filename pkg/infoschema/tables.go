@@ -222,6 +222,8 @@ const (
 	TableKeywords = "KEYWORDS"
 	// TableTiDBIndexUsage is a table to show the usage stats of indexes in the current instance.
 	TableTiDBIndexUsage = "TIDB_INDEX_USAGE"
+	// TableTiDBExternalScanMetrics exposes the latest completed External Table scan metrics.
+	TableTiDBExternalScanMetrics = "TIDB_EXTERNAL_SCAN_METRICS"
 )
 
 const (
@@ -344,6 +346,7 @@ var tableIDMap = map[string]int64{
 	TableTiDBIndexUsage:                  autoid.InformationSchemaDBID + 93,
 	ClusterTableTiDBIndexUsage:           autoid.InformationSchemaDBID + 94,
 	TableTiFlashIndexes:                  autoid.InformationSchemaDBID + 95,
+	TableTiDBExternalScanMetrics:         autoid.InformationSchemaDBID + 96,
 }
 
 // columnInfo represents the basic column information of all kinds of INFORMATION_SCHEMA tables
@@ -1274,6 +1277,18 @@ var tableMetricSummaryByLabelCols = []columnInfo{
 	{name: "MIN_VALUE", tp: mysql.TypeDouble, size: 22, decimal: 6},
 	{name: "MAX_VALUE", tp: mysql.TypeDouble, size: 22, decimal: 6},
 	{name: "COMMENT", tp: mysql.TypeVarchar, size: 256},
+}
+
+var tableTiDBExternalScanMetricsCols = []columnInfo{
+	{name: "TABLE_ID", tp: mysql.TypeLonglong, size: 21},
+	{name: "SNAPSHOT_ID", tp: mysql.TypeLonglong, size: 21},
+	{name: "SELECTED_FILES", tp: mysql.TypeLonglong, size: 21},
+	{name: "PRUNED_FILES", tp: mysql.TypeLonglong, size: 21},
+	{name: "READ_FILES", tp: mysql.TypeLonglong, size: 21},
+	{name: "ROWS", tp: mysql.TypeLonglong, size: 21},
+	{name: "BYTES", tp: mysql.TypeLonglong, size: 21},
+	{name: "PUSHED_DOWN", tp: mysql.TypeVarchar, size: 256},
+	{name: "RESIDUAL", tp: mysql.TypeVarchar, size: 256},
 }
 
 var tableDDLJobsCols = []columnInfo{
@@ -2399,6 +2414,7 @@ var tableNameToColumns = map[string][]columnInfo{
 	TableTiDBCheckConstraints:               tableTiDBCheckConstraintsCols,
 	TableKeywords:                           tableKeywords,
 	TableTiDBIndexUsage:                     tableTiDBIndexUsage,
+	TableTiDBExternalScanMetrics:            tableTiDBExternalScanMetricsCols,
 }
 
 func createInfoSchemaTable(_ autoid.Allocators, _ func() (pools.Resource, error), meta *model.TableInfo) (table.Table, error) {
