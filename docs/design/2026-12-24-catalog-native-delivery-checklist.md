@@ -39,13 +39,16 @@ CatalogResolver 绑定实际 SQL name-resolution 属于 C3，不阻塞 C1 关闭
 **验收：** 重启后 descriptor 可加载；并发 create/update 有唯一性和版本冲突；任何
 查询结果、日志和行数据都不含 raw secret；远端 REST Catalog 不收到 drop 请求。
 
-### C2. Catalog DDL control plane
+### C2. Catalog DDL control plane (in progress)
 
 **目标：** 增加 `CREATE/ALTER/DROP EXTERNAL CATALOG` AST、parser、executor 和
 权限检查。
 
 **范围：** 只管理本地 descriptor；连接性验证可单独作为显式管理操作；不得在 DDL
 中写 endpoint/warehouse/secret 明文。
+
+**当前进度：** `CREATE EXTERNAL CATALOG` AST/grammar/restore round-trip 已完成；
+当前 slice 还未接 executor、权限检查或 ALTER/DROP。
 
 **验收：** parser restore round-trip；重复/未知/无权限/版本冲突有稳定错误；DROP
 后本地 resolver 失败而远端表保持不变。

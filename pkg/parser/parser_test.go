@@ -55,6 +55,27 @@ func TestCreateExternalTableSyntax(t *testing.T) {
 	require.Equal(t, "lake", create.ExternalCredentialProfile)
 }
 
+func TestCreateExternalCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='cred-lake', owner='alice')", "", "")
+	require.NoError(t, err)
+	catalog, ok := stmt.(*ast.CreateExternalCatalogStmt)
+	require.True(t, ok)
+	require.Equal(t, "lake", catalog.CatalogName.O)
+	require.Equal(t, map[string]string{
+		"provider": "iceberg-rest", "credential_profile": "cred-lake", "owner": "alice",
+	}, catalog.Options)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "CREATE EXTERNAL CATALOG `lake` WITH (`credential_profile` = 'cred-lake', `owner` = 'alice', `provider` = 'iceberg-rest')", restored.String())
+
+	stmt, err = p.ParseOneStmt("CREATE EXTERNAL CATALOG IF NOT EXISTS lake", "", "")
+	require.NoError(t, err)
+	catalog = stmt.(*ast.CreateExternalCatalogStmt)
+	require.True(t, catalog.IfNotExists)
+	require.Empty(t, catalog.Options)
+}
+
 func TestMaxParenthesesDepth(t *testing.T) {
 	p := parser.New()
 	nestedExpr := func(depth int) string {

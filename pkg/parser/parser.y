@@ -94,6 +94,7 @@ import (
 	call              "CALL"
 	cascade           "CASCADE"
 	caseKwd           "CASE"
+	catalog           "CATALOG"
 	change            "CHANGE"
 	charType          "CHAR"
 	character         "CHARACTER"
@@ -432,6 +433,7 @@ import (
 	expansion             "EXPANSION"
 	expire                "EXPIRE"
 	extended              "EXTENDED"
+	external              "EXTERNAL"
 	failedLoginAttempts   "FAILED_LOGIN_ATTEMPTS"
 	faultsSym             "FAULTS"
 	fields                "FIELDS"
@@ -697,7 +699,6 @@ import (
 	workload              "WORKLOAD"
 	x509                  "X509"
 	yearType              "YEAR"
-	external              "EXTERNAL"
 
 	/* The following tokens belong to NotKeywordToken. Notice: make sure these tokens are contained in NotKeywordToken. */
 	addDate               "ADDDATE"
@@ -985,6 +986,7 @@ import (
 	CreateUserStmt             "CREATE User statement"
 	CreateRoleStmt             "CREATE Role statement"
 	CreateDatabaseStmt         "Create Database Statement"
+	CreateExternalStmt         "CREATE EXTERNAL statement"
 	CreateIndexStmt            "CREATE INDEX statement"
 	CreateBindingStmt          "CREATE BINDING statement"
 	CreatePolicyStmt           "CREATE PLACEMENT POLICY statement"
@@ -1627,6 +1629,7 @@ import (
 	ProcedurceLabelOpt              "Optional Procedure label name"
 
 %precedence empty
+%precedence external
 %precedence statsExtended
 %precedence as
 %precedence placement
@@ -4533,12 +4536,59 @@ DatabaseOptionList:
  *      )
  *******************************************************************/
 CreateTableStmt:
-	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName TableElementListOpt ExternalTableOptionsOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
+	"CREATE" OptTemporary "TABLE" IfNotExists TableName TableElementListOpt ExternalTableOptionsOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
+	{
+		stmt := $6.(*ast.CreateTableStmt)
+		stmt.Table = $5.(*ast.TableName)
+		stmt.IfNotExists = $4.(bool)
+		stmt.IsExternal = false
+		stmt.TemporaryKeyword = $2.(ast.TemporaryKeyword)
+		stmt.Options = $8.([]*ast.TableOption)
+		if $7 != nil {
+			for key, value := range $7.(map[string]string) {
+				stmt.SetExternalOption(key, value)
+			}
+		}
+		if $9 != nil {
+			stmt.Partition = $9.(*ast.PartitionOptions)
+		}
+		stmt.OnDuplicate = $10.(ast.OnDuplicateKeyHandlingType)
+		stmt.Select = $12.(*ast.CreateTableStmt).Select
+		if ($13 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $13 == nil) {
+			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
+		} else {
+			if stmt.TemporaryKeyword == ast.TemporaryGlobal {
+				stmt.OnCommitDelete = $13.(bool)
+			}
+		}
+		$$ = stmt
+	}
+|	"CREATE" OptTemporary "TABLE" IfNotExists TableName LikeTableWithOrWithoutParen OnCommitOpt
+	{
+		tmp := &ast.CreateTableStmt{
+			Table:            $5.(*ast.TableName),
+			ReferTable:       $6.(*ast.TableName),
+			IfNotExists:      $4.(bool),
+			IsExternal:       false,
+			TemporaryKeyword: $2.(ast.TemporaryKeyword),
+		}
+		if ($7 != nil && tmp.TemporaryKeyword != ast.TemporaryGlobal) || (tmp.TemporaryKeyword == ast.TemporaryGlobal && $7 == nil) {
+			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
+		} else {
+			if tmp.TemporaryKeyword == ast.TemporaryGlobal {
+				tmp.OnCommitDelete = $7.(bool)
+			}
+		}
+		$$ = tmp
+	}
+
+CreateExternalStmt:
+	"CREATE" OptTemporary "EXTERNAL" "TABLE" IfNotExists TableName TableElementListOpt ExternalTableOptionsOpt CreateTableOptionListOpt PartitionOpt DuplicateOpt AsOpt CreateTableSelectOpt OnCommitOpt
 	{
 		stmt := $7.(*ast.CreateTableStmt)
 		stmt.Table = $6.(*ast.TableName)
 		stmt.IfNotExists = $5.(bool)
-		stmt.IsExternal = $3.(bool)
+		stmt.IsExternal = true
 		stmt.TemporaryKeyword = $2.(ast.TemporaryKeyword)
 		stmt.Options = $9.([]*ast.TableOption)
 		if $8 != nil {
@@ -4553,30 +4603,38 @@ CreateTableStmt:
 		stmt.Select = $13.(*ast.CreateTableStmt).Select
 		if ($14 != nil && stmt.TemporaryKeyword != ast.TemporaryGlobal) || (stmt.TemporaryKeyword == ast.TemporaryGlobal && $14 == nil) {
 			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
-		} else {
-			if stmt.TemporaryKeyword == ast.TemporaryGlobal {
-				stmt.OnCommitDelete = $14.(bool)
-			}
+		} else if stmt.TemporaryKeyword == ast.TemporaryGlobal {
+			stmt.OnCommitDelete = $14.(bool)
 		}
 		$$ = stmt
 	}
-|	"CREATE" OptTemporary ExternalOpt "TABLE" IfNotExists TableName LikeTableWithOrWithoutParen OnCommitOpt
+|	"CREATE" OptTemporary "EXTERNAL" "TABLE" IfNotExists TableName LikeTableWithOrWithoutParen OnCommitOpt
 	{
 		tmp := &ast.CreateTableStmt{
 			Table:            $6.(*ast.TableName),
 			ReferTable:       $7.(*ast.TableName),
 			IfNotExists:      $5.(bool),
-			IsExternal:       $3.(bool),
+			IsExternal:       true,
 			TemporaryKeyword: $2.(ast.TemporaryKeyword),
 		}
 		if ($8 != nil && tmp.TemporaryKeyword != ast.TemporaryGlobal) || (tmp.TemporaryKeyword == ast.TemporaryGlobal && $8 == nil) {
 			yylex.AppendError(yylex.Errorf("GLOBAL TEMPORARY and ON COMMIT DELETE ROWS must appear together"))
-		} else {
-			if tmp.TemporaryKeyword == ast.TemporaryGlobal {
-				tmp.OnCommitDelete = $8.(bool)
-			}
+		} else if tmp.TemporaryKeyword == ast.TemporaryGlobal {
+			tmp.OnCommitDelete = $8.(bool)
 		}
 		$$ = tmp
+	}
+|	"CREATE" OptTemporary "EXTERNAL" "CATALOG" IfNotExists Identifier ExternalTableOptionsOpt
+	{
+		options := map[string]string{}
+		if $7 != nil {
+			options = $7.(map[string]string)
+		}
+		$$ = &ast.CreateExternalCatalogStmt{
+			IfNotExists: $5.(bool),
+			CatalogName: model.NewCIStr($6),
+			Options:     options,
+		}
 	}
 
 ExternalOpt:
@@ -5427,7 +5485,7 @@ DropTableStmt:
 	}
 
 OptTemporary:
-	/* empty */
+	/* empty */ %prec empty
 	{
 		$$ = ast.TemporaryNone
 	}
@@ -12391,6 +12449,7 @@ Statement:
 |	CalibrateResourceStmt
 |	CancelDistributionJobStmt
 |	CreateDatabaseStmt
+|	CreateExternalStmt
 |	CreateIndexStmt
 |	CreateTableStmt
 |	CreateViewStmt

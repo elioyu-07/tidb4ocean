@@ -42,6 +42,7 @@ var Keywords = []KeywordsType{
 	{"CALL", true, "reserved"},
 	{"CASCADE", true, "reserved"},
 	{"CASE", true, "reserved"},
+	{"CATALOG", true, "reserved"},
 	{"CHANGE", true, "reserved"},
 	{"CHAR", true, "reserved"},
 	{"CHARACTER", true, "reserved"},

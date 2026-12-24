@@ -166,6 +166,8 @@ func GetStmtLabel(stmtNode StmtNode) string {
 		return "CompactTable"
 	case *CreateDatabaseStmt:
 		return "CreateDatabase"
+	case *CreateExternalCatalogStmt:
+		return "CreateExternalCatalog"
 	case *CreateIndexStmt:
 		return "CreateIndex"
 	case *CreateTableStmt:

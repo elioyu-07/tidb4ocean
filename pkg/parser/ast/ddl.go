@@ -15,6 +15,7 @@ package ast
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/pingcap/errors"
@@ -33,6 +34,7 @@ var (
 	_ DDLNode = &AlterPlacementPolicyStmt{}
 	_ DDLNode = &AlterResourceGroupStmt{}
 	_ DDLNode = &CreateDatabaseStmt{}
+	_ DDLNode = &CreateExternalCatalogStmt{}
 	_ DDLNode = &CreateIndexStmt{}
 	_ DDLNode = &CreateTableStmt{}
 	_ DDLNode = &CreateViewStmt{}
@@ -59,6 +61,50 @@ var (
 	_ Node = &IndexPartSpecification{}
 	_ Node = &ReferenceDef{}
 )
+
+// CreateExternalCatalogStmt registers a local Catalog descriptor. Options are
+// references only (provider, credential_profile, owner, etc.); endpoint and
+// secret values are rejected by the executor layer.
+type CreateExternalCatalogStmt struct {
+	ddlNode
+	IfNotExists bool
+	CatalogName model.CIStr
+	Options     map[string]string
+}
+
+func (n *CreateExternalCatalogStmt) Restore(ctx *format.RestoreCtx) error {
+	ctx.WriteKeyWord("CREATE EXTERNAL CATALOG ")
+	if n.IfNotExists {
+		ctx.WriteKeyWord("IF NOT EXISTS ")
+	}
+	ctx.WriteName(n.CatalogName.O)
+	if len(n.Options) > 0 {
+		ctx.WriteKeyWord(" WITH (")
+		keys := make([]string, 0, len(n.Options))
+		for key := range n.Options {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for i, key := range keys {
+			if i > 0 {
+				ctx.WritePlain(", ")
+			}
+			ctx.WriteName(key)
+			ctx.WritePlain(" = ")
+			ctx.WriteString(n.Options[key])
+		}
+		ctx.WritePlain(")")
+	}
+	return nil
+}
+
+func (n *CreateExternalCatalogStmt) Accept(v Visitor) (Node, bool) {
+	newNode, skipChildren := v.Enter(n)
+	if skipChildren {
+		return v.Leave(newNode)
+	}
+	return v.Leave(newNode)
+}
 
 // CharsetOpt is used for parsing charset option from SQL.
 type CharsetOpt struct {
