@@ -56,12 +56,15 @@ pinned build.
 ## Run the journey
 
 `acceptance.sh` requires the deployment-specific `CREATE EXTERNAL TABLE` DDL
-and explicit checks for failure classification and cancellation. For example:
+and explicit checks for failure classification and cancellation. Use
+`FAILURE_CHECK_CMD` when the check must assert expected SQL failures; the
+command must exit zero only after validating the error class. For example:
 
 ```bash
 EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE lake_orders ...' \
-FAILURE_CHECK_SQL='SELECT lake_test_invalid_credentials();' \
+FAILURE_CHECK_CMD='./check-failures.sh' \
 CANCELLATION_CHECK_CMD='./cancel-long-query.sh' \
+ISOLATION_TABLE='test.lake_orders' \
 tests/release-gate/run.sh e2e
 ```
 

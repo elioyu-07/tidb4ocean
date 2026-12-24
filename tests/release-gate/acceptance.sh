@@ -49,12 +49,19 @@ sql_lake -e "${SNAPSHOT_SQL:-SELECT COUNT(*) FROM lake_orders;}"
 sql_lake -e "${SNAPSHOT_AFTER_UPDATE_SQL:-SELECT COUNT(*) FROM lake_orders;}"
 
 echo '[7/8] Classified failure and cancellation checks'
-if [[ -n "${FAILURE_CHECK_SQL:-}" ]]; then sql_lake -e "$FAILURE_CHECK_SQL"; else echo 'FAILURE_CHECK_SQL not supplied; gate is incomplete' >&2; exit 1; fi
+if [[ -n "${FAILURE_CHECK_CMD:-}" ]]; then
+  bash -c "$FAILURE_CHECK_CMD"
+elif [[ -n "${FAILURE_CHECK_SQL:-}" ]]; then
+  sql_lake -e "$FAILURE_CHECK_SQL"
+else
+  echo 'FAILURE_CHECK_CMD or FAILURE_CHECK_SQL not supplied; gate is incomplete' >&2
+  exit 1
+fi
 if [[ -n "${CANCELLATION_CHECK_CMD:-}" ]]; then bash -c "$CANCELLATION_CHECK_CMD"; else echo 'CANCELLATION_CHECK_CMD not supplied; gate is incomplete' >&2; exit 1; fi
 
 echo '[8/8] Physical isolation'
 sql_native -e 'CREATE DATABASE IF NOT EXISTS release_gate_native; CREATE TABLE IF NOT EXISTS release_gate_native.native_lookup (id BIGINT PRIMARY KEY);'
-if sql_native -e 'SELECT COUNT(*) FROM lake_orders' >/dev/null 2>&1; then
+if sql_native -e "SELECT COUNT(*) FROM ${ISOLATION_TABLE:-lake_orders}" >/dev/null 2>&1; then
   echo 'external table leaked into the Native TiDB instance' >&2
   exit 1
 fi
