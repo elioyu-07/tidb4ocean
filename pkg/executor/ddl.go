@@ -278,6 +278,9 @@ func (e *DDLExec) executeAlterDatabase(s *ast.AlterDatabaseStmt) error {
 }
 
 func (e *DDLExec) executeCreateTable(s *ast.CreateTableStmt) error {
+	if s.IsExternal {
+		e.Ctx().GetSessionVars().StmtCtx.AppendWarning(fmt.Errorf("CREATE EXTERNAL TABLE is transitional; use CREATE EXTERNAL CATALOG and Catalog-qualified names for Iceberg"))
+	}
 	err := e.ddlExecutor.CreateTable(e.Ctx(), s)
 	return err
 }
