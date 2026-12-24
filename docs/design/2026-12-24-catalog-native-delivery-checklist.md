@@ -97,7 +97,10 @@ identity、reversible namespace key 和 immutable `ExternalObjectContext`；空 
 `ResolveAndMaterializeCatalogTable`，schema 从同一 pinned metadata 记录生成，不再
 二次远端加载。session-local materialized view store 已接入 preprocessor 与
 logical DataSource：显式三段名在 resolver 成功后生成临时 TableInfo，并把
-ExternalObjectContext 传到 logical plan；未配置 resolver 仍 fail-closed。真正的
+ExternalObjectContext 传到 logical plan；未配置 resolver 仍 fail-closed。生产
+`TIDB_LAKE_CAPABILITY=true` 启动时现在会为每个新 SQL session 安装 Catalog
+runtime hooks（持久 registry、动态 principal/SET CATALOG 状态、REST provider
+factory），因此真实 server 不再停在 `catalog resolver is not configured`。真正的
 集群级 InfoSchema materializer 和 distributed restore 仍待完成。
 
 **验收：** namespace 多级路径无碰撞；schema 使用 Iceberg field ID；unsupported
@@ -147,7 +150,12 @@ Native Table 跑完整用户旅程。
 `CREATE EXTERNAL CATALOG`，并验证 REST `/v1/config` 返回 defaults/overrides 后才
 进入 acceptance journey；这保证真实 gate 不会误跑 legacy per-table 入口或未配置的
 Catalog。acceptance 同时强制 `CATALOG_DISCOVERY_SQL`（通常为
-`SET CATALOG lake; SELECT ...`），确保真实旅程覆盖 session Catalog 选择与远端发现。
+`SET CATALOG = lake; SELECT ...`），确保真实旅程覆盖 session Catalog 选择与远端发现。
+已在本机启动 MinIO、Iceberg REST、Lake/Native TiDB 并用当前 checkout 构建
+`tidb4ocean/tidb:local`；Catalog 注册与 `SET CATALOG = lake` 已通过，后续阶段因
+仓库刻意不携带真实 Parquet/Iceberg fixtures，在表发现处得到 `iceberg table not
+found`，因此 gate **尚未通过**。补齐运营方 fixtures 后必须从 `run.sh up` 重新执行
+完整 acceptance，不得用空目录或 mock 代替。
 
 **验收：** Catalog 注册/发现、projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN、
 snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results、Lake/Native

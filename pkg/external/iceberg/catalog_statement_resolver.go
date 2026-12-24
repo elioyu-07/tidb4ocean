@@ -29,6 +29,11 @@ type CatalogStatementResolverAdapter struct {
 	MetadataCache   *CatalogMetadataCache
 	Principal       string
 	Session         external.CatalogSession
+	// PrincipalFunc and SessionFunc are used by production sessions so the
+	// resolver observes authentication and SET CATALOG changes at statement
+	// start. The scalar fields remain useful for deterministic tests.
+	PrincipalFunc func() string
+	SessionFunc   func() external.CatalogSession
 }
 
 var _ external.CatalogStatementResolver = (*CatalogStatementResolverAdapter)(nil)
@@ -103,7 +108,15 @@ func (a *CatalogStatementResolverAdapter) resolveCatalogTable(ctx context.Contex
 	if a == nil || a.Resolver == nil || a.ProviderFactory == nil {
 		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, ErrStatementResolverNotReady
 	}
-	resolved, err := a.Resolver.ResolveTable(ctx, a.Principal, a.Session, ref)
+	principal := a.Principal
+	if a.PrincipalFunc != nil {
+		principal = a.PrincipalFunc()
+	}
+	session := a.Session
+	if a.SessionFunc != nil {
+		session = a.SessionFunc()
+	}
+	resolved, err := a.Resolver.ResolveTable(ctx, principal, session, ref)
 	if err != nil {
 		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}

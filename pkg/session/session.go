@@ -4022,6 +4022,7 @@ func createSessionWithOpt(store kv.Storage, opt *Opt) (*session, error) {
 	// uses restricted SQL against the bootstrapped system table and remains
 	// independent from parser/plan code.
 	external.SetCatalogRegistry(s, external.NewPersistentCatalogRegistryFromExecutor(s.GetRestrictedSQLExecutor()))
+	installCatalogRuntime(s)
 	s.lockedTables = make(map[int64]model.TableLockTpInfo)
 	s.advisoryLocks = make(map[string]*advisoryLock)
 
@@ -4085,6 +4086,8 @@ func CreateSessionWithDomain(store kv.Storage, dom *domain.Domain) (*session, er
 	// session implements variable.GlobalVarAccessor. Bind it to ctx.
 	s.sessionVars.GlobalVarsAccessor = s
 	s.txn.init()
+	external.SetCatalogRegistry(s, external.NewPersistentCatalogRegistryFromExecutor(s.GetRestrictedSQLExecutor()))
+	installCatalogRuntime(s)
 	return s, nil
 }
 

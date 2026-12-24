@@ -66,7 +66,7 @@ tests/release-gate/run.sh down
 ```
 
 The e2e command also requires `CATALOG_DISCOVERY_SQL`, for example
-`SET CATALOG lake; SELECT ...`, so the journey proves session Catalog selection
+`SET CATALOG = lake; SELECT ...`, so the journey proves session Catalog selection
 and remote discovery rather than only local registration.
 
 The `acceptance.sh` script intentionally requires the deployment-specific SQL
