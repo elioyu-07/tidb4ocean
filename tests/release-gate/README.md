@@ -63,7 +63,8 @@ command must exit zero only after validating the error class. For example:
 ```bash
 EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE lake_orders ...' \
 FAILURE_CHECK_CMD='tests/release-gate/check-failures.sh' \
-CANCELLATION_CHECK_CMD='./cancel-long-query.sh' \
+CANCELLATION_TABLE='test.cancel_orders' \
+CANCELLATION_CHECK_CMD='CANCELLATION_TABLE=test.cancel_orders tests/release-gate/cancel-long-query.sh' \
 ISOLATION_TABLE='test.lake_orders' \
 tests/release-gate/run.sh e2e
 ```
