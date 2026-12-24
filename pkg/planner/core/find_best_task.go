@@ -2947,7 +2947,18 @@ func splitIndexFilterConditions(ds *logicalop.DataSource, conditions []expressio
 
 // GetPhysicalScan4LogicalTableScan returns PhysicalTableScan for the LogicalTableScan.
 func GetPhysicalScan4LogicalTableScan(s *logicalop.LogicalTableScan, schema *expression.Schema, stats *property.StatsInfo) *PhysicalTableScan {
+	ts, _ := GetPhysicalScan4LogicalTableScanWithContext(s, schema, stats)
+	return ts
+}
+
+// GetPhysicalScan4LogicalTableScanWithContext resolves the optional
+// CatalogStatementResolver hook before creating the physical scan. Resolver
+// failures are returned so Catalog-native planning fails closed.
+func GetPhysicalScan4LogicalTableScanWithContext(s *logicalop.LogicalTableScan, schema *expression.Schema, stats *property.StatsInfo) (*PhysicalTableScan, error) {
 	ds := s.Source
+	if err := ds.BindExternalObjectContextFromStatementHook(); err != nil {
+		return nil, err
+	}
 	ts := PhysicalTableScan{
 		Table:           ds.TableInfo,
 		Columns:         ds.Columns,
@@ -2960,9 +2971,13 @@ func GetPhysicalScan4LogicalTableScan(s *logicalop.LogicalTableScan, schema *exp
 		tblCols:         ds.TblCols,
 		tblColHists:     ds.TblColHists,
 	}.Init(s.SCtx(), s.QueryBlockOffset())
+	if ds.ExternalObjectContext != nil {
+		contextCopy := *ds.ExternalObjectContext
+		ts.ExternalObjectContext = &contextCopy
+	}
 	ts.SetStats(stats)
 	ts.SetSchema(schema.Clone())
-	return ts
+	return ts, nil
 }
 
 // GetPhysicalIndexScan4LogicalIndexScan returns PhysicalIndexScan for the logical IndexScan.

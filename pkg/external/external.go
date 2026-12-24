@@ -28,6 +28,10 @@ var ErrCapabilityDisabled = errors.New("lake capability is disabled")
 // result when a table has no connector/provider installed.
 var ErrProviderNotRegistered = errors.New("external table provider is not registered")
 
+// ErrPinnedProviderNotSupported is returned instead of silently falling back
+// to an unpinned reader when a Catalog-native plan reaches a legacy provider.
+var ErrPinnedProviderNotSupported = errors.New("external provider does not support pinned object context")
+
 var lakeCapability atomic.Bool
 
 // SetLakeCapabilityEnabled enables or disables External Table scans for the
@@ -62,6 +66,13 @@ type BatchReader interface {
 // TableProvider resolves one External Table and creates its scan reader.
 type TableProvider interface {
 	NewReader(context.Context, *model.TableInfo) (BatchReader, error)
+}
+
+// PinnedTableProvider is an optional execution seam for Catalog-native plans.
+// A provider implementing it must build a reader from the immutable
+// ExternalObjectContext and must not reload a different Catalog snapshot.
+type PinnedTableProvider interface {
+	NewReaderWithContext(context.Context, ExternalObjectContext) (BatchReader, error)
 }
 
 // ConnectorFactory creates a provider from server-side connector/profile
@@ -316,15 +327,58 @@ func identityKey(identity ExternalIdentity) string {
 // NewReader resolves the registered provider and creates a reader for a
 // statement. Provider lookup and capability checks happen at statement start.
 func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, err
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	return provider.NewReader(ctx, tableInfo)
+}
+
+// NewReaderWithObjectContext resolves a provider and requires its pinned
+// execution seam. It intentionally never falls back to NewReader, because
+// doing so would allow a worker to reload a newer remote snapshot.
+func NewReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext) (BatchReader, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, err
+	}
+	if err := objectContext.Validate(); err != nil {
+		return nil, err
+	}
+	if err := authorizeExternalObjectContext(ctx, objectContext); err != nil {
+		return nil, err
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	pinnedProvider, ok := provider.(PinnedTableProvider)
+	if !ok {
+		return nil, fmt.Errorf("%w: connector %s", ErrPinnedProviderNotSupported, tableInfo.ExternalConnector)
+	}
+	return pinnedProvider.NewReaderWithContext(ctx, objectContext)
+}
+
+func validateReaderRequest(tableInfo *model.TableInfo) error {
 	if !LakeCapabilityEnabled() {
-		return nil, ErrCapabilityDisabled
+		return ErrCapabilityDisabled
 	}
 	if tableInfo == nil {
-		return nil, errors.New("external table metadata is nil")
+		return errors.New("external table metadata is nil")
 	}
+	return nil
+}
+
+func resolveProvider(ctx context.Context, tableInfo *model.TableInfo) (TableProvider, error) {
 	value, ok := providers.Load(tableInfo.ID)
 	if ok {
-		return value.(TableProvider).NewReader(ctx, tableInfo)
+		provider, valid := value.(TableProvider)
+		if !valid || provider == nil {
+			return nil, fmt.Errorf("%w: table ID %d has invalid provider", ErrProviderNotRegistered, tableInfo.ID)
+		}
+		return provider, nil
 	}
 	factoryValue, ok := connectorFactories.Load(strings.ToLower(tableInfo.ExternalConnector))
 	if !ok {
@@ -341,7 +395,7 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 	if provider == nil {
 		return nil, fmt.Errorf("%w: connector factory %s returned nil provider", ErrProviderNotRegistered, tableInfo.ExternalConnector)
 	}
-	return provider.NewReader(ctx, tableInfo)
+	return provider, nil
 }
 
 // ValidateReader checks the lightweight statement-start prerequisites without

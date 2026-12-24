@@ -31,6 +31,7 @@ import (
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
 	tableInfo     *model.TableInfo
+	objectContext *external.ExternalObjectContext
 	reader        external.BatchReader
 	rows          [][]types.Datum
 	rowIdx        int
@@ -74,6 +75,36 @@ func newExternalTableReaderExec(
 	return reader
 }
 
+func newExternalTableReaderExecFromPlan(
+	vars *variable.SessionVars,
+	schema *expression.Schema,
+	id int,
+	tableInfo *model.TableInfo,
+	columns []*expression.Column,
+	scanPlanID int,
+	objectContext *external.ExternalObjectContext,
+) (*ExternalTableReaderExec, error) {
+	reader := newExternalTableReaderExec(vars, schema, id, tableInfo, columns, scanPlanID)
+	if objectContext != nil {
+		if err := reader.SetObjectContext(*objectContext); err != nil {
+			return nil, err
+		}
+	}
+	return reader, nil
+}
+
+// SetObjectContext installs the immutable Catalog-native context selected at
+// statement planning. A context must be set before opening this executor; when
+// absent, legacy External Table execution retains its existing provider path.
+func (e *ExternalTableReaderExec) SetObjectContext(objectContext external.ExternalObjectContext) error {
+	if err := objectContext.Validate(); err != nil {
+		return err
+	}
+	copy := objectContext
+	e.objectContext = &copy
+	return nil
+}
+
 // Open resolves the provider once for the statement.
 func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	if err := e.Close(); err != nil {
@@ -99,7 +130,13 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 		return nil
 	}
 	ctx = external.WithScanRuntimeRecorder(ctx, e.runtime)
-	reader, err := external.NewReader(ctx, e.tableInfo)
+	var reader external.BatchReader
+	var err error
+	if e.objectContext != nil {
+		reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+	} else {
+		reader, err = external.NewReader(ctx, e.tableInfo)
+	}
 	if err != nil {
 		return err
 	}

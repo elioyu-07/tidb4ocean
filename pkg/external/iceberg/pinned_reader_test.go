@@ -1,0 +1,94 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package iceberg
+
+import (
+	"context"
+	"testing"
+
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/stretchr/testify/require"
+)
+
+func TestProviderUsesPinnedContextWithoutReloadingCatalog(t *testing.T) {
+	catalog := &countingCatalog{metadata: TableMetadata{
+		CurrentSchemaID: 0,
+		Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+		CurrentSnapshot: 200,
+		Snapshots:       []Snapshot{{SnapshotID: 200, ManifestList: "manifest-200"}},
+		ManifestLists:   map[int64]string{200: "manifest-200"},
+	}}
+	provider := &Provider{
+		Catalog:   catalog,
+		Namespace: "analytics",
+		Table:     "orders",
+		Manifests: JSONManifestLoader{Load: func(_ context.Context, path string) ([]string, error) {
+			if path == "manifest-101" {
+				return []string{"manifest-file-101"}, nil
+			}
+			return []string{"file-" + path + ".parquet"}, nil
+		}},
+	}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
+		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+
+	batchReader, err := provider.NewReaderWithContext(context.Background(), objectContext)
+	require.NoError(t, err)
+	reader := batchReader.(*reader)
+	require.Equal(t, int64(0), catalog.loads)
+	require.Equal(t, int64(101), reader.SnapshotID())
+	require.Equal(t, []ScanTask{{SnapshotID: "101", Manifest: "manifest-file-101", DataFiles: []string{"file-manifest-file-101.parquet"}}}, reader.Tasks())
+}
+
+func TestProviderRejectsPinnedContextIdentityMismatch(t *testing.T) {
+	provider := &Provider{Namespace: "analytics", Table: "orders"}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"sales"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 1, ManifestList: "manifest.avro", Provider: "iceberg-rest",
+	})
+	require.NoError(t, err)
+
+	_, err = provider.NewReaderWithContext(context.Background(), objectContext)
+	require.ErrorIs(t, err, external.ErrExternalObjectContextMismatch)
+}
+
+func TestProviderPinnedContextRejectsInvalidSnapshotBeforeOpeningReader(t *testing.T) {
+	provider := &Provider{Namespace: "analytics", Table: "orders"}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext := external.ExternalObjectContext{
+		Identity: identity, VirtualObjectID: identity.VirtualObjectID(), DatabaseName: identity.NamespaceKey(),
+		SchemaID: 1, SchemaFingerprint: "schema-v1", MetadataLocation: "metadata.json",
+		SnapshotID: 0, ManifestList: "manifest.avro", Provider: "iceberg-rest",
+	}
+	_, err := provider.NewReaderWithContext(context.Background(), objectContext)
+	require.ErrorIs(t, err, external.ErrExternalObjectContextInvalid)
+}
+
+type countingCatalog struct {
+	metadata TableMetadata
+	loads    int64
+}
+
+func (c *countingCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
+	c.loads++
+	return c.metadata, nil
+}
+
+func mustPinnedIdentity(t *testing.T, catalog string, namespace []string, table string) external.CatalogIdentity {
+	t.Helper()
+	identity, err := external.NewCatalogIdentity(catalog, namespace, table)
+	require.NoError(t, err)
+	return identity
+}
+
+var _ external.TableProvider = (*Provider)(nil)
+var _ external.PinnedTableProvider = (*Provider)(nil)
