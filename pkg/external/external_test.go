@@ -53,6 +53,23 @@ func TestNewReaderRequiresCapabilityAndProvider(t *testing.T) {
 	require.True(t, errors.Is(err, external.ErrProviderNotRegistered))
 }
 
+func TestNewReaderFallsBackToServerConnectorFactory(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(44)
+	external.RegisterConnector("MOCK", func(context.Context, *model.TableInfo) (external.TableProvider, error) {
+		return external.MockProvider{Batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(9)}}}}}, nil
+	})
+	t.Cleanup(func() { external.UnregisterConnector("mock") })
+	reader, err := external.NewReader(context.Background(), &model.TableInfo{ID: tableID, ExternalConnector: "mock"})
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(9), batch.Rows[0][0].GetInt64())
+	require.NoError(t, reader.Close())
+}
+
 func TestValidateRegistrationResolvesNamedProfiles(t *testing.T) {
 	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{
 		Name: "catalog-test", Endpoint: "https://catalog.invalid", Warehouse: "warehouse",

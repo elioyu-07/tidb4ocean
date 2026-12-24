@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -62,6 +63,11 @@ type TableProvider interface {
 	NewReader(context.Context, *model.TableInfo) (BatchReader, error)
 }
 
+// ConnectorFactory creates a provider from server-side connector/profile
+// configuration. It is the runtime seam used by real TiDB instances; the
+// table-ID registry remains available for deterministic tests.
+type ConnectorFactory func(context.Context, *model.TableInfo) (TableProvider, error)
+
 // ExternalIdentity names a Catalog table without embedding endpoint or secret
 // values in SQL or TableInfo.
 type ExternalIdentity struct {
@@ -78,8 +84,9 @@ type SchemaProvider interface {
 	Schema(context.Context, ExternalIdentity) ([]*model.ColumnInfo, error)
 }
 
-var providers sync.Map         // map[int64]TableProvider
-var identityProviders sync.Map // map[string]TableProvider
+var providers sync.Map          // map[int64]TableProvider
+var identityProviders sync.Map  // map[string]TableProvider
+var connectorFactories sync.Map // map[string]ConnectorFactory
 
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
@@ -152,6 +159,17 @@ func UnregisterProvider(tableID int64) {
 	providers.Delete(tableID)
 }
 
+// RegisterConnector installs a server-side factory used when a table-ID
+// provider has not been registered. Connector names are case-insensitive.
+func RegisterConnector(name string, factory ConnectorFactory) {
+	connectorFactories.Store(strings.ToLower(strings.TrimSpace(name)), factory)
+}
+
+// UnregisterConnector removes a server-side connector factory.
+func UnregisterConnector(name string) {
+	connectorFactories.Delete(strings.ToLower(strings.TrimSpace(name)))
+}
+
 // RegisterIdentityProvider installs a provider before SQL registration, so
 // CREATE EXTERNAL TABLE can load an authoritative Catalog schema.
 func RegisterIdentityProvider(identity ExternalIdentity, provider TableProvider) {
@@ -161,14 +179,34 @@ func RegisterIdentityProvider(identity ExternalIdentity, provider TableProvider)
 // ResolveSchema loads a Catalog schema through the registered provider.
 func ResolveSchema(ctx context.Context, identity ExternalIdentity) ([]*model.ColumnInfo, error) {
 	value, ok := identityProviders.Load(identityKey(identity))
+	if ok {
+		provider, ok := value.(SchemaProvider)
+		if !ok {
+			return nil, errors.New("external table provider does not expose a schema")
+		}
+		return provider.Schema(ctx, identity)
+	}
+	factoryValue, ok := connectorFactories.Load(strings.ToLower(identity.Connector))
 	if !ok {
 		return nil, fmt.Errorf("%w: external identity %s", ErrProviderNotRegistered, identityKey(identity))
 	}
-	provider, ok := value.(SchemaProvider)
+	factory, ok := factoryValue.(ConnectorFactory)
 	if !ok {
-		return nil, errors.New("external table provider does not expose a schema")
+		return nil, fmt.Errorf("%w: connector factory %s has invalid type", ErrProviderNotRegistered, identity.Connector)
 	}
-	return provider.Schema(ctx, identity)
+	provider, err := factory(ctx, &model.TableInfo{
+		ExternalConnector: identity.Connector, ExternalCatalogProfile: identity.CatalogProfile,
+		ExternalNamespace: identity.Namespace, ExternalTableName: identity.Table,
+		ExternalCredentialProfile: identity.CredentialProfile,
+	})
+	if err != nil {
+		return nil, err
+	}
+	schemaProvider, ok := provider.(SchemaProvider)
+	if !ok {
+		return nil, errors.New("external connector provider does not expose a schema")
+	}
+	return schemaProvider.Schema(ctx, identity)
 }
 
 func identityKey(identity ExternalIdentity) string {
@@ -185,10 +223,25 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 		return nil, errors.New("external table metadata is nil")
 	}
 	value, ok := providers.Load(tableInfo.ID)
+	if ok {
+		return value.(TableProvider).NewReader(ctx, tableInfo)
+	}
+	factoryValue, ok := connectorFactories.Load(strings.ToLower(tableInfo.ExternalConnector))
 	if !ok {
 		return nil, fmt.Errorf("%w: table ID %d", ErrProviderNotRegistered, tableInfo.ID)
 	}
-	return value.(TableProvider).NewReader(ctx, tableInfo)
+	factory, ok := factoryValue.(ConnectorFactory)
+	if !ok {
+		return nil, fmt.Errorf("%w: connector factory %s has invalid type", ErrProviderNotRegistered, tableInfo.ExternalConnector)
+	}
+	provider, err := factory(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil {
+		return nil, fmt.Errorf("%w: connector factory %s returned nil provider", ErrProviderNotRegistered, tableInfo.ExternalConnector)
+	}
+	return provider.NewReader(ctx, tableInfo)
 }
 
 // MockProvider is a deterministic provider for SQL integration tests.
