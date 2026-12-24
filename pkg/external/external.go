@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/types"
@@ -99,6 +100,87 @@ type ScanMetrics struct {
 	Bytes         int64
 	PushedDown    string
 	Residual      string
+}
+
+// ScanPhase identifies a phase of an external scan. The phase names are kept
+// source-neutral so connectors can publish the same runtime vocabulary.
+type ScanPhase string
+
+const (
+	ScanPhaseCatalog       ScanPhase = "catalog"
+	ScanPhaseManifest      ScanPhase = "manifest"
+	ScanPhasePrune         ScanPhase = "prune"
+	ScanPhaseFooter        ScanPhase = "footer"
+	ScanPhaseRowGroupPrune ScanPhase = "row_group_prune"
+	ScanPhaseRead          ScanPhase = "read"
+	ScanPhaseDecode        ScanPhase = "decode"
+	ScanPhaseConvert       ScanPhase = "convert"
+	ScanPhaseFirstBatch    ScanPhase = "first_batch"
+	ScanPhaseClose         ScanPhase = "close"
+)
+
+// ScanRuntimeStats contains phase-level timings and counters for one external
+// scan. The executor owns the end-to-end BasicRuntimeStats; these fields are
+// rendered as the native-style external_task runtime group.
+type ScanRuntimeStats struct {
+	Catalog       time.Duration
+	Manifest      time.Duration
+	Prune         time.Duration
+	Footer        time.Duration
+	RowGroupPrune time.Duration
+	Read          time.Duration
+	Decode        time.Duration
+	Convert       time.Duration
+	FirstBatch    time.Duration
+	Close         time.Duration
+	Rows          int64
+	Bytes         int64
+	SelectedFiles int64
+	PrunedFiles   int64
+	ReadFiles     int64
+	Retries       int64
+}
+
+// ScanRuntimeRecorder is an optional instrumentation sink passed through the
+// connector context. Existing connectors need not implement it.
+type ScanRuntimeRecorder interface {
+	RecordPhase(ScanPhase, time.Duration)
+	RecordRetry()
+}
+
+type scanRuntimeRecorderKey struct{}
+
+// WithScanRuntimeRecorder attaches a runtime recorder to a connector context.
+func WithScanRuntimeRecorder(ctx context.Context, recorder ScanRuntimeRecorder) context.Context {
+	if recorder == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, scanRuntimeRecorderKey{}, recorder)
+}
+
+// RecordScanPhase records a phase if the caller is running under an
+// instrumented external scan. It is deliberately a no-op for ordinary
+// connectors and tests.
+func RecordScanPhase(ctx context.Context, phase ScanPhase, elapsed time.Duration) {
+	if ctx == nil {
+		return
+	}
+	if recorder, ok := ctx.Value(scanRuntimeRecorderKey{}).(ScanRuntimeRecorder); ok {
+		recorder.RecordPhase(phase, elapsed)
+	}
+}
+
+// RecordScanRetry records one bounded retry when instrumentation is enabled.
+func RecordScanRetry(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if recorder, ok := ctx.Value(scanRuntimeRecorderKey{}).(ScanRuntimeRecorder); ok {
+		recorder.RecordRetry()
+	}
 }
 
 // ScanMetricsProvider is an optional reader interface for source-specific

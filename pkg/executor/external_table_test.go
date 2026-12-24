@@ -147,6 +147,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "2", analyzed[1][2])
 	require.Equal(t, "2", analyzed[2][2])
 	require.Equal(t, "root", analyzed[2][3])
+	require.Contains(t, analyzed[2][5], "external_task:{")
+	require.Contains(t, analyzed[2][5], "rows:2")
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])

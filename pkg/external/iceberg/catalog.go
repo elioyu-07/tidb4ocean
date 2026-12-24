@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
 	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
@@ -207,7 +208,9 @@ func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*
 // NewReader implements external.TableProvider. Manifest planning is performed
 // once here, so all tasks returned by the reader share one immutable snapshot.
 func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.BatchReader, error) {
+	started := time.Now()
 	metadata, err := p.load(ctx)
+	external.RecordScanPhase(ctx, external.ScanPhaseCatalog, time.Since(started))
 	if err != nil {
 		return nil, err
 	}
@@ -217,13 +220,17 @@ func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.
 	}
 	var tasks []ScanTask
 	if p.Manifests != nil {
+		started = time.Now()
 		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		external.RecordScanPhase(ctx, external.ScanPhaseManifest, time.Since(started))
 		if err != nil {
 			return nil, err
 		}
 	}
 	allTasks := tasks
+	started = time.Now()
 	tasks = PruneTasks(tasks, p.Prune)
+	external.RecordScanPhase(ctx, external.ScanPhasePrune, time.Since(started))
 	prunedFiles := int64(0)
 	for _, task := range allTasks {
 		prunedFiles += int64(len(task.DataFiles))

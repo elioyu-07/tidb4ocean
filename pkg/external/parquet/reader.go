@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
 )
@@ -133,11 +134,15 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		}
 		key := r.files[r.fileIdx]
 		r.fileIdx++
+		started := time.Now()
 		footer, err := ReadFooter(ctx, r.store, key, r.retries)
+		external.RecordScanPhase(ctx, external.ScanPhaseFooter, time.Since(started))
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
+		started = time.Now()
 		batches, err := r.decoder.Decode(ctx, key, footer, r.projection)
+		external.RecordScanPhase(ctx, external.ScanPhaseDecode, time.Since(started))
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
@@ -190,6 +195,7 @@ func retry[T any](ctx context.Context, attempts int, operation func() (T, error)
 		if !errors.Is(err, ErrTransient) || attempt >= attempts {
 			return zero, err
 		}
+		external.RecordScanRetry(ctx)
 	}
 }
 
