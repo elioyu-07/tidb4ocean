@@ -99,6 +99,13 @@ The reader must not perform a second unpinned Catalog lookup during `Open` or `N
 
 `Catalog Usage` is checked before namespace/table discovery; `External Select` is checked before planning and again during worker restoration. Remote Catalog ACLs are not implicitly treated as TiDB grants. The minimum fail-closed checks are required for the first Catalog-native query path; full `GRANT`/`SHOW` syntax and inheritance surfaces can land in the P1 discovery slice.
 
+Catalog DDL uses a separate local control-plane policy: `SUPER` is the cluster
+administrator override, global `CREATE` is required to register a Catalog, and
+the descriptor `owner` may alter or drop that Catalog. A missing privilege
+manager is denied for user SQL; only trusted restricted/internal sessions may
+bypass this check. This policy never grants remote namespace/table access—those
+operations still require Catalog Usage and External Select.
+
 ### Snapshot and schema consistency
 
 The planner resolves schema and current snapshot once, creates one `External Object Context`, and passes it to all scan tasks. A later remote commit affects only a later statement or an explicit refresh. An incompatible schema change causes a classified planning/restore error; it never silently remaps columns by ordinal.

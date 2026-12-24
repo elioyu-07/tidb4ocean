@@ -10,6 +10,8 @@ package executor_test
 import (
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/parser/auth"
 	"github.com/pingcap/tidb/pkg/testkit"
 	"github.com/stretchr/testify/require"
 )
@@ -32,4 +34,35 @@ func TestCreateExternalCatalogDDLStoresSecretFreeDescriptor(t *testing.T) {
 	tk.MustQuery("SELECT owner, version FROM mysql.tidb_external_catalog WHERE name='lake'").Check(testkit.Rows("bob 2"))
 	tk.MustExec("DROP EXTERNAL CATALOG IF EXISTS lake")
 	tk.MustQuery("SELECT COUNT(*) FROM mysql.tidb_external_catalog").Check(testkit.Rows("0"))
+}
+
+func TestExternalCatalogDDLPrivilegesAreOwnerScoped(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	root := testkit.NewTestKit(t, store)
+	root.MustExec("CREATE USER 'catalog_creator'@'localhost', 'catalog_owner'@'localhost', 'catalog_other'@'localhost'")
+	root.MustExec("GRANT CREATE ON *.* TO 'catalog_creator'@'localhost'")
+
+	noPrivilege := testkit.NewTestKit(t, store)
+	require.NoError(t, noPrivilege.Session().Auth(&auth.UserIdentity{Username: "catalog_other", Hostname: "localhost"}, nil, nil, nil))
+	_, err := noPrivilege.Exec("CREATE EXTERNAL CATALOG denied WITH (provider='iceberg-rest', credential_profile='cred-lake')")
+	require.Error(t, err)
+	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
+
+	creator := testkit.NewTestKit(t, store)
+	require.NoError(t, creator.Session().Auth(&auth.UserIdentity{Username: "catalog_creator", Hostname: "localhost"}, nil, nil, nil))
+	creator.MustExec("CREATE EXTERNAL CATALOG owned WITH (provider='iceberg-rest', credential_profile='cred-lake', owner='catalog_owner')")
+
+	other := testkit.NewTestKit(t, store)
+	require.NoError(t, other.Session().Auth(&auth.UserIdentity{Username: "catalog_other", Hostname: "localhost"}, nil, nil, nil))
+	_, err = other.Exec("ALTER EXTERNAL CATALOG owned SET (provider='iceberg-rest')")
+	require.Error(t, err)
+	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
+	_, err = other.Exec("DROP EXTERNAL CATALOG owned")
+	require.Error(t, err)
+	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
+
+	owner := testkit.NewTestKit(t, store)
+	require.NoError(t, owner.Session().Auth(&auth.UserIdentity{Username: "catalog_owner", Hostname: "localhost"}, nil, nil, nil))
+	owner.MustExec("ALTER EXTERNAL CATALOG owned SET (credential_profile='cred-owner')")
+	owner.MustExec("DROP EXTERNAL CATALOG owned")
 }

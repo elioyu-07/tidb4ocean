@@ -39,7 +39,7 @@ CatalogResolver 绑定实际 SQL name-resolution 属于 C3，不阻塞 C1 关闭
 **验收：** 重启后 descriptor 可加载；并发 create/update 有唯一性和版本冲突；任何
 查询结果、日志和行数据都不含 raw secret；远端 REST Catalog 不收到 drop 请求。
 
-### C2. Catalog DDL control plane (in progress)
+### C2. Catalog DDL control plane (complete)
 
 **目标：** 增加 `CREATE/ALTER/DROP EXTERNAL CATALOG` AST、parser、executor 和
 权限检查。
@@ -50,11 +50,15 @@ CatalogResolver 绑定实际 SQL name-resolution 属于 C3，不阻塞 C1 关闭
 **当前进度：** `CREATE/ALTER/DROP EXTERNAL CATALOG` AST/grammar/restore round-trip
 与 executor 已接通；executor 生成服务端 UUID、写入 session registry、实现
 IF NOT EXISTS/IF EXISTS、乐观 version update，并拒绝 endpoint/warehouse/secret
-等明文 option。`intest` integration test 已覆盖完整 DDL→system table round-trip；
-更细的 Catalog Usage/owner 权限策略仍待 C2 收尾。
+等明文 option。权限策略已收口：`SUPER` 可管理全部 Catalog；具备全局 `CREATE`
+权限的用户可注册 Catalog；descriptor `owner` 可 ALTER/DROP 自己的 Catalog；
+缺失权限上下文对用户 SQL fail-closed，受限 SQL 仅用于受信任的 bootstrap/internal
+路径。`intest` integration test 已覆盖完整 DDL→system table round-trip、owner
+mismatch 和无权限拒绝。
 
 **验收：** parser restore round-trip；重复/未知/无权限/版本冲突有稳定错误；DROP
-后本地 resolver 失败而远端表保持不变。
+后本地 resolver 失败而远端表保持不变。证据：
+`go test -tags=intest ./pkg/executor -run 'Test(CreateExternalCatalogDDLStoresSecretFreeDescriptor|ExternalCatalogDDLPrivilegesAreOwnerScoped)$' -count=1`。
 
 ### C3. Session Catalog and name resolution
 

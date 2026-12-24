@@ -36,6 +36,7 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/terror"
 	"github.com/pingcap/tidb/pkg/planner/core"
 	"github.com/pingcap/tidb/pkg/planner/core/resolve"
+	"github.com/pingcap/tidb/pkg/privilege"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/sessiontxn"
 	"github.com/pingcap/tidb/pkg/sessiontxn/staleread"
@@ -282,6 +283,9 @@ func (e *DDLExec) executeCreateTable(s *ast.CreateTableStmt) error {
 }
 
 func (e *DDLExec) executeCreateExternalCatalog(s *ast.CreateExternalCatalogStmt) error {
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLCreate, external.ExternalCatalogDescriptor{}); err != nil {
+		return err
+	}
 	registry, err := external.CatalogRegistryFromContext(e.Ctx())
 	if err != nil {
 		return err
@@ -350,6 +354,9 @@ func (e *DDLExec) executeAlterExternalCatalog(s *ast.AlterExternalCatalogStmt) e
 	if err != nil {
 		return err
 	}
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLAlter, descriptor); err != nil {
+		return err
+	}
 	for key, value := range s.Options {
 		key = strings.ToLower(strings.TrimSpace(key))
 		if value == "" {
@@ -383,12 +390,65 @@ func (e *DDLExec) executeDropExternalCatalog(s *ast.DropExternalCatalogStmt) err
 	if !ok {
 		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
 	}
+	descriptor, getErr := registry.Get(context.Background(), s.CatalogName.O)
+	if getErr != nil {
+		if stderrors.Is(getErr, external.ErrCatalogNotFound) && s.IfExists {
+			e.Ctx().GetSessionVars().StmtCtx.AppendNote(getErr)
+			return nil
+		}
+		return getErr
+	}
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLDrop, descriptor); err != nil {
+		return err
+	}
 	err = mutator.Drop(context.Background(), s.CatalogName.O)
 	if stderrors.Is(err, external.ErrCatalogNotFound) && s.IfExists {
 		e.Ctx().GetSessionVars().StmtCtx.AppendNote(err)
 		return nil
 	}
 	return err
+}
+
+type externalCatalogDDLOperation uint8
+
+const (
+	externalCatalogDDLCreate externalCatalogDDLOperation = iota
+	externalCatalogDDLAlter
+	externalCatalogDDLDrop
+)
+
+// checkExternalCatalogDDLPrivilege keeps Catalog DDL in the local control
+// plane. A cluster administrator (SUPER) may manage every Catalog; a user with
+// global CREATE may register new Catalogs; and the descriptor owner may alter or
+// drop that descriptor. Missing privilege context is denied for user SQL, while
+// restricted SQL remains available to trusted bootstrap/internal sessions.
+func (e *DDLExec) checkExternalCatalogDDLPrivilege(op externalCatalogDDLOperation, descriptor external.ExternalCatalogDescriptor) error {
+	vars := e.Ctx().GetSessionVars()
+	if vars == nil {
+		return externalCatalogDDLAccessDenied()
+	}
+	if vars.InRestrictedSQL {
+		return nil
+	}
+	checker := privilege.GetPrivilegeManager(e.Ctx())
+	if checker == nil {
+		return externalCatalogDDLAccessDenied()
+	}
+	roles := vars.ActiveRoles
+	if checker.RequestVerification(roles, "", "", "", mysql.SuperPriv) {
+		return nil
+	}
+	if op == externalCatalogDDLCreate && checker.RequestVerification(roles, "", "", "", mysql.CreatePriv) {
+		return nil
+	}
+	if op != externalCatalogDDLCreate && descriptor.Owner != "" && vars.User != nil && strings.EqualFold(descriptor.Owner, vars.User.Username) {
+		return nil
+	}
+	return externalCatalogDDLAccessDenied()
+}
+
+func externalCatalogDDLAccessDenied() error {
+	return fmt.Errorf("%w: %w", external.ErrCatalogPermissionDenied, plannererrors.ErrSpecificAccessDenied.GenWithStackByArgs("EXTERNAL CATALOG"))
 }
 
 func (e *DDLExec) createSessionTemporaryTable(s *ast.CreateTableStmt) error {
