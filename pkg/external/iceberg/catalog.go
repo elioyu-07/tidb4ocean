@@ -430,6 +430,13 @@ func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*
 	if err != nil {
 		return nil, err
 	}
+	return p.SchemaFromMetadata(ctx, metadata)
+}
+
+// SchemaFromMetadata materializes columns from the already pinned Catalog
+// metadata record. It performs no remote I/O, so the schema and snapshot used
+// by a statement come from one metadata load.
+func (p *Provider) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
 	for _, schema := range metadata.Schemas {
 		if schema.SchemaID != metadata.CurrentSchemaID {
 			continue

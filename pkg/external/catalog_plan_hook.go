@@ -27,6 +27,13 @@ type CatalogReferenceResolver interface {
 	ResolveCatalogTable(context.Context, CatalogTableReference) (ResolvedExternalTable, ExternalObjectContextInput, error)
 }
 
+// CatalogReferenceMaterializer extends name resolution with dynamic schema
+// materialization. The returned TableInfo is ephemeral; ObjectContext remains
+// the immutable pinned execution payload.
+type CatalogReferenceMaterializer interface {
+	ResolveAndMaterializeCatalogTable(context.Context, CatalogTableReference) (MaterializedExternalTable, error)
+}
+
 // CatalogReferenceResolverKey carries the name-resolution hook independently
 // from the legacy external TableInfo hook. A missing value keeps native plans
 // unchanged; an invalid value fails closed.

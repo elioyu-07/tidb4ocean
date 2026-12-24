@@ -15,6 +15,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -131,6 +132,14 @@ func TestCatalogStatementResolverAdapterUsesSessionDefaultCatalog(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, identity, resolved.Identity)
 	require.Equal(t, int64(1), input.SnapshotID)
+
+	materialized, err := adapter.ResolveAndMaterializeCatalogTable(context.Background(), external.CatalogTableReference{
+		Catalog: "lake", Namespace: []string{"analytics"}, Table: "orders", ExplicitCatalog: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, identity.VirtualObjectID(), materialized.VirtualObjectID)
+	require.Equal(t, int64(1), materialized.TableInfo.Columns[0].ID)
+	require.True(t, materialized.TableInfo.IsExternal)
 }
 
 func TestCatalogStatementResolverAdapterFailsClosedOnProviderError(t *testing.T) {
@@ -166,6 +175,24 @@ type fakeCatalogProvider struct{ metadata TableMetadata }
 
 func (f fakeCatalogProvider) LoadTablePath(context.Context, []string, string) (TableMetadata, error) {
 	return f.metadata, nil
+}
+
+func (f fakeCatalogProvider) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
+	for _, schema := range metadata.Schemas {
+		if schema.SchemaID != metadata.CurrentSchemaID {
+			continue
+		}
+		columns := make([]*model.ColumnInfo, 0, len(schema.Fields))
+		for offset, field := range schema.Fields {
+			fieldType, err := mapType(field.Type)
+			if err != nil {
+				return nil, err
+			}
+			columns = append(columns, &model.ColumnInfo{ID: int64(field.ID), Name: pmodel.NewCIStr(field.Name), Offset: offset, State: model.StatePublic, FieldType: *fieldType})
+		}
+		return columns, nil
+	}
+	return nil, ErrInvalidMetadata
 }
 
 func (f fakeCatalogProvider) ListNamespaces(context.Context) ([][]string, error) { return nil, nil }

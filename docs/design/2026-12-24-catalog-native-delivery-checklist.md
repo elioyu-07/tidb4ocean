@@ -93,9 +93,9 @@ External Object Context。
 `ResolvedExternalTable`、statement-level pinned metadata 和 Iceberg field-ID
 columns 构造只读 `TableInfo` view，保留 stable Virtual Object ID、Catalog
 identity、reversible namespace key 和 immutable `ExternalObjectContext`；空 schema、
-重复 field ID/name、非法列定义均 fail-closed。Iceberg adapter 同时接受该 reversible
-namespace key，后续可直接复用同一 resolver。InfoSchema 动态注册和 logical/physical
-plan 注入仍待完成。
+重复 field ID/name、非法列定义均 fail-closed。Iceberg adapter 已提供
+`ResolveAndMaterializeCatalogTable`，schema 从同一 pinned metadata 记录生成，不再
+二次远端加载。InfoSchema 动态注册和 logical/physical plan 注入仍待完成。
 
 **验收：** namespace 多级路径无碰撞；schema 使用 Iceberg field ID；unsupported
 type fail-closed；SHOW/DESCRIBE 与 resolver 使用同一 metadata/cache/权限结果。

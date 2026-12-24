@@ -33,6 +33,7 @@ type CatalogStatementResolverAdapter struct {
 
 var _ external.CatalogStatementResolver = (*CatalogStatementResolverAdapter)(nil)
 var _ external.CatalogReferenceResolver = (*CatalogStatementResolverAdapter)(nil)
+var _ external.CatalogReferenceMaterializer = (*CatalogStatementResolverAdapter)(nil)
 
 // NewCatalogStatementResolverAdapter constructs the optional planner hook.
 // Callers inject the returned value under external.CatalogStatementResolverKey
@@ -73,22 +74,45 @@ func (a *CatalogStatementResolverAdapter) ResolveExternalTable(ctx context.Conte
 // applies the same Usage/External Select checks, provider lookup, and pinned
 // metadata load as the legacy external-table adapter.
 func (a *CatalogStatementResolverAdapter) ResolveCatalogTable(ctx context.Context, ref external.CatalogTableReference) (external.ResolvedExternalTable, external.ExternalObjectContextInput, error) {
+	resolved, input, _, _, err := a.resolveCatalogTable(ctx, ref)
+	return resolved, input, err
+}
+
+// ResolveAndMaterializeCatalogTable resolves and materializes one Catalog
+// reference from the same metadata record used to pin the execution context.
+// Providers that cannot derive schema from that pinned record fail closed.
+func (a *CatalogStatementResolverAdapter) ResolveAndMaterializeCatalogTable(ctx context.Context, ref external.CatalogTableReference) (external.MaterializedExternalTable, error) {
+	resolved, input, provider, metadata, err := a.resolveCatalogTable(ctx, ref)
+	if err != nil {
+		return external.MaterializedExternalTable{}, err
+	}
+	schemaProvider, ok := provider.(interface {
+		SchemaFromMetadata(context.Context, TableMetadata) ([]*model.ColumnInfo, error)
+	})
+	if !ok {
+		return external.MaterializedExternalTable{}, fmt.Errorf("%w: provider cannot materialize pinned schema", ErrCatalogUnavailable)
+	}
+	columns, err := schemaProvider.SchemaFromMetadata(ctx, metadata)
+	if err != nil {
+		return external.MaterializedExternalTable{}, err
+	}
+	return external.MaterializeExternalTable(resolved, input, columns)
+}
+
+func (a *CatalogStatementResolverAdapter) resolveCatalogTable(ctx context.Context, ref external.CatalogTableReference) (external.ResolvedExternalTable, external.ExternalObjectContextInput, CatalogProvider, TableMetadata, error) {
 	if a == nil || a.Resolver == nil || a.ProviderFactory == nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, ErrStatementResolverNotReady
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, ErrStatementResolverNotReady
 	}
 	resolved, err := a.Resolver.ResolveTable(ctx, a.Principal, a.Session, ref)
 	if err != nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
-	}
-	if err != nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}
 	provider, err := a.ProviderFactory(ctx, resolved.Catalog)
 	if err != nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}
 	if provider == nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, fmt.Errorf("%w: provider is nil", ErrCatalogUnavailable)
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, fmt.Errorf("%w: provider is nil", ErrCatalogUnavailable)
 	}
 	var metadata TableMetadata
 	if a.MetadataCache != nil {
@@ -97,13 +121,13 @@ func (a *CatalogStatementResolverAdapter) ResolveCatalogTable(ctx context.Contex
 		metadata, err = provider.LoadTablePath(ctx, resolved.Identity.Namespace, resolved.Identity.Table)
 	}
 	if err != nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}
 	input, err := ContextInputFromMetadata(metadata)
 	if err != nil {
-		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}
-	return resolved, input, nil
+	return resolved, input, provider, metadata, nil
 }
 
 func parseNamespace(value string) ([]string, error) {
