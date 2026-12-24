@@ -52,6 +52,21 @@ func TestPhysicalTableScanInvokesStatementResolverHook(t *testing.T) {
 	require.Equal(t, int64(101), physicalScan.ExternalObjectContext.SnapshotID)
 }
 
+func TestPhysicalTableScanExplainIncludesPinnedFactsWithoutCredential(t *testing.T) {
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		CatalogName: "lake", DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest.avro", Provider: "iceberg-rest", CredentialProfile: "secret-profile",
+	})
+	require.NoError(t, err)
+	info := externalContextExplainInfo(&objectContext, false)
+	require.Contains(t, info, "snapshot=101")
+	require.Contains(t, info, "schema-id=7")
+	require.Contains(t, info, "schema-fingerprint=schema-v7")
+	require.NotContains(t, info, "secret-profile")
+}
+
 type plannerStatementResolverForTest struct{}
 
 func (plannerStatementResolverForTest) ResolveExternalTable(context.Context, *model.TableInfo) (external.ResolvedExternalTable, external.ExternalObjectContextInput, error) {
