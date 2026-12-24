@@ -55,6 +55,83 @@ func TestCreateExternalTableSyntax(t *testing.T) {
 	require.Equal(t, "lake", create.ExternalCredentialProfile)
 }
 
+func TestCreateExternalCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='cred-lake', owner='alice')", "", "")
+	require.NoError(t, err)
+	catalog, ok := stmt.(*ast.CreateExternalCatalogStmt)
+	require.True(t, ok)
+	require.Equal(t, "lake", catalog.CatalogName.O)
+	require.Equal(t, map[string]string{
+		"provider": "iceberg-rest", "credential_profile": "cred-lake", "owner": "alice",
+	}, catalog.Options)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "CREATE EXTERNAL CATALOG `lake` WITH (`credential_profile` = 'cred-lake', `owner` = 'alice', `provider` = 'iceberg-rest')", restored.String())
+
+	stmt, err = p.ParseOneStmt("CREATE EXTERNAL CATALOG IF NOT EXISTS lake", "", "")
+	require.NoError(t, err)
+	catalog = stmt.(*ast.CreateExternalCatalogStmt)
+	require.True(t, catalog.IfNotExists)
+	require.Empty(t, catalog.Options)
+}
+
+func TestSetCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("SET CATALOG = 'lake'", "", "")
+	require.NoError(t, err)
+	set, ok := stmt.(*ast.SetStmt)
+	require.True(t, ok)
+	require.Len(t, set.Variables, 1)
+	require.Equal(t, ast.SetCatalog, set.Variables[0].Name)
+	var restored strings.Builder
+	restoreCtx := NewRestoreCtx(DefaultRestoreFlags, &restored)
+	require.NoError(t, stmt.Restore(restoreCtx))
+	require.Equal(t, "SET CATALOG = _UTF8MB4'lake'", restored.String())
+
+	stmt, err = p.ParseOneStmt("SET CATALOG = DEFAULT", "", "")
+	require.NoError(t, err)
+	set = stmt.(*ast.SetStmt)
+	require.Equal(t, ast.SetCatalog, set.Variables[0].Name)
+	restored.Reset()
+	restoreCtx = NewRestoreCtx(DefaultRestoreFlags, &restored)
+	require.NoError(t, stmt.Restore(restoreCtx))
+	require.Equal(t, "SET CATALOG = DEFAULT", restored.String())
+}
+
+func TestCatalogQualifiedTableNameSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("SELECT * FROM lake.analytics.orders", "", "")
+	require.NoError(t, err)
+	selectStmt := stmt.(*ast.SelectStmt)
+	tableSource := selectStmt.From.TableRefs.Left.(*ast.TableSource)
+	tableName := tableSource.Source.(*ast.TableName)
+	require.Equal(t, "lake", tableName.Catalog.O)
+	require.Equal(t, "analytics", tableName.Schema.O)
+	require.Equal(t, "orders", tableName.Name.O)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "SELECT * FROM `lake`.`analytics`.`orders`", restored.String())
+}
+
+func TestAlterAndDropExternalCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("ALTER EXTERNAL CATALOG lake SET (owner='bob')", "", "")
+	require.NoError(t, err)
+	alter := stmt.(*ast.AlterExternalCatalogStmt)
+	require.Equal(t, "lake", alter.CatalogName.O)
+	require.Equal(t, map[string]string{"owner": "bob"}, alter.Options)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "ALTER EXTERNAL CATALOG `lake` SET (`owner` = 'bob')", restored.String())
+
+	stmt, err = p.ParseOneStmt("DROP EXTERNAL CATALOG IF EXISTS lake", "", "")
+	require.NoError(t, err)
+	drop := stmt.(*ast.DropExternalCatalogStmt)
+	require.True(t, drop.IfExists)
+	require.Equal(t, "lake", drop.CatalogName.O)
+}
+
 func TestMaxParenthesesDepth(t *testing.T) {
 	p := parser.New()
 	nestedExpr := func(depth int) string {

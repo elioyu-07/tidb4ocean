@@ -227,6 +227,7 @@ var tokenMap = map[string]int{
 	"BYTE":                     byteType,
 	"CACHE":                    cache,
 	"CALIBRATE":                calibrate,
+	"CATALOG":                  catalog,
 	"CALL":                     call,
 	"CANCEL":                   cancel,
 	"CAPTURE":                  capture,

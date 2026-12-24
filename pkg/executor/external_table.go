@@ -8,6 +8,9 @@ package executor
 import (
 	"context"
 	"io"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/pingcap/errors"
@@ -19,6 +22,7 @@ import (
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/execdetails"
+	"github.com/pingcap/tidb/pkg/util/memory"
 )
 
 // ExternalTableReaderExec reads batches from the process-local External Source
@@ -27,6 +31,8 @@ import (
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
 	tableInfo     *model.TableInfo
+	objectContext *external.ExternalObjectContext
+	authorization *external.CatalogAuthorizationBinding
 	reader        external.BatchReader
 	rows          [][]types.Datum
 	rowIdx        int
@@ -34,6 +40,12 @@ type ExternalTableReaderExec struct {
 	columnOffsets []int
 	metrics       external.ScanMetrics
 	scanStats     *execdetails.BasicRuntimeStats
+	scanPlanID    int
+	runtimeColl   *execdetails.RuntimeStatsColl
+	runtime       *externalScanRuntimeRecorder
+	runtimeGroup  *externalTaskRuntimeStats
+	firstBatchAt  time.Time
+	firstBatchSet bool
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -48,17 +60,63 @@ func newExternalTableReaderExec(
 ) *ExternalTableReaderExec {
 	columnOffsets := make([]int, len(columns))
 	for i, column := range columns {
-		columnOffsets[i] = column.Index
+		// A non-primary-key TiDB table may carry the synthetic _tidb_rowid in
+		// the scan schema. External sources do not expose that virtual column;
+		// projectRow supplies a deterministic placeholder instead of indexing
+		// past the source row.
+		if column.ID == model.ExtraHandleID {
+			columnOffsets[i] = -1
+		} else {
+			columnOffsets[i] = column.Index
+		}
 	}
 	reader := &ExternalTableReaderExec{
 		BaseExecutorV2: exec.NewBaseExecutorV2(vars, schema, id),
 		tableInfo:      tableInfo,
 		columnOffsets:  columnOffsets,
+		scanPlanID:     scanPlanID,
+		runtimeColl:    vars.StmtCtx.RuntimeStatsColl,
+		runtime:        &externalScanRuntimeRecorder{},
 	}
 	if vars.StmtCtx.RuntimeStatsColl != nil && scanPlanID > 0 {
 		reader.scanStats = vars.StmtCtx.RuntimeStatsColl.GetBasicRuntimeStats(scanPlanID)
 	}
 	return reader
+}
+
+func newExternalTableReaderExecFromPlan(
+	vars *variable.SessionVars,
+	schema *expression.Schema,
+	id int,
+	tableInfo *model.TableInfo,
+	columns []*expression.Column,
+	scanPlanID int,
+	objectContext *external.ExternalObjectContext,
+	authorization ...external.CatalogAuthorizationBinding,
+) (*ExternalTableReaderExec, error) {
+	reader := newExternalTableReaderExec(vars, schema, id, tableInfo, columns, scanPlanID)
+	if len(authorization) > 0 {
+		binding := authorization[0]
+		reader.authorization = &binding
+	}
+	if objectContext != nil {
+		if err := reader.SetObjectContext(*objectContext); err != nil {
+			return nil, err
+		}
+	}
+	return reader, nil
+}
+
+// SetObjectContext installs the immutable Catalog-native context selected at
+// statement planning. A context must be set before opening this executor; when
+// absent, legacy External Table execution retains its existing provider path.
+func (e *ExternalTableReaderExec) SetObjectContext(objectContext external.ExternalObjectContext) error {
+	if err := objectContext.Validate(); err != nil {
+		return err
+	}
+	copy := objectContext
+	e.objectContext = &copy
+	return nil
 }
 
 // Open resolves the provider once for the statement.
@@ -73,6 +131,16 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
+	if e.objectContext != nil {
+		e.metrics.CatalogName = e.objectContext.CatalogName
+		e.metrics.SchemaID = e.objectContext.SchemaID
+		e.metrics.SchemaFingerprint = e.objectContext.SchemaFingerprint
+		e.metrics.RefreshStatus = "pinned"
+	}
+	e.runtime.Reset()
+	e.runtimeGroup = nil
+	e.firstBatchAt = time.Time{}
+	e.firstBatchSet = false
 	external.ResetScanMetrics(e.tableInfo.ID)
 	return nil
 }
@@ -81,7 +149,21 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 	if e.reader != nil {
 		return nil
 	}
-	reader, err := external.NewReader(ctx, e.tableInfo)
+	ctx = external.WithScanRuntimeRecorder(ctx, e.runtime)
+	var reader external.BatchReader
+	var err error
+	if e.objectContext != nil {
+		if e.authorization != nil && e.authorization.Authorizer != nil {
+			principal := ""
+			if e.authorization.Principal != nil {
+				principal = e.authorization.Principal()
+			}
+			ctx = external.WithCatalogAuthorization(ctx, principal, e.authorization.Authorizer())
+		}
+		reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+	} else {
+		reader, err = external.NewReader(ctx, e.tableInfo)
+	}
 	if err != nil {
 		return err
 	}
@@ -97,6 +179,10 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 // Next returns one chunk of mock External Source rows.
 func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) error {
 	start := time.Now()
+	if !e.firstBatchSet {
+		e.firstBatchAt = start
+	}
+	ctx = external.WithScanRuntimeRecorder(ctx, e.runtime)
 	defer func() {
 		if e.scanStats != nil {
 			e.scanStats.Record(time.Since(start), req.NumRows())
@@ -134,7 +220,11 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		if err == io.EOF {
 			e.eof = true
 			e.publishMetrics()
-			if closeErr := e.reader.Close(); closeErr != nil {
+			closeStarted := time.Now()
+			closeErr := e.reader.Close()
+			e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(closeStarted))
+			e.publishRuntimeStats()
+			if closeErr != nil {
 				return closeErr
 			}
 			e.reader = nil
@@ -144,9 +234,15 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			_ = e.Close()
 			return err
 		}
+		if len(batch.Rows) > 0 && !e.firstBatchSet {
+			e.runtime.RecordPhase(external.ScanPhaseFirstBatch, time.Since(e.firstBatchAt))
+			e.firstBatchSet = true
+		}
 		e.rows = append(e.rows[:0], batch.Rows...)
 		e.rowIdx = 0
 	}
+	e.publishMetrics()
+	e.publishRuntimeStats()
 	return nil
 }
 
@@ -156,6 +252,10 @@ func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, 
 	}
 	projected := make([]types.Datum, len(e.columnOffsets))
 	for i, offset := range e.columnOffsets {
+		if offset == -1 {
+			projected[i] = types.NewIntDatum(0)
+			continue
+		}
 		if offset < 0 || offset >= len(row) {
 			return nil, errors.Errorf("external batch row has %d columns, requested column offset %d", len(row), offset)
 		}
@@ -169,9 +269,12 @@ func (e *ExternalTableReaderExec) Close() error {
 	var err error
 	e.publishMetrics()
 	if e.reader != nil {
+		started := time.Now()
 		err = e.reader.Close()
+		e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(started))
 		e.reader = nil
 	}
+	e.publishRuntimeStats()
 	e.rows = nil
 	e.rowIdx = 0
 	e.eof = false
@@ -192,5 +295,145 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		metrics.PushedDown = sourceMetrics.PushedDown
 		metrics.Residual = sourceMetrics.Residual
 	}
+	e.metrics = metrics
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
 }
+
+func (e *ExternalTableReaderExec) publishRuntimeStats() {
+	if e.scanPlanID <= 0 || e.runtimeColl == nil {
+		return
+	}
+	stats := e.runtime.Snapshot()
+	stats.Rows = e.metrics.Rows
+	stats.Bytes = e.metrics.Bytes
+	stats.SelectedFiles = e.metrics.SelectedFiles
+	stats.PrunedFiles = e.metrics.PrunedFiles
+	stats.ReadFiles = e.metrics.ReadFiles
+	if stats == (external.ScanRuntimeStats{}) {
+		return
+	}
+	if e.runtimeGroup == nil {
+		e.runtimeGroup = &externalTaskRuntimeStats{stats: stats}
+		e.runtimeColl.RegisterStats(e.scanPlanID, e.runtimeGroup)
+		return
+	}
+	e.runtimeGroup.stats = stats
+}
+
+type externalScanRuntimeRecorder struct {
+	mu    sync.Mutex
+	stats external.ScanRuntimeStats
+}
+
+func (r *externalScanRuntimeRecorder) Reset() {
+	r.mu.Lock()
+	r.stats = external.ScanRuntimeStats{}
+	r.mu.Unlock()
+}
+
+func (r *externalScanRuntimeRecorder) RecordPhase(phase external.ScanPhase, elapsed time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch phase {
+	case external.ScanPhaseCatalog:
+		r.stats.Catalog += elapsed
+	case external.ScanPhaseManifest:
+		r.stats.Manifest += elapsed
+	case external.ScanPhasePrune:
+		r.stats.Prune += elapsed
+	case external.ScanPhaseFooter:
+		r.stats.Footer += elapsed
+	case external.ScanPhaseRowGroupPrune:
+		r.stats.RowGroupPrune += elapsed
+	case external.ScanPhaseRead:
+		r.stats.Read += elapsed
+	case external.ScanPhaseDecode:
+		r.stats.Decode += elapsed
+	case external.ScanPhaseConvert:
+		r.stats.Convert += elapsed
+	case external.ScanPhaseFirstBatch:
+		if elapsed > r.stats.FirstBatch {
+			r.stats.FirstBatch = elapsed
+		}
+	case external.ScanPhaseClose:
+		r.stats.Close += elapsed
+	}
+}
+
+func (r *externalScanRuntimeRecorder) RecordRetry() {
+	r.mu.Lock()
+	r.stats.Retries++
+	r.mu.Unlock()
+}
+
+func (r *externalScanRuntimeRecorder) Snapshot() external.ScanRuntimeStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stats
+}
+
+// externalTaskRuntimeStats is rendered by RootRuntimeStats alongside the
+// native time/loops fields, preserving TiDB's existing EXPLAIN ANALYZE shape.
+type externalTaskRuntimeStats struct {
+	stats external.ScanRuntimeStats
+}
+
+func (s *externalTaskRuntimeStats) String() string {
+	fields := make([]string, 0, 16)
+	appendDuration := func(name string, value time.Duration) {
+		if value > 0 {
+			fields = append(fields, name+":"+execdetails.FormatDuration(value))
+		}
+	}
+	appendDuration("catalog", s.stats.Catalog)
+	appendDuration("manifest", s.stats.Manifest)
+	appendDuration("prune", s.stats.Prune)
+	appendDuration("footer", s.stats.Footer)
+	appendDuration("row_group_prune", s.stats.RowGroupPrune)
+	appendDuration("read", s.stats.Read)
+	appendDuration("decode", s.stats.Decode)
+	appendDuration("convert", s.stats.Convert)
+	appendDuration("first_batch", s.stats.FirstBatch)
+	appendDuration("close", s.stats.Close)
+	fields = append(fields,
+		"rows:"+strconv.FormatInt(s.stats.Rows, 10),
+		"bytes:"+memory.FormatBytes(s.stats.Bytes),
+		"selected_files:"+strconv.FormatInt(s.stats.SelectedFiles, 10),
+		"pruned_files:"+strconv.FormatInt(s.stats.PrunedFiles, 10),
+		"read_files:"+strconv.FormatInt(s.stats.ReadFiles, 10),
+		"retries:"+strconv.FormatInt(s.stats.Retries, 10),
+	)
+	return "external_task:{" + strings.Join(fields, ", ") + "}"
+}
+
+func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
+	tmp, ok := other.(*externalTaskRuntimeStats)
+	if !ok {
+		return
+	}
+	s.stats.Catalog += tmp.stats.Catalog
+	s.stats.Manifest += tmp.stats.Manifest
+	s.stats.Prune += tmp.stats.Prune
+	s.stats.Footer += tmp.stats.Footer
+	s.stats.RowGroupPrune += tmp.stats.RowGroupPrune
+	s.stats.Read += tmp.stats.Read
+	s.stats.Decode += tmp.stats.Decode
+	s.stats.Convert += tmp.stats.Convert
+	if tmp.stats.FirstBatch > s.stats.FirstBatch {
+		s.stats.FirstBatch = tmp.stats.FirstBatch
+	}
+	s.stats.Close += tmp.stats.Close
+	s.stats.Rows += tmp.stats.Rows
+	s.stats.Bytes += tmp.stats.Bytes
+	s.stats.SelectedFiles += tmp.stats.SelectedFiles
+	s.stats.PrunedFiles += tmp.stats.PrunedFiles
+	s.stats.ReadFiles += tmp.stats.ReadFiles
+	s.stats.Retries += tmp.stats.Retries
+}
+
+func (s *externalTaskRuntimeStats) Clone() execdetails.RuntimeStats {
+	copy := *s
+	return &copy
+}
+
+func (*externalTaskRuntimeStats) Tp() int { return execdetails.TpExternalScanRuntimeStats }

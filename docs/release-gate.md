@@ -8,7 +8,9 @@ S3-compatible storage containing Parquet data, and a Native TiDB table.
 
 The TiDB process must register connector factories during startup. The factory
 seam keeps Catalog endpoints and credentials in server-side configuration;
-`CREATE EXTERNAL TABLE` stores only named profile references.
+The Catalog-native path stores only named Catalog and Credential references;
+the legacy `CREATE EXTERNAL TABLE` path is transitional and is not the target
+release surface.
 
 ```go
 external.RegisterConnector("iceberg", iceberg.NewConnectorFactory(
@@ -23,7 +25,8 @@ is the path required by a real SQL client connecting to a running TiDB server.
 ## Required journey
 
 1. Configure and validate Catalog and Credential Profiles.
-2. Register an External Table through SQL, then verify `SHOW CREATE TABLE`.
+2. Register an External Catalog through SQL, set the session Catalog, discover
+   a namespace/table, and verify the Catalog-native metadata surface.
 3. Run projection, filter, `LIMIT`, `COUNT(*)`, partition pruning, and a
    Native/External hybrid join against real data.
 4. Verify `EXPLAIN` source identity, snapshot, pruning, pushed-down and
@@ -58,9 +61,13 @@ under `tests/release-gate/fixtures/`, then run:
 
 ```bash
 tests/release-gate/run.sh up
-EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE ...' tests/release-gate/run.sh e2e
+EXTERNAL_CATALOG_DDL='CREATE EXTERNAL CATALOG ...' tests/release-gate/run.sh e2e
 tests/release-gate/run.sh down
 ```
+
+The e2e command also requires `CATALOG_DISCOVERY_SQL`, for example
+`SET CATALOG = lake; SELECT ...`, so the journey proves session Catalog selection
+and remote discovery rather than only local registration.
 
 The `acceptance.sh` script intentionally requires the deployment-specific SQL
 and failure/cancellation checks through environment variables. It exits nonzero
@@ -68,3 +75,7 @@ when a stage is not supplied, so an incomplete run cannot be mistaken for a
 green release gate. Override `*_IMAGE` variables when validating a locally
 built TiDB image or a pinned Catalog/MinIO image. Unit and embedded E2E tests
 cover the contracts; they are not a substitute for this gate.
+
+The gate requires `EXTERNAL_CATALOG_DDL`; the legacy per-table
+`EXTERNAL_TABLE_DDL` path is disabled unless an explicit rollback run sets
+`ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1`.

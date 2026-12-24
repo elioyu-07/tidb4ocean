@@ -8,6 +8,8 @@ package iceberg
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
 	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
@@ -29,15 +32,20 @@ var (
 	ErrCatalogUnavailable = errors.New("iceberg REST Catalog unavailable")
 	ErrCatalogNotFound    = errors.New("iceberg table not found")
 	ErrInvalidMetadata    = errors.New("invalid Iceberg table metadata")
+	ErrEmptyTable         = errors.New("iceberg table has no current snapshot")
+	// Alias the common resolver readiness class so planner callers can classify
+	// a missing provider factory without depending on the Iceberg package.
+	ErrStatementResolverNotReady = external.ErrCatalogResolverNotReady
 )
 
 // TableMetadata is the subset of Iceberg metadata required by the MVP.
 type TableMetadata struct {
-	CurrentSchemaID int              `json:"current-schema-id"`
-	Schemas         []Schema         `json:"schemas"`
-	CurrentSnapshot int64            `json:"current-snapshot-id"`
-	Snapshots       []Snapshot       `json:"snapshots"`
-	ManifestLists   map[int64]string `json:"-"`
+	MetadataLocation string           `json:"metadata-location,omitempty"`
+	CurrentSchemaID  int              `json:"current-schema-id"`
+	Schemas          []Schema         `json:"schemas"`
+	CurrentSnapshot  int64            `json:"current-snapshot-id"`
+	Snapshots        []Snapshot       `json:"snapshots"`
+	ManifestLists    map[int64]string `json:"-"`
 }
 
 type catalogResponse struct {
@@ -62,41 +70,138 @@ type Snapshot struct {
 	ManifestList string `json:"manifest-list"`
 }
 
+// TableIdentifier is a remote Catalog table name returned by list-tables.
+type TableIdentifier struct {
+	Namespace []string `json:"namespace"`
+	Name      string   `json:"name"`
+}
+
+type configResponse struct {
+	Defaults  map[string]string `json:"defaults"`
+	Overrides map[string]string `json:"overrides"`
+}
+
+type namespaceListResponse struct {
+	Namespaces    [][]string `json:"namespaces"`
+	NextPageToken string     `json:"next-page-token"`
+}
+
+type tableListResponse struct {
+	Identifiers   []TableIdentifier `json:"identifiers"`
+	NextPageToken string            `json:"next-page-token"`
+}
+
 // RESTCatalog loads Iceberg table metadata using the REST Catalog protocol.
 type RESTCatalog struct {
 	BaseURL    string
+	Prefix     string
 	HTTPClient *http.Client
 }
 
 func (c *RESTCatalog) LoadTable(ctx context.Context, namespace, table string) (TableMetadata, error) {
-	base := strings.TrimRight(c.BaseURL, "/")
-	path := "/v1/namespaces/" + url.PathEscape(namespace) + "/tables/" + url.PathEscape(table)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+	return c.LoadTablePath(ctx, []string{namespace}, table)
+}
+
+// LoadConfig discovers the REST Catalog server prefix. Callers may set Prefix
+// directly for deployments that configure it out of band.
+func (c *RESTCatalog) LoadConfig(ctx context.Context) error {
+	var payload configResponse
+	if err := c.getJSON(ctx, "/v1/config", nil, &payload); err != nil {
+		return err
+	}
+	if prefix, ok := payload.Overrides["prefix"]; ok {
+		c.Prefix = strings.Trim(prefix, "/")
+	} else if prefix, ok := payload.Defaults["prefix"]; ok {
+		c.Prefix = strings.Trim(prefix, "/")
+	}
+	return nil
+}
+
+// ListNamespaces returns all namespace paths, following REST pagination.
+func (c *RESTCatalog) ListNamespaces(ctx context.Context) ([][]string, error) {
+	var result [][]string
+	var token string
+	for {
+		query := url.Values{}
+		if token != "" {
+			query.Set("page-token", token)
+		}
+		var payload namespaceListResponse
+		if err := c.getJSON(ctx, c.endpoint("namespaces"), query, &payload); err != nil {
+			return nil, err
+		}
+		for _, namespace := range payload.Namespaces {
+			if len(namespace) == 0 {
+				return nil, fmt.Errorf("%w: empty namespace", ErrInvalidMetadata)
+			}
+			result = append(result, append([]string(nil), namespace...))
+		}
+		if payload.NextPageToken == "" {
+			return result, nil
+		}
+		if payload.NextPageToken == token {
+			return nil, fmt.Errorf("%w: repeated namespace page token", ErrInvalidMetadata)
+		}
+		token = payload.NextPageToken
+	}
+}
+
+// ListTables returns all table identifiers under one namespace path.
+func (c *RESTCatalog) ListTables(ctx context.Context, namespace []string) ([]TableIdentifier, error) {
+	namespacePath, err := encodeNamespacePath(namespace)
 	if err != nil {
-		return TableMetadata{}, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+		return nil, err
 	}
-	client := c.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
+	var result []TableIdentifier
+	var token string
+	for {
+		query := url.Values{}
+		if token != "" {
+			query.Set("page-token", token)
+		}
+		var payload tableListResponse
+		path := c.endpoint("namespaces", namespacePath, "tables")
+		if err := c.getJSON(ctx, path, query, &payload); err != nil {
+			return nil, err
+		}
+		for _, table := range payload.Identifiers {
+			if table.Name == "" || len(table.Namespace) == 0 {
+				return nil, fmt.Errorf("%w: table identifier is incomplete", ErrInvalidMetadata)
+			}
+			table.Namespace = append([]string(nil), table.Namespace...)
+			result = append(result, table)
+		}
+		if payload.NextPageToken == "" {
+			return result, nil
+		}
+		if payload.NextPageToken == token {
+			return nil, fmt.Errorf("%w: repeated table page token", ErrInvalidMetadata)
+		}
+		token = payload.NextPageToken
 	}
-	resp, err := client.Do(req)
+}
+
+// LoadTablePath loads a table under a potentially multi-level namespace.
+func (c *RESTCatalog) LoadTablePath(ctx context.Context, namespace []string, table string) (TableMetadata, error) {
+	namespacePath, err := encodeNamespacePath(namespace)
 	if err != nil {
-		return TableMetadata{}, fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+		return TableMetadata{}, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return TableMetadata{}, ErrCatalogNotFound
+	if table == "" {
+		return TableMetadata{}, fmt.Errorf("%w: table name is empty", ErrInvalidMetadata)
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return TableMetadata{}, fmt.Errorf("%w: HTTP %d", ErrCatalogUnavailable, resp.StatusCode)
-	}
+	path := c.endpoint("namespaces", namespacePath, "tables", url.PathEscape(table))
 	var payload catalogResponse
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return TableMetadata{}, fmt.Errorf("%w: %v", ErrInvalidMetadata, err)
+	if err := c.getJSON(ctx, path, nil, &payload); err != nil {
+		return TableMetadata{}, err
 	}
 	metadata := payload.Metadata
-	if len(metadata.Schemas) == 0 || metadata.CurrentSnapshot == 0 {
-		return TableMetadata{}, fmt.Errorf("%w: schema or current snapshot missing", ErrInvalidMetadata)
+	metadata.MetadataLocation = payload.MetadataLocation
+	if len(metadata.Schemas) == 0 {
+		return TableMetadata{}, fmt.Errorf("%w: schema missing", ErrInvalidMetadata)
+	}
+	if metadata.CurrentSnapshot <= 0 {
+		return TableMetadata{}, fmt.Errorf("%w: %w", ErrInvalidMetadata, ErrEmptyTable)
 	}
 	foundSnapshot := false
 	for _, snapshot := range metadata.Snapshots {
@@ -112,6 +217,79 @@ func (c *RESTCatalog) LoadTable(ctx context.Context, namespace, table string) (T
 	return metadata, nil
 }
 
+// CatalogProvider is the remote metadata seam consumed by CatalogResolver.
+type CatalogProvider interface {
+	LoadTablePath(context.Context, []string, string) (TableMetadata, error)
+	ListNamespaces(context.Context) ([][]string, error)
+	ListTables(context.Context, []string) ([]TableIdentifier, error)
+}
+
+var _ CatalogProvider = (*RESTCatalog)(nil)
+
+// SchemaFromMetadata materializes columns from an already pinned metadata
+// record. Keeping this on RESTCatalog lets the Catalog-native resolver use the
+// same provider instance for remote identity, schema materialization, and
+// snapshot pinning without performing a second metadata load.
+func (c *RESTCatalog) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
+	return schemaColumnsFromMetadata(metadata)
+}
+
+func (c *RESTCatalog) endpoint(parts ...string) string {
+	path := "/v1"
+	if prefix := strings.Trim(c.Prefix, "/"); prefix != "" {
+		path += "/" + prefix
+	}
+	for _, part := range parts {
+		path += "/" + part
+	}
+	return path
+}
+
+func encodeNamespacePath(namespace []string) (string, error) {
+	if len(namespace) == 0 {
+		return "", fmt.Errorf("%w: namespace is empty", ErrInvalidMetadata)
+	}
+	parts := make([]string, 0, len(namespace))
+	for _, segment := range namespace {
+		if segment == "" {
+			return "", fmt.Errorf("%w: namespace segment is empty", ErrInvalidMetadata)
+		}
+		parts = append(parts, url.PathEscape(segment))
+	}
+	return strings.Join(parts, "."), nil
+}
+
+func (c *RESTCatalog) getJSON(ctx context.Context, path string, query url.Values, target any) error {
+	base := strings.TrimRight(c.BaseURL, "/")
+	requestURL := base + path
+	if len(query) > 0 {
+		requestURL += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	client := c.HTTPClient
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrCatalogUnavailable, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return ErrCatalogNotFound
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%w: HTTP %d", ErrCatalogUnavailable, resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(target); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidMetadata, err)
+	}
+	return nil
+}
+
 // Provider resolves one Iceberg table and fixes its latest snapshot when a
 // statement opens a reader.
 type Provider struct {
@@ -123,6 +301,85 @@ type Provider struct {
 	Store     externalparquet.ObjectStore
 	Decoder   externalparquet.Decoder
 	Retries   int
+}
+
+// ResolveContextInput loads one authoritative table metadata record and
+// extracts the statement-start facts needed by ExternalObjectContext. The
+// caller should immediately combine the result with a ResolvedExternalTable;
+// this method does not authorize a principal or choose a Catalog identity.
+func (p *Provider) ResolveContextInput(ctx context.Context, identity external.CatalogIdentity) (external.ExternalObjectContextInput, error) {
+	if err := identity.Validate(); err != nil {
+		return external.ExternalObjectContextInput{}, err
+	}
+	if p.Namespace != "" && !namespaceMatches(p.Namespace, identity.Namespace) {
+		return external.ExternalObjectContextInput{}, fmt.Errorf("%w: namespace %q does not match identity", external.ErrExternalObjectContextMismatch, p.Namespace)
+	}
+	if p.Table != "" && p.Table != identity.Table {
+		return external.ExternalObjectContextInput{}, fmt.Errorf("%w: table %q does not match identity", external.ErrExternalObjectContextMismatch, p.Table)
+	}
+	metadata, err := p.load(ctx)
+	if err != nil {
+		return external.ExternalObjectContextInput{}, err
+	}
+	return ContextInputFromMetadata(metadata)
+}
+
+// ContextInputFromMetadata converts one already-loaded Catalog metadata record
+// into the statement-start facts carried by ExternalObjectContext. Keeping
+// this conversion separate lets a CatalogStatementResolver adapter use the
+// REST CatalogProvider seam directly while the execution Provider retains its
+// legacy CatalogLoader compatibility.
+func ContextInputFromMetadata(metadata TableMetadata) (external.ExternalObjectContextInput, error) {
+	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
+	if manifestPath == "" {
+		for _, snapshot := range metadata.Snapshots {
+			if snapshot.SnapshotID == metadata.CurrentSnapshot {
+				manifestPath = snapshot.ManifestList
+				break
+			}
+		}
+	}
+	if metadata.MetadataLocation == "" || metadata.CurrentSnapshot <= 0 || manifestPath == "" {
+		return external.ExternalObjectContextInput{}, fmt.Errorf("%w: pinned metadata is incomplete", ErrInvalidMetadata)
+	}
+	fingerprint, err := schemaFingerprint(metadata)
+	if err != nil {
+		return external.ExternalObjectContextInput{}, err
+	}
+	return external.ExternalObjectContextInput{
+		SchemaID:          metadata.CurrentSchemaID,
+		SchemaFingerprint: fingerprint,
+		MetadataLocation:  metadata.MetadataLocation,
+		SnapshotID:        metadata.CurrentSnapshot,
+		ManifestList:      manifestPath,
+	}, nil
+}
+
+func schemaFingerprint(metadata TableMetadata) (string, error) {
+	var schema *Schema
+	for i := range metadata.Schemas {
+		if metadata.Schemas[i].SchemaID == metadata.CurrentSchemaID {
+			schema = &metadata.Schemas[i]
+			break
+		}
+	}
+	if schema == nil {
+		return "", fmt.Errorf("%w: current schema %d missing", ErrInvalidMetadata, metadata.CurrentSchemaID)
+	}
+	var canonical strings.Builder
+	canonical.WriteString(strconv.Itoa(schema.SchemaID))
+	for _, field := range schema.Fields {
+		canonical.WriteByte('|')
+		canonical.WriteString(strconv.Itoa(field.ID))
+		canonical.WriteByte(':')
+		canonical.WriteString(field.Name)
+		canonical.WriteByte(':')
+		canonical.WriteString(strconv.FormatBool(field.Required))
+		canonical.WriteByte(':')
+		canonical.WriteString(field.Type)
+	}
+	digest := sha256.Sum256([]byte(canonical.String()))
+	return hex.EncodeToString(digest[:]), nil
 }
 
 // NewConnectorFactory adapts a configured Iceberg Catalog and manifest loader
@@ -181,6 +438,17 @@ func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*
 	if err != nil {
 		return nil, err
 	}
+	return p.SchemaFromMetadata(ctx, metadata)
+}
+
+// SchemaFromMetadata materializes columns from the already pinned Catalog
+// metadata record. It performs no remote I/O, so the schema and snapshot used
+// by a statement come from one metadata load.
+func (p *Provider) SchemaFromMetadata(_ context.Context, metadata TableMetadata) ([]*model.ColumnInfo, error) {
+	return schemaColumnsFromMetadata(metadata)
+}
+
+func schemaColumnsFromMetadata(metadata TableMetadata) ([]*model.ColumnInfo, error) {
 	for _, schema := range metadata.Schemas {
 		if schema.SchemaID != metadata.CurrentSchemaID {
 			continue
@@ -207,23 +475,64 @@ func (p *Provider) Schema(ctx context.Context, _ external.ExternalIdentity) ([]*
 // NewReader implements external.TableProvider. Manifest planning is performed
 // once here, so all tasks returned by the reader share one immutable snapshot.
 func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.BatchReader, error) {
+	started := time.Now()
 	metadata, err := p.load(ctx)
+	external.RecordScanPhase(ctx, external.ScanPhaseCatalog, time.Since(started))
 	if err != nil {
 		return nil, err
 	}
+	return p.newReader(ctx, metadata)
+}
+
+// NewReaderWithContext builds a reader solely from the immutable context
+// selected during statement planning. It deliberately does not call the
+// Catalog loader, so a refresh cannot make one statement drift to a newer
+// snapshot while workers are opening readers.
+func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext external.ExternalObjectContext) (external.BatchReader, error) {
+	if err := objectContext.Validate(); err != nil {
+		return nil, err
+	}
+	if p.Namespace != "" && !namespaceMatches(p.Namespace, objectContext.Identity.Namespace) {
+		return nil, fmt.Errorf("%w: namespace %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Namespace)
+	}
+	if p.Table != "" && p.Table != objectContext.Identity.Table {
+		return nil, fmt.Errorf("%w: table %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Table)
+	}
+	metadata := TableMetadata{
+		MetadataLocation: objectContext.MetadataLocation,
+		CurrentSnapshot:  objectContext.SnapshotID,
+		ManifestLists:    map[int64]string{objectContext.SnapshotID: objectContext.ManifestList},
+	}
+	return p.newReader(ctx, metadata)
+}
+
+func namespaceMatches(configured string, namespace []string) bool {
+	if len(namespace) == 1 {
+		return configured == namespace[0]
+	}
+	return configured == strings.Join(namespace, ".")
+}
+
+func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (external.BatchReader, error) {
 	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
 	if manifestPath == "" {
 		return nil, fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
 	}
+	started := time.Now()
+	var err error
 	var tasks []ScanTask
 	if p.Manifests != nil {
+		started = time.Now()
 		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		external.RecordScanPhase(ctx, external.ScanPhaseManifest, time.Since(started))
 		if err != nil {
 			return nil, err
 		}
 	}
 	allTasks := tasks
+	started = time.Now()
 	tasks = PruneTasks(tasks, p.Prune)
+	external.RecordScanPhase(ctx, external.ScanPhasePrune, time.Since(started))
 	prunedFiles := int64(0)
 	for _, task := range allTasks {
 		prunedFiles += int64(len(task.DataFiles))

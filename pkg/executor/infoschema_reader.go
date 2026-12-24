@@ -109,7 +109,8 @@ func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.
 	rows := make([][]types.Datum, 0, len(metrics))
 	for tableID, metric := range metrics {
 		rows = append(rows, types.MakeDatums(
-			tableID, metric.SnapshotID, metric.SelectedFiles, metric.PrunedFiles,
+			tableID, metric.CatalogName, metric.SchemaID, metric.SchemaFingerprint, metric.RefreshStatus,
+			metric.SnapshotID, metric.SelectedFiles, metric.PrunedFiles,
 			metric.ReadFiles, metric.Rows, metric.Bytes, metric.PushedDown, metric.Residual,
 		))
 	}

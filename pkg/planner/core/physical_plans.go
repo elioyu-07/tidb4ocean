@@ -24,6 +24,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -976,7 +977,12 @@ type PhysicalTableScan struct {
 	Table   *model.TableInfo    `plan-cache-clone:"shallow"`
 	Columns []*model.ColumnInfo `plan-cache-clone:"shallow"`
 	DBName  pmodel.CIStr        `plan-cache-clone:"shallow"`
-	Ranges  []*ranger.Range
+
+	// ExternalObjectContext is populated by Catalog-native planning. It is
+	// immutable after planning and copied with the physical plan so executor
+	// workers consume one pinned snapshot.
+	ExternalObjectContext *external.ExternalObjectContext `plan-cache-clone:"shallow"`
+	Ranges                []*ranger.Range
 
 	TableAsName *pmodel.CIStr `plan-cache-clone:"shallow"`
 
@@ -1033,6 +1039,17 @@ type PhysicalTableScan struct {
 
 	GroupedRanges  [][]*ranger.Range `plan-cache-clone:"shallow"`
 	GroupByColIdxs []int             `plan-cache-clone:"shallow"`
+}
+
+// SetExternalObjectContext binds a validated Catalog-native context to this
+// scan plan. The executor uses it to select the pinned reader seam.
+func (ts *PhysicalTableScan) SetExternalObjectContext(objectContext external.ExternalObjectContext) error {
+	if err := objectContext.Validate(); err != nil {
+		return err
+	}
+	copy := objectContext
+	ts.ExternalObjectContext = &copy
+	return nil
 }
 
 // VectorIndexExtra is the extra information for vector index.

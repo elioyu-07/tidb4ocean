@@ -16,11 +16,13 @@ package logicalop
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
@@ -56,8 +58,11 @@ type DataSource struct {
 	IndexHints    []h.HintedIndex
 	Table         table.Table
 	TableInfo     *model.TableInfo
-	Columns       []*model.ColumnInfo
-	DBName        pmodel.CIStr
+	// ExternalObjectContext is populated by Catalog-native resolution and
+	// copied into physical scans for pinned execution.
+	ExternalObjectContext *external.ExternalObjectContext
+	Columns               []*model.ColumnInfo
+	DBName                pmodel.CIStr
 
 	TableAsName *pmodel.CIStr
 	// IndexMergeHints are the hint for indexmerge.
@@ -129,6 +134,39 @@ type DataSource struct {
 	// NOTE: This list does not distinguish between the type of predicate or usage. It is used in
 	// index pruning early in the planning phase - which is an approximate heuristic.
 	InterestingColumns []*expression.Column
+}
+
+// BindResolvedExternalTable stores the immutable context produced by
+// CatalogResolver on a logical external scan. Physical scan construction
+// copies this context to the reader execution seam.
+func (ds *DataSource) BindResolvedExternalTable(resolved external.ResolvedExternalTable, input external.ExternalObjectContextInput) error {
+	if ds == nil || ds.TableInfo == nil || !ds.TableInfo.IsExternal {
+		return external.ErrInvalidCatalogReference
+	}
+	objectContext, err := external.NewExternalObjectContextFromResolvedTable(resolved, input)
+	if err != nil {
+		return err
+	}
+	ds.ExternalObjectContext = &objectContext
+	return nil
+}
+
+// BindExternalObjectContextFromStatementHook resolves one external table at
+// statement start when the caller injects CatalogStatementResolver into the
+// PlanContext. With no hook, legacy planning remains unchanged.
+func (ds *DataSource) BindExternalObjectContextFromStatementHook() error {
+	if ds == nil || ds.TableInfo == nil || !ds.TableInfo.IsExternal {
+		return nil
+	}
+	resolver, err := external.CatalogStatementResolverFromContext(ds.SCtx())
+	if err != nil || resolver == nil {
+		return err
+	}
+	resolved, input, err := resolver.ResolveExternalTable(context.Background(), ds.TableInfo)
+	if err != nil {
+		return err
+	}
+	return ds.BindResolvedExternalTable(resolved, input)
 }
 
 // Init initializes DataSource.
@@ -251,6 +289,13 @@ func (ds *DataSource) PredicatePushDown(predicates []expression.Expression, opt 
 
 // PruneColumns implements base.LogicalPlan.<2nd> interface.
 func (ds *DataSource) PruneColumns(parentUsedCols []*expression.Column, opt *optimizetrace.LogicalOptimizeOp) (base.LogicalPlan, error) {
+	// External readers currently return rows in the authoritative Iceberg
+	// schema order. Keep the full logical schema so predicate columns retain
+	// their original offsets; pruning here would reindex a filter column while
+	// the executor still projects against the source row layout.
+	if ds.TableInfo != nil && ds.TableInfo.IsExternal {
+		return ds, nil
+	}
 	used := expression.GetUsedList(ds.SCtx().GetExprCtx().GetEvalCtx(), parentUsedCols, ds.Schema())
 
 	exprCols := expression.ExtractColumnsFromExpressions(nil, ds.AllConds, nil)

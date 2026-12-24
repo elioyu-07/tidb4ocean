@@ -84,6 +84,9 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 		FieldType: *types.NewFieldType(mysql.TypeLonglong),
 	}}})
 	tk.MustExec("CREATE EXTERNAL TABLE catalog_orders WITH (connector='mock', catalog_profile='catalog-test', namespace='analytics', table='catalog_orders', credential_profile='credential-test')")
+	warnings := tk.MustQuery("SHOW WARNINGS").Rows()
+	require.NotEmpty(t, warnings)
+	require.Contains(t, warnings[0][2], "CREATE EXTERNAL TABLE is transitional")
 	catalogInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(context.Background(), model.NewCIStr("test"), model.NewCIStr("catalog_orders"))
 	require.NoError(t, err)
 	require.Len(t, catalogInfo.Meta().Columns, 2)
@@ -147,6 +150,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "2", analyzed[1][2])
 	require.Equal(t, "2", analyzed[2][2])
 	require.Equal(t, "root", analyzed[2][3])
+	require.Contains(t, analyzed[2][5], "external_task:{")
+	require.Contains(t, analyzed[2][5], "rows:2")
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])

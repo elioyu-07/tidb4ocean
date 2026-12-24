@@ -16,14 +16,17 @@ package executor
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/config"
 	"github.com/pingcap/tidb/pkg/ddl"
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
@@ -33,6 +36,7 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/terror"
 	"github.com/pingcap/tidb/pkg/planner/core"
 	"github.com/pingcap/tidb/pkg/planner/core/resolve"
+	"github.com/pingcap/tidb/pkg/privilege"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/sessiontxn"
 	"github.com/pingcap/tidb/pkg/sessiontxn/staleread"
@@ -105,6 +109,12 @@ func (e *DDLExec) Next(ctx context.Context, _ *chunk.Chunk) (err error) {
 		if s.TemporaryKeyword == ast.TemporaryLocal {
 			return e.createSessionTemporaryTable(s)
 		}
+	case *ast.CreateExternalCatalogStmt:
+		return e.executeCreateExternalCatalog(s)
+	case *ast.AlterExternalCatalogStmt:
+		return e.executeAlterExternalCatalog(s)
+	case *ast.DropExternalCatalogStmt:
+		return e.executeDropExternalCatalog(s)
 	case *ast.DropTableStmt:
 		if s.IsView {
 			break
@@ -268,8 +278,180 @@ func (e *DDLExec) executeAlterDatabase(s *ast.AlterDatabaseStmt) error {
 }
 
 func (e *DDLExec) executeCreateTable(s *ast.CreateTableStmt) error {
+	if s.IsExternal {
+		e.Ctx().GetSessionVars().StmtCtx.AppendWarning(fmt.Errorf("CREATE EXTERNAL TABLE is transitional; use CREATE EXTERNAL CATALOG and Catalog-qualified names for Iceberg"))
+	}
 	err := e.ddlExecutor.CreateTable(e.Ctx(), s)
 	return err
+}
+
+func (e *DDLExec) executeCreateExternalCatalog(s *ast.CreateExternalCatalogStmt) error {
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLCreate, external.ExternalCatalogDescriptor{}); err != nil {
+		return err
+	}
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	if registry == nil {
+		return external.ErrCatalogResolverNotReady
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	name := s.CatalogName.O
+	if name == "" {
+		return fmt.Errorf("%w: catalog name is required", external.ErrInvalidCatalogDescriptor)
+	}
+	if existing, getErr := registry.Get(context.Background(), name); getErr == nil {
+		if s.IfNotExists {
+			e.Ctx().GetSessionVars().StmtCtx.AppendNote(fmt.Errorf("%w: %s", external.ErrCatalogAlreadyExists, name))
+			return nil
+		}
+		return fmt.Errorf("%w: %s", external.ErrCatalogAlreadyExists, existing.Name)
+	} else if !stderrors.Is(getErr, external.ErrCatalogNotFound) {
+		return getErr
+	}
+	options := make(map[string]string, len(s.Options))
+	for key, value := range s.Options {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" {
+			return fmt.Errorf("%w: empty option name", external.ErrInvalidCatalogDescriptor)
+		}
+		switch key {
+		case "provider", "credential_profile", "owner":
+			if value == "" {
+				return fmt.Errorf("%w: %s cannot be empty", external.ErrInvalidCatalogDescriptor, key)
+			}
+			options[key] = value
+		case "endpoint", "warehouse", "secret", "access_key", "secret_key", "token":
+			return fmt.Errorf("%w: %s must remain server-side", external.ErrInvalidCatalogDescriptor, key)
+		default:
+			return fmt.Errorf("%w: unsupported option %s", external.ErrInvalidCatalogDescriptor, key)
+		}
+	}
+	provider := options["provider"]
+	credential := options["credential_profile"]
+	if provider == "" || credential == "" {
+		return fmt.Errorf("%w: provider and credential_profile are required", external.ErrInvalidCatalogDescriptor)
+	}
+	descriptor, err := external.NewExternalCatalogDescriptor(name, uuid.NewString(), provider, credential)
+	if err != nil {
+		return err
+	}
+	descriptor.Owner = options["owner"]
+	return mutator.Create(context.Background(), descriptor)
+}
+
+func (e *DDLExec) executeAlterExternalCatalog(s *ast.AlterExternalCatalogStmt) error {
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	descriptor, err := registry.Get(context.Background(), s.CatalogName.O)
+	if err != nil {
+		return err
+	}
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLAlter, descriptor); err != nil {
+		return err
+	}
+	for key, value := range s.Options {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if value == "" {
+			return fmt.Errorf("%w: %s cannot be empty", external.ErrInvalidCatalogDescriptor, key)
+		}
+		switch key {
+		case "provider":
+			descriptor.Provider = value
+		case "credential_profile":
+			descriptor.CredentialProfile = value
+		case "owner":
+			descriptor.Owner = value
+		case "endpoint", "warehouse", "secret", "access_key", "secret_key", "token":
+			return fmt.Errorf("%w: %s must remain server-side", external.ErrInvalidCatalogDescriptor, key)
+		default:
+			return fmt.Errorf("%w: unsupported option %s", external.ErrInvalidCatalogDescriptor, key)
+		}
+	}
+	if descriptor.Provider == "" || descriptor.CredentialProfile == "" {
+		return fmt.Errorf("%w: provider and credential_profile are required", external.ErrInvalidCatalogDescriptor)
+	}
+	return mutator.Update(context.Background(), descriptor)
+}
+
+func (e *DDLExec) executeDropExternalCatalog(s *ast.DropExternalCatalogStmt) error {
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	descriptor, getErr := registry.Get(context.Background(), s.CatalogName.O)
+	if getErr != nil {
+		if stderrors.Is(getErr, external.ErrCatalogNotFound) && s.IfExists {
+			e.Ctx().GetSessionVars().StmtCtx.AppendNote(getErr)
+			return nil
+		}
+		return getErr
+	}
+	if err := e.checkExternalCatalogDDLPrivilege(externalCatalogDDLDrop, descriptor); err != nil {
+		return err
+	}
+	err = mutator.Drop(context.Background(), s.CatalogName.O)
+	if stderrors.Is(err, external.ErrCatalogNotFound) && s.IfExists {
+		e.Ctx().GetSessionVars().StmtCtx.AppendNote(err)
+		return nil
+	}
+	return err
+}
+
+type externalCatalogDDLOperation uint8
+
+const (
+	externalCatalogDDLCreate externalCatalogDDLOperation = iota
+	externalCatalogDDLAlter
+	externalCatalogDDLDrop
+)
+
+// checkExternalCatalogDDLPrivilege keeps Catalog DDL in the local control
+// plane. A cluster administrator (SUPER) may manage every Catalog; a user with
+// global CREATE may register new Catalogs; and the descriptor owner may alter or
+// drop that descriptor. Missing privilege context is denied for user SQL, while
+// restricted SQL remains available to trusted bootstrap/internal sessions.
+func (e *DDLExec) checkExternalCatalogDDLPrivilege(op externalCatalogDDLOperation, descriptor external.ExternalCatalogDescriptor) error {
+	vars := e.Ctx().GetSessionVars()
+	if vars == nil {
+		return externalCatalogDDLAccessDenied()
+	}
+	if vars.InRestrictedSQL {
+		return nil
+	}
+	checker := privilege.GetPrivilegeManager(e.Ctx())
+	if checker == nil {
+		return externalCatalogDDLAccessDenied()
+	}
+	roles := vars.ActiveRoles
+	if checker.RequestVerification(roles, "", "", "", mysql.SuperPriv) {
+		return nil
+	}
+	if op == externalCatalogDDLCreate && checker.RequestVerification(roles, "", "", "", mysql.CreatePriv) {
+		return nil
+	}
+	if op != externalCatalogDDLCreate && descriptor.Owner != "" && vars.User != nil && strings.EqualFold(descriptor.Owner, vars.User.Username) {
+		return nil
+	}
+	return externalCatalogDDLAccessDenied()
+}
+
+func externalCatalogDDLAccessDenied() error {
+	return fmt.Errorf("%w: %w", external.ErrCatalogPermissionDenied, plannererrors.ErrSpecificAccessDenied.GenWithStackByArgs("EXTERNAL CATALOG"))
 }
 
 func (e *DDLExec) createSessionTemporaryTable(s *ast.CreateTableStmt) error {

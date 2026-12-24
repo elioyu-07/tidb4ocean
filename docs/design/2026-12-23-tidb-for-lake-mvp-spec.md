@@ -6,7 +6,7 @@ TiDB users need to query data that already lives in a lakehouse without copying 
 
 The capability must be extensible to additional table formats such as Hudi. TiDB Core must therefore depend on a common External Source model rather than on S3, Parquet, Iceberg, or Hudi details. When the Lake Capability is disabled, native TiDB behavior must remain unchanged.
 
-The feature is intended for a production user journey, not only a connector demo. An administrator must be able to configure a Catalog Profile and Credential Profile, register an External Table with SQL, query and join it using ordinary SQL, inspect the plan and scan diagnostics, and receive actionable errors when configuration, schema, network, or cancellation conditions occur.
+The feature is intended for a production user journey, not only a connector demo. An administrator must be able to register an External Catalog and Credential Profile, discover its namespaces/tables through Catalog-native SQL, query and join them using ordinary SQL, inspect the plan and scan diagnostics, and receive actionable errors when configuration, schema, network, or cancellation conditions occur.
 
 ## Solution
 
@@ -23,10 +23,10 @@ Lake and Native workloads are physically isolated with separate TiDB instances w
 1. As a platform administrator, I want to configure a named Catalog Profile, so that SQL does not contain environment-specific REST endpoints or warehouse settings.
 2. As a platform administrator, I want to configure a named Credential Profile, so that S3 secrets are stored and rotated outside SQL text and query logs.
 3. As a platform administrator, I want to validate Catalog and credential connectivity, so that a bad deployment is detected before users submit queries.
-4. As a database administrator, I want to register an Iceberg Catalog table as an External Table, so that users can address it with a stable TiDB object name.
-5. As a database administrator, I want External Table registration to reference Connector, Catalog, namespace, table identity, and Credential Profile, so that the registration is independent of a particular object-store path.
+4. As a database administrator, I want to register an External Catalog, so that its namespaces and tables can be discovered without one local DDL object per remote table.
+5. As a database administrator, I want Catalog registration to reference Connector, remote Catalog identity, and Credential Profile, so that discovery is independent of a particular object-store path or copied table list.
 6. As a database administrator, I want the Catalog schema to be authoritative, so that users do not maintain a second, conflicting column definition in TiDB.
-7. As a database administrator, I want to inspect and manage External Tables through normal metadata surfaces, so that lake objects are discoverable alongside Native Tables.
+7. As a database administrator, I want to inspect and manage External Catalogs and discovered tables through normal metadata surfaces, so that lake objects are discoverable alongside Native Tables.
 8. As a SQL user, I want to query an External Table with ordinary SELECT syntax, so that I do not learn a separate query language.
 9. As a SQL user, I want to join an External Table with a Native Table, so that I can combine lake history with current transactional data.
 10. As a SQL user, I want projection pushdown, so that unused Parquet columns are not read from S3.
@@ -58,10 +58,10 @@ Lake and Native workloads are physically isolated with separate TiDB instances w
 - The feature is a Lake Capability with a common External Source model.
 - The first release is read-only and supports one Iceberg REST Catalog, S3-backed Parquet, latest snapshot at statement start, and joins between External Tables and Native Tables.
 - The first Connector is an in-process module. The common seam must not prevent a future out-of-process implementation.
-- The user-facing object is an explicit External Table registered by `CREATE EXTERNAL TABLE` semantics. The DDL is Catalog-native: it identifies Connector, Catalog Profile, namespace, table, and Credential Profile. It does not make an S3 path or manifest location the table identity.
+- The user-facing registration object is an External Catalog. `CREATE EXTERNAL CATALOG`, `SET CATALOG`, and `catalog.namespace.table` are the primary SQL model; the remote Catalog, not a copied local table list, owns namespace/table discovery.
 - Catalog endpoint, warehouse, TLS, and authentication are server-side Catalog Profile configuration. S3 secrets are server-side Credential Profile configuration. Neither is embedded in SQL, plans, or ordinary query logs.
 - The Iceberg Catalog schema is authoritative. Registration loads and maps the schema into TiDB types; the DDL does not require duplicate column declarations.
-- Each statement loads the Catalog table metadata at statement start and fixes one snapshot for all external scan tasks in that statement. The External Table stores identity and profiles, not a permanent file list.
+- Each statement loads the Catalog table metadata at statement start and fixes one snapshot for all external scan tasks in that statement. The External Catalog stores registration identity and profiles, not a permanent file list or duplicated table schema.
 - The Connector is split into two seams:
   - `TableProvider` loads schema and snapshot metadata and creates scan tasks from projection, filter, limit, and source-specific pruning requirements.
   - `BatchReader` opens one scan task, returns columnar ExternalBatch values, supports cancellation, and closes all readers and network resources.
@@ -125,4 +125,4 @@ This real-environment, full-journey test is a release gate. Mock and integration
 
 ## Further Notes
 
-The research report at `docs/research/tidb_for_lake_mvp_research.md` records primary-source findings for TiDB v8.5.8, Iceberg 1.9.1, and the Parquet format. ADR-0001 records the accepted External Source boundary and MVP decisions. Both documents are inputs to implementation tickets and should remain consistent with this spec.
+The research report at `docs/research/tidb_for_lake_mvp_research.md` records primary-source findings for TiDB v8.5.8, Iceberg 1.9.1, and the Parquet format. ADR-0001 records the original External Source boundary; ADR-0002 supersedes its per-table Iceberg registration surface with Catalog-native access. Both documents are inputs to implementation tickets and should remain consistent with this spec.

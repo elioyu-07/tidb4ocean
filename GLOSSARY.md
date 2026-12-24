@@ -1,5 +1,7 @@
 # Domain Glossary
 
+This glossary defines the Catalog-native external data model used by TiDB for Lake. It distinguishes local registration objects from remote Iceberg objects so SQL naming, permissions, caching, and execution can share one vocabulary.
+
 ## External Source
 
 A data system outside TiDB's native transactional storage that exposes table data for querying.
@@ -8,9 +10,27 @@ A data system outside TiDB's native transactional storage that exposes table dat
 
 A table stored in TiDB's native transactional storage and governed by TiDB's existing transaction and consistency behavior.
 
+## External Catalog
+
+A persisted TiDB registration that names and configures one remote **Catalog** without copying that Catalog's namespaces or tables into TiDB. Dropping an External Catalog removes the local registration, not remote data.
+
 ## External Table
 
-A named SQL object that represents an External Source table and can be queried with the same SQL surface used for Native Tables.
+A logical table exposed by an **External Catalog** through a Catalog-qualified name; its schema and current **Snapshot** come from the remote **Catalog** rather than from a separately maintained local table definition.
+
+_Avoid_: external-table registration, table alias (unless explicitly discussing a future compatibility alias)
+
+## Catalog Identity
+
+The stable tuple of External Catalog, namespace path, and table name that identifies one remote table independently of a query, worker, or metadata refresh.
+
+## Namespace
+
+A hierarchical name in a remote **Catalog** that groups tables and is presented as a logical database in SQL. A multi-level namespace remains one reversible namespace path; it is not silently split into unrelated local databases.
+
+## Virtual Object ID
+
+A stable TiDB identifier derived from a **Catalog Identity** for planning, schema lookup, and distributed execution. It is not a remote Iceberg identifier and must remain stable across statements and workers.
 
 ## Lake Query
 
@@ -22,7 +42,7 @@ A SQL query that combines data from an External Source with one or more Native T
 
 ## Catalog
 
-The authority that identifies external tables and resolves their schema, table history, and current snapshot.
+The remote metadata authority that identifies namespaces and tables and resolves their schema, table history, and current **Snapshot**.
 
 ## Connector
 
@@ -47,6 +67,26 @@ The elimination of external table partitions that cannot contribute rows to a qu
 ## Snapshot
 
 A consistent view of a table's data at a point in that table's history.
+
+## Pinned Snapshot
+
+The **Snapshot** selected once while a statement is planned and then used unchanged by every external scan task in that statement.
+
+## Catalog Metadata Cache
+
+A bounded local view of Catalog namespaces, table schemas, and snapshots with an explicit freshness policy. A stale entry may remain visible for diagnosis, but a failed refresh cannot silently authorize a query to read stale metadata.
+
+## External Object Context
+
+The immutable, serializable identity and pinned metadata needed to resolve an external database or table on a worker. It carries references and snapshot facts, never raw credentials or mutable cache state.
+
+## Catalog Usage
+
+The permission to discover and resolve an **External Catalog** and its **Namespace** metadata.
+
+## External Select
+
+The permission to read rows from a Catalog-qualified **External Table** after **Catalog Usage** has been granted.
 
 ## Credential Profile
 

@@ -13,13 +13,14 @@ sql_lake() { "${MYSQL[@]}" -P "$LAKE_PORT" -uroot "$@"; }
 sql_native() { "${MYSQL[@]}" -P "$NATIVE_PORT" -uroot "$@"; }
 
 required_env() {
-  local name
-  for name in EXTERNAL_TABLE_DDL; do
-    if [[ -z "${!name:-}" ]]; then
-      echo "${name} must contain the deployment's CREATE EXTERNAL TABLE statement" >&2
-      return 1
-    fi
-  done
+  if [[ -z "${EXTERNAL_CATALOG_DDL:-}" ]]; then
+    echo 'EXTERNAL_CATALOG_DDL must be supplied; legacy EXTERNAL_TABLE_DDL requires ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1' >&2
+    return 1
+  fi
+  if [[ -z "${CATALOG_DISCOVERY_SQL:-}" ]]; then
+    echo 'CATALOG_DISCOVERY_SQL must set the Catalog and execute a discovery query' >&2
+    return 1
+  fi
 }
 
 required_env
@@ -28,9 +29,18 @@ echo '[1/8] Validate Catalog and Credential Profiles'
 sql_lake -e 'SELECT 1 AS lake_profile_check;'
 curl --fail --silent "http://127.0.0.1:${ICEBERG_REST_PORT:-8181}/v1/config" >/dev/null
 
-echo '[2/8] Register External Table and verify metadata'
-sql_lake -e "${EXTERNAL_TABLE_DDL}"
-sql_lake -e "${SHOW_CREATE_SQL:-SHOW CREATE TABLE lake_orders;}"
+echo '[2/8] Register External Catalog/Table and verify metadata'
+if [[ -n "${EXTERNAL_CATALOG_DDL:-}" ]]; then
+  sql_lake -e "${EXTERNAL_CATALOG_DDL}"
+  sql_lake -e "${CATALOG_DISCOVERY_SQL}"
+else
+  if [[ "${ALLOW_LEGACY_EXTERNAL_TABLE_DDL:-0}" != "1" || -z "${EXTERNAL_TABLE_DDL:-}" ]]; then
+    echo 'legacy EXTERNAL_TABLE_DDL is disabled; use EXTERNAL_CATALOG_DDL' >&2
+    exit 1
+  fi
+  sql_lake -e "${EXTERNAL_TABLE_DDL}"
+fi
+if [[ -n "${SHOW_CREATE_SQL:-}" ]]; then sql_lake -e "${SHOW_CREATE_SQL}"; fi
 
 echo '[3/8] Projection/filter/LIMIT/COUNT and partition pruning'
 sql_lake -e "${PROJECTION_SQL:-SELECT id, payload FROM lake_orders WHERE id > 0 LIMIT 10;}"

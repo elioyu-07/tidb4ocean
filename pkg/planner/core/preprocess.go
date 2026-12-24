@@ -23,6 +23,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/autoid"
@@ -1613,6 +1614,12 @@ func (p *preprocessor) stmtType() string {
 }
 
 func (p *preprocessor) handleTableName(tn *ast.TableName) {
+	if tn.Catalog.L != "" {
+		if err := p.materializeCatalogTable(tn, tn.Catalog.O); err != nil {
+			p.err = err
+		}
+		return
+	}
 	if tn.Schema.L == "" {
 		for _, cte := range p.preprocessWith.cteCanUsed {
 			if cte == tn.Name.L {
@@ -1641,6 +1648,23 @@ func (p *preprocessor) handleTableName(tn *ast.TableName) {
 			p.checkNotInRepair(tn)
 		}
 		return
+	}
+	// A session default Catalog only participates when native two-part lookup
+	// cannot resolve the table. This preserves existing native semantics while
+	// making `SET CATALOG = lake; SELECT * FROM analytics.orders` useful.
+	if p.stmtTp == TypeSelect {
+		defaultCatalog := external.CatalogSessionFromContext(p.sctx).DefaultCatalog
+		if defaultCatalog != "" && tn.Schema.L != "" {
+			if _, err := p.tableByName(tn); err != nil {
+				tn.Catalog = pmodel.NewCIStr(defaultCatalog)
+				if materializeErr := p.materializeCatalogTable(tn, defaultCatalog); materializeErr == nil {
+					return
+				} else {
+					p.err = materializeErr
+					return
+				}
+			}
+		}
 	}
 	// repairStmt: admin repair table A create table B ...
 	// repairStmt's tableName is whether `inCreateOrDropTable` or `inRepairTable` flag.
@@ -1686,6 +1710,39 @@ func (p *preprocessor) handleTableName(tn *ast.TableName) {
 		DBInfo:    dbInfo,
 		TableInfo: tableInfo,
 	})
+}
+
+func (p *preprocessor) materializeCatalogTable(tn *ast.TableName, catalogName string) error {
+	materializer, err := external.CatalogReferenceMaterializerFromContext(p.sctx)
+	if err != nil {
+		return err
+	}
+	if materializer == nil {
+		return fmt.Errorf("%w: Catalog %s requires Catalog resolver", external.ErrCatalogResolverNotReady, catalogName)
+	}
+	materialized, err := materializer.ResolveAndMaterializeCatalogTable(p.ctx, external.CatalogTableReference{
+		Catalog:         catalogName,
+		Namespace:       []string{tn.Schema.O},
+		Table:           tn.Name.O,
+		ExplicitCatalog: true,
+	})
+	if err != nil {
+		return err
+	}
+	store := external.MaterializedCatalogTableStoreFromContext(p.sctx)
+	if store == nil {
+		store = external.NewMaterializedCatalogTableStore()
+		external.SetMaterializedCatalogTableStore(p.sctx, store)
+	}
+	if err := store.Put(materialized); err != nil {
+		return err
+	}
+	p.resolveCtx.AddTableName(&resolve.TableNameW{
+		TableName: tn,
+		DBInfo:    &model.DBInfo{Name: pmodel.NewCIStr(materialized.TableInfo.ExternalNamespace), State: model.StatePublic},
+		TableInfo: materialized.TableInfo,
+	})
+	return nil
 }
 
 // lockRef records the FROM table and its alias (if any) for lock-clause name resolution.

@@ -407,10 +407,34 @@ func setupExternalConnector() {
 		return
 	}
 	external.SetLakeCapabilityEnabled(true)
-	external.RegisterConnector("iceberg", iceberg.NewConnectorFactoryWithReader(
+	icebergFactory := iceberg.NewConnectorFactoryWithReader(
 		&iceberg.RESTCatalog{BaseURL: catalogURL}, iceberg.AvroManifestLoader{Store: store}, store,
 		externalparquet.ArrowDecoder{Store: store, Retries: 2}, 2,
-	))
+	)
+	external.RegisterConnector("iceberg", icebergFactory)
+	// Catalog descriptors use the provider name `iceberg-rest`; keep that
+	// identity stable while accepting it at the execution connector seam.
+	external.RegisterConnector("iceberg-rest", icebergFactory)
+	// Install the Catalog-native planner hooks for every new SQL session. The
+	// session supplies its persistent registry, current principal, and SET
+	// CATALOG state; this factory only closes over server-side REST/S3 wiring.
+	external.SetCatalogRuntimeFactory(func(runtime external.CatalogRuntimeContext) external.CatalogRuntime {
+		resolver := external.NewCatalogResolver(runtime.Registry, runtime.Authorizer)
+		adapter := iceberg.NewCatalogStatementResolverAdapter(resolver, func(ctx context.Context, _ external.ExternalCatalogDescriptor) (iceberg.CatalogProvider, error) {
+			catalog := &iceberg.RESTCatalog{BaseURL: catalogURL}
+			if err := catalog.LoadConfig(ctx); err != nil {
+				return nil, err
+			}
+			return catalog, nil
+		})
+		adapter.PrincipalFunc = runtime.Principal
+		adapter.SessionFunc = runtime.Session
+		return external.CatalogRuntime{
+			StatementResolver:     adapter,
+			ReferenceResolver:     adapter,
+			ReferenceMaterializer: adapter,
+		}
+	})
 	logutil.BgLogger().Info("registered Iceberg external connector", zap.String("catalog_url", catalogURL), zap.String("bucket", bucket))
 }
 

@@ -2947,7 +2947,18 @@ func splitIndexFilterConditions(ds *logicalop.DataSource, conditions []expressio
 
 // GetPhysicalScan4LogicalTableScan returns PhysicalTableScan for the LogicalTableScan.
 func GetPhysicalScan4LogicalTableScan(s *logicalop.LogicalTableScan, schema *expression.Schema, stats *property.StatsInfo) *PhysicalTableScan {
+	ts, _ := GetPhysicalScan4LogicalTableScanWithContext(s, schema, stats)
+	return ts
+}
+
+// GetPhysicalScan4LogicalTableScanWithContext resolves the optional
+// CatalogStatementResolver hook before creating the physical scan. Resolver
+// failures are returned so Catalog-native planning fails closed.
+func GetPhysicalScan4LogicalTableScanWithContext(s *logicalop.LogicalTableScan, schema *expression.Schema, stats *property.StatsInfo) (*PhysicalTableScan, error) {
 	ds := s.Source
+	if err := ds.BindExternalObjectContextFromStatementHook(); err != nil {
+		return nil, err
+	}
 	ts := PhysicalTableScan{
 		Table:           ds.TableInfo,
 		Columns:         ds.Columns,
@@ -2960,9 +2971,13 @@ func GetPhysicalScan4LogicalTableScan(s *logicalop.LogicalTableScan, schema *exp
 		tblCols:         ds.TblCols,
 		tblColHists:     ds.TblColHists,
 	}.Init(s.SCtx(), s.QueryBlockOffset())
+	if ds.ExternalObjectContext != nil {
+		contextCopy := *ds.ExternalObjectContext
+		ts.ExternalObjectContext = &contextCopy
+	}
 	ts.SetStats(stats)
 	ts.SetSchema(schema.Clone())
-	return ts
+	return ts, nil
 }
 
 // GetPhysicalIndexScan4LogicalIndexScan returns PhysicalIndexScan for the logical IndexScan.
@@ -3441,6 +3456,7 @@ func getOriginalPhysicalTableScan(ds *logicalop.DataSource, prop *property.Physi
 		prop:            prop,
 		filterCondition: slices.Clone(path.TableFilters),
 	}.Init(ds.SCtx(), ds.QueryBlockOffset())
+	copyExternalObjectContextToScan(ds, ts)
 	ts.SetSchema(ds.Schema().Clone())
 	rowCount := path.CountAfterAccess
 	// Add an arbitrary tolerance factor to account for comparison with floating point
@@ -3464,6 +3480,18 @@ func getOriginalPhysicalTableScan(ds *logicalop.DataSource, prop *property.Physi
 		ts.KeepOrder = true
 	}
 	return ts, rowCount
+}
+
+// copyExternalObjectContextToScan preserves the statement-level pinned
+// Catalog metadata while the optimizer materializes a PhysicalTableScan from
+// an access path. Most native scans have no context; Catalog-native scans must
+// carry this payload through to EXPLAIN, metrics, and the executor reader.
+func copyExternalObjectContextToScan(ds *logicalop.DataSource, ts *PhysicalTableScan) {
+	if ds == nil || ts == nil || ds.ExternalObjectContext == nil {
+		return
+	}
+	contextCopy := *ds.ExternalObjectContext
+	ts.ExternalObjectContext = &contextCopy
 }
 
 func getOriginalPhysicalIndexScan(ds *logicalop.DataSource, prop *property.PhysicalProperty, path *util.AccessPath, isMatchProp bool, isSingleScan bool) *PhysicalIndexScan {

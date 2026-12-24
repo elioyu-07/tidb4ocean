@@ -278,6 +278,7 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 			p.Table.ExternalNamespace,
 			p.Table.ExternalTableName,
 		)
+		buffer.WriteString(externalContextExplainInfo(p.ExternalObjectContext, normalized))
 		if plan, ok := lakeexternal.StaticScanPlan(p.Table.ID); ok {
 			if plan.PushedDown != "" {
 				buffer.WriteString(", pushed-down:")
@@ -314,6 +315,14 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 		buffer.WriteString(")")
 	}
 	return buffer.String()
+}
+
+func externalContextExplainInfo(objectContext *lakeexternal.ExternalObjectContext, normalized bool) string {
+	if normalized || objectContext == nil {
+		return ""
+	}
+	return fmt.Sprintf(", snapshot=%d, schema-id=%d, schema-fingerprint=%s",
+		objectContext.SnapshotID, objectContext.SchemaID, objectContext.SchemaFingerprint)
 }
 
 func (p *PhysicalTableScan) haveCorCol() bool {

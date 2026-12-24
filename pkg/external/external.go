@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/types"
@@ -26,6 +27,10 @@ var ErrCapabilityDisabled = errors.New("lake capability is disabled")
 // ErrProviderNotRegistered is returned instead of silently returning an empty
 // result when a table has no connector/provider installed.
 var ErrProviderNotRegistered = errors.New("external table provider is not registered")
+
+// ErrPinnedProviderNotSupported is returned instead of silently falling back
+// to an unpinned reader when a Catalog-native plan reaches a legacy provider.
+var ErrPinnedProviderNotSupported = errors.New("external provider does not support pinned object context")
 
 var lakeCapability atomic.Bool
 
@@ -63,6 +68,13 @@ type TableProvider interface {
 	NewReader(context.Context, *model.TableInfo) (BatchReader, error)
 }
 
+// PinnedTableProvider is an optional execution seam for Catalog-native plans.
+// A provider implementing it must build a reader from the immutable
+// ExternalObjectContext and must not reload a different Catalog snapshot.
+type PinnedTableProvider interface {
+	NewReaderWithContext(context.Context, ExternalObjectContext) (BatchReader, error)
+}
+
 // ConnectorFactory creates a provider from server-side connector/profile
 // configuration. It is the runtime seam used by real TiDB instances; the
 // table-ID registry remains available for deterministic tests.
@@ -91,14 +103,99 @@ var connectorFactories sync.Map // map[string]ConnectorFactory
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
 type ScanMetrics struct {
-	SnapshotID    int64
+	CatalogName       string
+	SchemaID          int
+	SchemaFingerprint string
+	RefreshStatus     string
+	SnapshotID        int64
+	SelectedFiles     int64
+	PrunedFiles       int64
+	ReadFiles         int64
+	Rows              int64
+	Bytes             int64
+	PushedDown        string
+	Residual          string
+}
+
+// ScanPhase identifies a phase of an external scan. The phase names are kept
+// source-neutral so connectors can publish the same runtime vocabulary.
+type ScanPhase string
+
+const (
+	ScanPhaseCatalog       ScanPhase = "catalog"
+	ScanPhaseManifest      ScanPhase = "manifest"
+	ScanPhasePrune         ScanPhase = "prune"
+	ScanPhaseFooter        ScanPhase = "footer"
+	ScanPhaseRowGroupPrune ScanPhase = "row_group_prune"
+	ScanPhaseRead          ScanPhase = "read"
+	ScanPhaseDecode        ScanPhase = "decode"
+	ScanPhaseConvert       ScanPhase = "convert"
+	ScanPhaseFirstBatch    ScanPhase = "first_batch"
+	ScanPhaseClose         ScanPhase = "close"
+)
+
+// ScanRuntimeStats contains phase-level timings and counters for one external
+// scan. The executor owns the end-to-end BasicRuntimeStats; these fields are
+// rendered as the native-style external_task runtime group.
+type ScanRuntimeStats struct {
+	Catalog       time.Duration
+	Manifest      time.Duration
+	Prune         time.Duration
+	Footer        time.Duration
+	RowGroupPrune time.Duration
+	Read          time.Duration
+	Decode        time.Duration
+	Convert       time.Duration
+	FirstBatch    time.Duration
+	Close         time.Duration
+	Rows          int64
+	Bytes         int64
 	SelectedFiles int64
 	PrunedFiles   int64
 	ReadFiles     int64
-	Rows          int64
-	Bytes         int64
-	PushedDown    string
-	Residual      string
+	Retries       int64
+}
+
+// ScanRuntimeRecorder is an optional instrumentation sink passed through the
+// connector context. Existing connectors need not implement it.
+type ScanRuntimeRecorder interface {
+	RecordPhase(ScanPhase, time.Duration)
+	RecordRetry()
+}
+
+type scanRuntimeRecorderKey struct{}
+
+// WithScanRuntimeRecorder attaches a runtime recorder to a connector context.
+func WithScanRuntimeRecorder(ctx context.Context, recorder ScanRuntimeRecorder) context.Context {
+	if recorder == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, scanRuntimeRecorderKey{}, recorder)
+}
+
+// RecordScanPhase records a phase if the caller is running under an
+// instrumented external scan. It is deliberately a no-op for ordinary
+// connectors and tests.
+func RecordScanPhase(ctx context.Context, phase ScanPhase, elapsed time.Duration) {
+	if ctx == nil {
+		return
+	}
+	if recorder, ok := ctx.Value(scanRuntimeRecorderKey{}).(ScanRuntimeRecorder); ok {
+		recorder.RecordPhase(phase, elapsed)
+	}
+}
+
+// RecordScanRetry records one bounded retry when instrumentation is enabled.
+func RecordScanRetry(ctx context.Context) {
+	if ctx == nil {
+		return
+	}
+	if recorder, ok := ctx.Value(scanRuntimeRecorderKey{}).(ScanRuntimeRecorder); ok {
+		recorder.RecordRetry()
+	}
 }
 
 // ScanMetricsProvider is an optional reader interface for source-specific
@@ -234,15 +331,58 @@ func identityKey(identity ExternalIdentity) string {
 // NewReader resolves the registered provider and creates a reader for a
 // statement. Provider lookup and capability checks happen at statement start.
 func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, err
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	return provider.NewReader(ctx, tableInfo)
+}
+
+// NewReaderWithObjectContext resolves a provider and requires its pinned
+// execution seam. It intentionally never falls back to NewReader, because
+// doing so would allow a worker to reload a newer remote snapshot.
+func NewReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext) (BatchReader, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, err
+	}
+	if err := objectContext.Validate(); err != nil {
+		return nil, err
+	}
+	if err := authorizeExternalObjectContext(ctx, objectContext); err != nil {
+		return nil, err
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	pinnedProvider, ok := provider.(PinnedTableProvider)
+	if !ok {
+		return nil, fmt.Errorf("%w: connector %s", ErrPinnedProviderNotSupported, tableInfo.ExternalConnector)
+	}
+	return pinnedProvider.NewReaderWithContext(ctx, objectContext)
+}
+
+func validateReaderRequest(tableInfo *model.TableInfo) error {
 	if !LakeCapabilityEnabled() {
-		return nil, ErrCapabilityDisabled
+		return ErrCapabilityDisabled
 	}
 	if tableInfo == nil {
-		return nil, errors.New("external table metadata is nil")
+		return errors.New("external table metadata is nil")
 	}
+	return nil
+}
+
+func resolveProvider(ctx context.Context, tableInfo *model.TableInfo) (TableProvider, error) {
 	value, ok := providers.Load(tableInfo.ID)
 	if ok {
-		return value.(TableProvider).NewReader(ctx, tableInfo)
+		provider, valid := value.(TableProvider)
+		if !valid || provider == nil {
+			return nil, fmt.Errorf("%w: table ID %d has invalid provider", ErrProviderNotRegistered, tableInfo.ID)
+		}
+		return provider, nil
 	}
 	factoryValue, ok := connectorFactories.Load(strings.ToLower(tableInfo.ExternalConnector))
 	if !ok {
@@ -259,7 +399,7 @@ func NewReader(ctx context.Context, tableInfo *model.TableInfo) (BatchReader, er
 	if provider == nil {
 		return nil, fmt.Errorf("%w: connector factory %s returned nil provider", ErrProviderNotRegistered, tableInfo.ExternalConnector)
 	}
-	return provider.NewReader(ctx, tableInfo)
+	return provider, nil
 }
 
 // ValidateReader checks the lightweight statement-start prerequisites without

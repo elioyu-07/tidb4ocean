@@ -1,7 +1,9 @@
 # ADR-0001: External Source Boundary and MVP Scope
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0002](./0002-catalog-native-iceberg-access.md)
 - **Date:** 2026-12-23
+
+This ADR records the original External Table MVP boundary. The Catalog-native SQL surface and dynamic namespace/table model are now governed by ADR-0002; the Connector, read-only, snapshot, and common External Source contracts below remain useful where they do not conflict.
 
 ## Context
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
@@ -68,7 +69,9 @@ func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, pro
 			return nil, err
 		}
 		record := records.Record()
+		started := time.Now()
 		batch, err := recordBatchToExternal(record)
+		external.RecordScanPhase(ctx, external.ScanPhaseConvert, time.Since(started))
 		if err != nil {
 			return nil, fmt.Errorf("convert Parquet batch for %s: %w", key, err)
 		}
@@ -171,9 +174,11 @@ func (r *remoteReaderAtSeeker) ReadAt(p []byte, offset int64) (int, error) {
 	if remaining := r.size - offset; length > remaining {
 		length = remaining
 	}
+	started := time.Now()
 	data, err := retry(r.ctx, r.retries, func() ([]byte, error) {
 		return r.store.ReadRange(r.ctx, r.key, offset, length)
 	})
+	external.RecordScanPhase(r.ctx, external.ScanPhaseRead, time.Since(started))
 	copy(p, data)
 	if err != nil {
 		return len(data), err

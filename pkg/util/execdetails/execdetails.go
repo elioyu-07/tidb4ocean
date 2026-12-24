@@ -1041,6 +1041,8 @@ const (
 	TpFKCascadeRuntimeStats
 	// TpRURuntimeStats is the tp for RURuntimeStats
 	TpRURuntimeStats
+	// TpExternalScanRuntimeStats is the tp for external scan phase timings.
+	TpExternalScanRuntimeStats
 )
 
 // RuntimeStats is used to express the executor runtime information.

@@ -275,8 +275,12 @@ func (n *Join) Accept(v Visitor) (Node, bool) {
 type TableName struct {
 	node
 
-	Schema model.CIStr
-	Name   model.CIStr
+	// Catalog is set for Catalog-native three-part names
+	// catalog.namespace.table. Empty Catalog preserves native TiDB two-part
+	// name semantics.
+	Catalog model.CIStr
+	Schema  model.CIStr
+	Name    model.CIStr
 
 	IndexHints     []*IndexHint
 	PartitionNames []model.CIStr
@@ -295,6 +299,10 @@ func (*TableName) resultSet() {}
 // Restore implements Node interface.
 func (n *TableName) restoreName(ctx *format.RestoreCtx) {
 	if !ctx.Flags.HasWithoutSchemaNameFlag() {
+		if n.Catalog.String() != "" {
+			ctx.WriteName(n.Catalog.String())
+			ctx.WritePlain(".")
+		}
 		// restore db name
 		if n.Schema.String() != "" {
 			ctx.WriteName(n.Schema.String())
