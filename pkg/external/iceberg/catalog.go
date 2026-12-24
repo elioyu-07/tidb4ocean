@@ -121,6 +121,28 @@ type Provider struct {
 	Prune     func(ScanTask) bool
 }
 
+// NewConnectorFactory adapts a configured Iceberg Catalog and manifest loader
+// to the server-side external.ConnectorFactory seam. Table identity fields
+// come from CREATE EXTERNAL TABLE metadata, while credentials/endpoints stay
+// in the embedding server's configuration.
+func NewConnectorFactory(catalog CatalogLoader, manifests ManifestLoader) external.ConnectorFactory {
+	return func(_ context.Context, tableInfo *model.TableInfo) (external.TableProvider, error) {
+		if tableInfo == nil {
+			return nil, errors.New("iceberg connector requires table metadata")
+		}
+		if catalog == nil {
+			return nil, fmt.Errorf("%w: Catalog is nil", ErrCatalogUnavailable)
+		}
+		if tableInfo.ExternalNamespace == "" || tableInfo.ExternalTableName == "" {
+			return nil, fmt.Errorf("%w: namespace/table is missing", ErrInvalidMetadata)
+		}
+		return &Provider{
+			Catalog: catalog, Namespace: tableInfo.ExternalNamespace,
+			Table: tableInfo.ExternalTableName, Manifests: manifests,
+		}, nil
+	}
+}
+
 func (p *Provider) ScanPlan() external.ScanMetrics {
 	plan := external.ScanMetrics{Residual: "sql-filter"}
 	if p.Prune != nil {

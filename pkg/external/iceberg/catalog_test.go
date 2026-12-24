@@ -49,6 +49,23 @@ func TestRESTCatalogLoadsLatestSnapshotAndSchema(t *testing.T) {
 	require.NoError(t, r.Open(context.Background()))
 }
 
+func TestNewConnectorFactoryBuildsProviderFromTableIdentity(t *testing.T) {
+	factory := NewConnectorFactory(fakeCatalog{metadata: TableMetadata{
+		CurrentSchemaID: 0,
+		Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+		CurrentSnapshot: 1,
+		Snapshots:       []Snapshot{{SnapshotID: 1, ManifestList: "manifest-list-1"}},
+		ManifestLists:   map[int64]string{1: "manifest-list-1"},
+	}}, nil)
+	provider, err := factory(context.Background(), &model.TableInfo{
+		ExternalNamespace: "analytics", ExternalTableName: "orders",
+	})
+	require.NoError(t, err)
+	columns, err := provider.(external.SchemaProvider).Schema(context.Background(), external.ExternalIdentity{})
+	require.NoError(t, err)
+	require.Equal(t, "id", columns[0].Name.O)
+}
+
 func TestProviderPlansDeterministicManifestTasksForFixedSnapshot(t *testing.T) {
 	provider := &Provider{
 		Catalog:   &RESTCatalog{BaseURL: "http://catalog.invalid"},
