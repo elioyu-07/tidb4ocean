@@ -213,6 +213,34 @@ type CatalogSession struct {
 	DefaultCatalog string
 }
 
+// CatalogSessionKey carries the session's default Catalog through a TiDB
+// ValueStoreContext without coupling parser/executor packages to resolver
+// implementation details.
+type CatalogSessionKey struct{}
+
+func (CatalogSessionKey) String() string { return "external.catalog_session" }
+
+// SetCatalogSession stores the session default used by Catalog-native name
+// resolution. An empty DefaultCatalog intentionally restores native two-part
+// name semantics.
+func SetCatalogSession(ctx interface{ SetValue(fmt.Stringer, any) }, session CatalogSession) {
+	if ctx != nil {
+		ctx.SetValue(CatalogSessionKey{}, session)
+	}
+}
+
+// CatalogSessionFromContext returns the current session default, or the empty
+// native-mode session when no Catalog has been selected.
+func CatalogSessionFromContext(ctx interface{ Value(fmt.Stringer) any }) CatalogSession {
+	if ctx == nil {
+		return CatalogSession{}
+	}
+	if session, ok := ctx.Value(CatalogSessionKey{}).(CatalogSession); ok {
+		return session
+	}
+	return CatalogSession{}
+}
+
 // CatalogTableReference is the parser-neutral name shape consumed by the
 // resolver. ExplicitCatalog distinguishes catalog-qualified syntax from a
 // native two-part name that may use the session default.

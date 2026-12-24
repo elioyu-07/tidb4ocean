@@ -65,6 +65,15 @@ mismatch 和无权限拒绝。
 **目标：** 增加 `SET CATALOG`，实现显式 `catalog.namespace.table` 优先级和
 session default；没有 Catalog 时保留 native 两段名语义。
 
+**当前进度：** `SET CATALOG = <name|DEFAULT>` 已接入 parser/plan/executor，状态
+存放在 session context；设置未知 Catalog 会返回 `catalog-not-found`，`DEFAULT`
+清空状态并恢复 native 模式。通用 `CatalogResolver` 已覆盖显式 Catalog 优先于
+session default、无 default 时两段名保持 native 语义；显式三段 SQL 名称解析与
+动态 InfoSchema 接入留在后续 C3/C4 子切片，当前不允许静默降级为本地两段名。
+
+**证据：** `pkg/parser/parser_test.go`、`pkg/external/catalog_resolver_test.go`、
+`pkg/executor/catalog_ddl_test.go`。
+
 **验收：** 显式 Catalog 覆盖 session default；未知 Catalog/namespace/table、无
 Catalog Usage、native 两段名均产生正确分类；同一 statement 只解析一次并固定
 External Object Context。

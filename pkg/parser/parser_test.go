@@ -76,6 +76,29 @@ func TestCreateExternalCatalogSyntax(t *testing.T) {
 	require.Empty(t, catalog.Options)
 }
 
+func TestSetCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("SET CATALOG = 'lake'", "", "")
+	require.NoError(t, err)
+	set, ok := stmt.(*ast.SetStmt)
+	require.True(t, ok)
+	require.Len(t, set.Variables, 1)
+	require.Equal(t, ast.SetCatalog, set.Variables[0].Name)
+	var restored strings.Builder
+	restoreCtx := NewRestoreCtx(DefaultRestoreFlags, &restored)
+	require.NoError(t, stmt.Restore(restoreCtx))
+	require.Equal(t, "SET CATALOG = _UTF8MB4'lake'", restored.String())
+
+	stmt, err = p.ParseOneStmt("SET CATALOG = DEFAULT", "", "")
+	require.NoError(t, err)
+	set = stmt.(*ast.SetStmt)
+	require.Equal(t, ast.SetCatalog, set.Variables[0].Name)
+	restored.Reset()
+	restoreCtx = NewRestoreCtx(DefaultRestoreFlags, &restored)
+	require.NoError(t, stmt.Restore(restoreCtx))
+	require.Equal(t, "SET CATALOG = DEFAULT", restored.String())
+}
+
 func TestAlterAndDropExternalCatalogSyntax(t *testing.T) {
 	p := parser.New()
 	stmt, err := p.ParseOneStmt("ALTER EXTERNAL CATALOG lake SET (owner='bob')", "", "")

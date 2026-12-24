@@ -23,6 +23,7 @@ import (
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/charset"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -86,6 +87,12 @@ func (e *SetExecutor) Next(ctx context.Context, req *chunk.Chunk) error {
 			}
 			continue
 		}
+		if v.Name == ast.SetCatalog {
+			if err := e.setCatalog(v); err != nil {
+				return err
+			}
+			continue
+		}
 		name := strings.ToLower(v.Name)
 		if !v.IsSystem {
 			// Set user variable.
@@ -106,6 +113,43 @@ func (e *SetExecutor) Next(ctx context.Context, req *chunk.Chunk) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (e *SetExecutor) setCatalog(v *expression.VarAssignment) error {
+	if v.IsGlobal {
+		return plannererrors.ErrSpecificAccessDenied.GenWithStackByArgs("SESSION CATALOG")
+	}
+	if v.IsDefault {
+		external.SetCatalogSession(e.Ctx(), external.CatalogSession{})
+		return nil
+	}
+	if v.Expr == nil {
+		return external.ErrInvalidCatalogReference
+	}
+	datum, err := v.Expr.Eval(e.Ctx().GetExprCtx().GetEvalCtx(), chunk.Row{})
+	if err != nil {
+		return err
+	}
+	if datum.IsNull() {
+		external.SetCatalogSession(e.Ctx(), external.CatalogSession{})
+		return nil
+	}
+	name := strings.TrimSpace(datum.GetString())
+	if name == "" {
+		return external.ErrInvalidCatalogReference
+	}
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	if registry == nil {
+		return external.ErrCatalogResolverNotReady
+	}
+	if _, err := registry.Get(context.Background(), name); err != nil {
+		return err
+	}
+	external.SetCatalogSession(e.Ctx(), external.CatalogSession{DefaultCatalog: name})
 	return nil
 }
 

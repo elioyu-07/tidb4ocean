@@ -89,6 +89,14 @@ func TestCatalogRegistryCanBeInjectedIntoValueContext(t *testing.T) {
 	require.Same(t, registry, loaded)
 }
 
+func TestCatalogSessionCanBeInjectedAndCleared(t *testing.T) {
+	ctx := &registryValueContext{values: make(map[fmt.Stringer]any)}
+	SetCatalogSession(ctx, CatalogSession{DefaultCatalog: "lake"})
+	require.Equal(t, "lake", CatalogSessionFromContext(ctx).DefaultCatalog)
+	SetCatalogSession(ctx, CatalogSession{})
+	require.Empty(t, CatalogSessionFromContext(ctx).DefaultCatalog)
+}
+
 func TestResolvedExternalTableBuildsPinnedObjectContext(t *testing.T) {
 	registry := NewMemoryCatalogRegistry()
 	catalog := mustCatalogDescriptor(t, "lake", "catalog-1")

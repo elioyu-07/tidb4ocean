@@ -66,3 +66,19 @@ func TestExternalCatalogDDLPrivilegesAreOwnerScoped(t *testing.T) {
 	owner.MustExec("ALTER EXTERNAL CATALOG owned SET (credential_profile='cred-owner')")
 	owner.MustExec("DROP EXTERNAL CATALOG owned")
 }
+
+func TestSetCatalogStoresAndClearsSessionDefault(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='cred-lake')")
+
+	tk.MustExec("SET CATALOG = 'lake'")
+	require.Equal(t, "lake", external.CatalogSessionFromContext(tk.Session()).DefaultCatalog)
+
+	_, err := tk.Exec("SET CATALOG = 'missing'")
+	require.ErrorIs(t, err, external.ErrCatalogNotFound)
+	require.Equal(t, "lake", external.CatalogSessionFromContext(tk.Session()).DefaultCatalog)
+
+	tk.MustExec("SET CATALOG = DEFAULT")
+	require.Empty(t, external.CatalogSessionFromContext(tk.Session()).DefaultCatalog)
+}

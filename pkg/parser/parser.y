@@ -10900,6 +10900,10 @@ SetStmt:
 	{
 		$$ = &ast.SetStmt{Variables: $2.([]*ast.VariableAssignment)}
 	}
+|	"SET" "CATALOG" EqOrAssignmentEq SetExpr
+	{
+		$$ = &ast.SetStmt{Variables: []*ast.VariableAssignment{{Name: ast.SetCatalog, Value: $4}}}
+	}
 |	"SET" "PASSWORD" EqOrAssignmentEq PasswordOpt
 	{
 		$$ = &ast.SetPwdStmt{Password: $4}

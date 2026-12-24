@@ -794,6 +794,9 @@ const (
 	SetNames = "SetNAMES"
 	// SetCharset is the const for set charset stmt.
 	SetCharset = "SetCharset"
+	// SetCatalog is the const for SET CATALOG. It reuses the SET variable
+	// pipeline while Restore keeps the Catalog-native SQL spelling.
+	SetCatalog = "SetCatalog"
 	// TiDBCloudStorageURI is the const for set tidb_cloud_storage_uri stmt.
 	TiDBCloudStorageURI = "tidb_cloud_storage_uri"
 	// CloudStorageURI is similar to above tidb var, but it's used in import into
@@ -818,6 +821,11 @@ type VariableAssignment struct {
 
 // Restore implements Node interface.
 func (n *VariableAssignment) Restore(ctx *format.RestoreCtx) error {
+	if n.Name == SetCatalog {
+		ctx.WriteKeyWord("CATALOG")
+		ctx.WritePlain(" = ")
+		return n.Value.Restore(ctx)
+	}
 	if n.IsSystem {
 		ctx.WritePlain("@@")
 		if n.IsGlobal {
