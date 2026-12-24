@@ -8,8 +8,13 @@ package external
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/parser/ast"
+	"github.com/pingcap/tidb/pkg/planner/core/resolve"
+	"github.com/pingcap/tidb/pkg/util/chunk"
+	"github.com/pingcap/tidb/pkg/util/sqlexec"
 	"github.com/stretchr/testify/require"
 )
 
@@ -112,6 +117,29 @@ func TestSQLCatalogStoreFailsClosedWithoutBackend(t *testing.T) {
 	require.ErrorIs(t, err, ErrCatalogResolverNotReady)
 }
 
+func TestExternalCatalogTableDDLContainsOnlyReferences(t *testing.T) {
+	require.Contains(t, CreateExternalCatalogTable, "PRIMARY KEY (name)")
+	require.Contains(t, CreateExternalCatalogTable, "UNIQUE KEY uuid")
+	require.Contains(t, CreateExternalCatalogTable, "credential_profile")
+	require.NotContains(t, CreateExternalCatalogTable, "secret")
+	require.NotContains(t, CreateExternalCatalogTable, "endpoint")
+	require.NotContains(t, CreateExternalCatalogTable, "warehouse")
+}
+
+func TestRestrictedSQLCatalogRowBackendUsesParameterizedSystemTableSQL(t *testing.T) {
+	fake := &recordingRestrictedExecutor{rows: []chunk.Row{
+		chunk.MutRowFromValues("lake", "catalog-1", "iceberg-rest", "credential-lake", "alice", int64(1)).ToRow(),
+	}}
+	backend := &RestrictedSQLCatalogRowBackend{Executor: fake}
+	row, err := backend.GetCatalogRow(context.Background(), "lake")
+	require.NoError(t, err)
+	require.Equal(t, CatalogRow{Name: "lake", UUID: "catalog-1", Provider: "iceberg-rest", CredentialProfile: "credential-lake", Owner: "alice", Version: 1}, row)
+	require.Len(t, fake.calls, 1)
+	require.Contains(t, fake.calls[0], "FROM mysql.tidb_external_catalog")
+	require.Contains(t, fake.calls[0], "WHERE name = %?")
+	require.NotContains(t, fake.calls[0], "lake")
+}
+
 type recordingInvalidator struct{ catalogs []string }
 
 func (r *recordingInvalidator) InvalidateCatalog(uuid string) { r.catalogs = append(r.catalogs, uuid) }
@@ -176,4 +204,25 @@ func (b *memoryCatalogRowBackend) ListCatalogRows(context.Context) ([]CatalogRow
 
 func (r CatalogRow) descriptor() ExternalCatalogDescriptor {
 	return ExternalCatalogDescriptor{Name: r.Name, UUID: r.UUID, Provider: r.Provider, CredentialProfile: r.CredentialProfile, Owner: r.Owner, Version: r.Version}
+}
+
+type recordingRestrictedExecutor struct {
+	calls []string
+	rows  []chunk.Row
+}
+
+func (e *recordingRestrictedExecutor) ParseWithParams(context.Context, string, ...any) (ast.StmtNode, error) {
+	return nil, nil
+}
+
+func (e *recordingRestrictedExecutor) ExecRestrictedStmt(context.Context, ast.StmtNode, ...sqlexec.OptionFuncAlias) ([]chunk.Row, []*resolve.ResultField, error) {
+	return nil, nil, nil
+}
+
+func (e *recordingRestrictedExecutor) ExecRestrictedSQL(_ context.Context, _ []sqlexec.OptionFuncAlias, sql string, _ ...any) ([]chunk.Row, []*resolve.ResultField, error) {
+	e.calls = append(e.calls, sql)
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(sql)), "SELECT") {
+		return e.rows, nil, nil
+	}
+	return nil, nil, nil
 }

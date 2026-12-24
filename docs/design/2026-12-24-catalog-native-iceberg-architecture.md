@@ -222,3 +222,8 @@ contract remains unchanged for query planning.
 secret-free `CatalogRowBackend`, so the eventual TiDB system-table executor can
 own transactions and SQL error translation without introducing a dependency
 cycle into `pkg/external`.
+
+The first system-table slice now defines the reserved
+`mysql.tidb_external_catalog` schema, bootstrap/upgrade creation, and a
+parameterized `RestrictedSQLCatalogRowBackend`; runtime control-plane wiring
+and a real session integration gate remain in C1.

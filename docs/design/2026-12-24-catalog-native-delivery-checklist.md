@@ -21,13 +21,18 @@
 
 ## 下一组必须完成的实现切片
 
-### C1. TiDB system-table Catalog backend
+### C1. TiDB system-table Catalog backend (in progress)
 
 **目标：** 用真实 system table/受限 SQL 执行器实现 `CatalogRowBackend`，替换只用于
 测试的 memory backend。
 
 **范围：** 表结构/迁移、事务边界、唯一 name、稳定 UUID、owner/version、credential
 reference、分类错误；DROP 只删除本地行并失效本地 cache。
+
+**当前进度：** 已加入 `mysql.tidb_external_catalog` bootstrap/migration DDL、
+`RestrictedSQLCatalogRowBackend` 和参数化 SQL 测试；仍需在真实 session/control
+plane 初始化路径中构造 `SQLCatalogStore`/`PersistentCatalogRegistry` 并补真实
+system-table integration gate。
 
 **验收：** 重启后 descriptor 可加载；并发 create/update 有唯一性和版本冲突；任何
 查询结果、日志和行数据都不含 raw secret；远端 REST Catalog 不收到 drop 请求。

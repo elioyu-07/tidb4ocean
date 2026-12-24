@@ -34,6 +34,7 @@ import (
 	"github.com/pingcap/tidb/pkg/config"
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	infoschemacontext "github.com/pingcap/tidb/pkg/infoschema/context"
 	"github.com/pingcap/tidb/pkg/kv"
@@ -1610,6 +1611,9 @@ func upgrade(s sessiontypes.Session) {
 	var ver int64
 	ver, err = getBootstrapVersion(s)
 	terror.MustNil(err)
+	// Keep Catalog-native registrations available when upgrading an existing
+	// cluster that predates the External Catalog system table.
+	doReentrantDDL(s, external.CreateExternalCatalogTable)
 	if ver >= currentBootstrapVersion {
 		// It is already bootstrapped/upgraded by a higher version TiDB server.
 		return
@@ -3597,6 +3601,8 @@ func doDDLWorks(s sessiontypes.Session) {
 	mustExecute(s, CreateGlobalVariablesTable)
 	// Create TiDB table.
 	mustExecute(s, CreateTiDBTable)
+	// Create Catalog-native External Catalog registration table.
+	mustExecute(s, external.CreateExternalCatalogTable)
 	// Create help table.
 	mustExecute(s, CreateHelpTopic)
 	// Create stats_meta table.
