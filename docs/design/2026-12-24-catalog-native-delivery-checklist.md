@@ -125,6 +125,11 @@ metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态
 **目标：** 在 Catalog-native SQL 完整可用后，移除 Iceberg 的 per-table
 `CREATE EXTERNAL TABLE` 公共主路径；非 Iceberg raw-file 兼容若保留，必须单独定义。
 
+**当前进度：** release-gate 已要求 `EXTERNAL_CATALOG_DDL`，per-table
+`EXTERNAL_TABLE_DDL` 仅在显式 `ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1` rollback run
+中启用；文档和 acceptance 脚本不再把旧路径列为默认入口。parser/executor 仍保留
+兼容语法，待 C6 后续切片补充 deprecation warning/upgrade rollback 策略。
+
 **验收：** 文档、parser、SHOW、release gate、错误提示和测试不再把旧路径当主路径；
 明确 upgrade/rollback 策略，不破坏 Lake Capability disabled 的 native 行为。
 

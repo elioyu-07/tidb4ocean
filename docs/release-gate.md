@@ -71,3 +71,7 @@ when a stage is not supplied, so an incomplete run cannot be mistaken for a
 green release gate. Override `*_IMAGE` variables when validating a locally
 built TiDB image or a pinned Catalog/MinIO image. Unit and embedded E2E tests
 cover the contracts; they are not a substitute for this gate.
+
+The gate requires `EXTERNAL_CATALOG_DDL`; the legacy per-table
+`EXTERNAL_TABLE_DDL` path is disabled unless an explicit rollback run sets
+`ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1`.

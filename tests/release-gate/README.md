@@ -56,8 +56,9 @@ pinned build.
 ## Run the journey
 
 `acceptance.sh` requires the deployment-specific Catalog-native registration
-command (`EXTERNAL_CATALOG_DDL`, preferred; `EXTERNAL_TABLE_DDL` remains a
-transitional fallback) and explicit checks for failure classification and
+command (`EXTERNAL_CATALOG_DDL`). The per-table `EXTERNAL_TABLE_DDL` path is
+disabled by default and is available only for an explicitly marked rollback
+run with `ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1`. The gate also requires explicit checks for failure classification and
 cancellation. Use
 `FAILURE_CHECK_CMD` when the check must assert expected SQL failures; the
 command must exit zero only after validating the error class. For example:

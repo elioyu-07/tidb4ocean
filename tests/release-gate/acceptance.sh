@@ -13,8 +13,8 @@ sql_lake() { "${MYSQL[@]}" -P "$LAKE_PORT" -uroot "$@"; }
 sql_native() { "${MYSQL[@]}" -P "$NATIVE_PORT" -uroot "$@"; }
 
 required_env() {
-  if [[ -z "${EXTERNAL_CATALOG_DDL:-}" && -z "${EXTERNAL_TABLE_DDL:-}" ]]; then
-    echo 'EXTERNAL_CATALOG_DDL (preferred) or EXTERNAL_TABLE_DDL must be supplied' >&2
+  if [[ -z "${EXTERNAL_CATALOG_DDL:-}" ]]; then
+    echo 'EXTERNAL_CATALOG_DDL must be supplied; legacy EXTERNAL_TABLE_DDL requires ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1' >&2
     return 1
   fi
 }
@@ -30,7 +30,10 @@ if [[ -n "${EXTERNAL_CATALOG_DDL:-}" ]]; then
   sql_lake -e "${EXTERNAL_CATALOG_DDL}"
   if [[ -n "${CATALOG_DISCOVERY_SQL:-}" ]]; then sql_lake -e "${CATALOG_DISCOVERY_SQL}"; fi
 else
-  # Transitional compatibility while Catalog-native SQL is being integrated.
+  if [[ "${ALLOW_LEGACY_EXTERNAL_TABLE_DDL:-0}" != "1" || -z "${EXTERNAL_TABLE_DDL:-}" ]]; then
+    echo 'legacy EXTERNAL_TABLE_DDL is disabled; use EXTERNAL_CATALOG_DDL' >&2
+    exit 1
+  fi
   sql_lake -e "${EXTERNAL_TABLE_DDL}"
 fi
 if [[ -n "${SHOW_CREATE_SQL:-}" ]]; then sql_lake -e "${SHOW_CREATE_SQL}"; fi
