@@ -138,6 +138,12 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")
 	require.Contains(t, externalExplain[1][4], "pushed-down:projection")
 	require.Contains(t, externalExplain[1][4], "residual:filter,limit,aggregate")
+	analyzed := tk.MustQuery("EXPLAIN ANALYZE SELECT id FROM orders LIMIT 10").Rows()
+	require.Len(t, analyzed, 3)
+	// Runtime rows must be reported on both the TableReader and its external
+	// TableFullScan source; a zero source count hides real scan work.
+	require.Equal(t, "2", analyzed[1][2])
+	require.Equal(t, "2", analyzed[2][2])
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])

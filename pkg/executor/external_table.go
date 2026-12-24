@@ -8,6 +8,7 @@ package executor
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
@@ -17,6 +18,7 @@ import (
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
+	"github.com/pingcap/tidb/pkg/util/execdetails"
 )
 
 // ExternalTableReaderExec reads batches from the process-local External Source
@@ -31,6 +33,7 @@ type ExternalTableReaderExec struct {
 	eof           bool
 	columnOffsets []int
 	metrics       external.ScanMetrics
+	scanStats     *execdetails.BasicRuntimeStats
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -41,20 +44,34 @@ func newExternalTableReaderExec(
 	id int,
 	tableInfo *model.TableInfo,
 	columns []*expression.Column,
+	scanPlanID int,
 ) *ExternalTableReaderExec {
 	columnOffsets := make([]int, len(columns))
 	for i, column := range columns {
 		columnOffsets[i] = column.Index
 	}
-	return &ExternalTableReaderExec{
+	reader := &ExternalTableReaderExec{
 		BaseExecutorV2: exec.NewBaseExecutorV2(vars, schema, id),
 		tableInfo:      tableInfo,
 		columnOffsets:  columnOffsets,
 	}
+	if vars.StmtCtx.RuntimeStatsColl != nil && scanPlanID > 0 {
+		reader.scanStats = vars.StmtCtx.RuntimeStatsColl.GetBasicRuntimeStats(scanPlanID)
+	}
+	return reader
 }
 
 // Open resolves the provider once for the statement.
 func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
+	start := time.Now()
+	defer func() {
+		if e.RuntimeStats() != nil {
+			e.RuntimeStats().Record(time.Since(start), 0)
+		}
+		if e.scanStats != nil {
+			e.scanStats.Record(time.Since(start), 0)
+		}
+	}()
 	if err := e.Close(); err != nil {
 		return err
 	}
@@ -78,6 +95,12 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 
 // Next returns one chunk of mock External Source rows.
 func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) error {
+	start := time.Now()
+	defer func() {
+		if e.scanStats != nil {
+			e.scanStats.Record(time.Since(start), req.NumRows())
+		}
+	}()
 	if err := ctx.Err(); err != nil {
 		_ = e.Close()
 		return err

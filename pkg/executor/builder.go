@@ -3875,7 +3875,7 @@ func (b *executorBuilder) buildTableReader(v *plannercore.PhysicalTableReader) e
 	}
 	assertByItemsAreColumns(ts.ByItems)
 	if ts.Table.IsExternal {
-		return newExternalTableReaderExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns)
+		return newExternalTableReaderExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns, ts.ID())
 	}
 	ret, err := buildNoRangeTableReader(b, v)
 	if err != nil {
