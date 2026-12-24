@@ -132,6 +132,9 @@ metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态
 `CREATE EXTERNAL CATALOG` + Catalog-qualified names。upgrade/rollback 策略仍待后续
 切片补齐。
 
+行为测试 `TestMockExternalTableEndToEnd` 已验证旧 DDL 返回 transitional warning，
+同时不改变兼容执行结果。
+
 **验收：** 文档、parser、SHOW、release gate、错误提示和测试不再把旧路径当主路径；
 明确 upgrade/rollback 策略，不破坏 Lake Capability disabled 的 native 行为。
 
