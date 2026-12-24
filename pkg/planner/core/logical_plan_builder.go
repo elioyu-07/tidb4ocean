@@ -33,8 +33,10 @@ import (
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
 	"github.com/pingcap/tidb/pkg/expression/exprctx"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
+	"github.com/pingcap/tidb/pkg/meta/autoid"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -5091,14 +5093,32 @@ func (b *PlanBuilder) buildDataSource(ctx context.Context, tn *ast.TableName, as
 		is = temptable.DetachLocalTemporaryTableInfoSchema(is)
 	}
 
-	tbl, err := is.TableByName(ctx, dbName, tn.Name)
+	var materialized *external.MaterializedExternalTable
+	var tbl table.Table
+	var err error
+	if tn.Catalog.L != "" {
+		store := external.MaterializedCatalogTableStoreFromContext(b.ctx)
+		if store == nil {
+			return nil, fmt.Errorf("%w: materialized Catalog table is missing", external.ErrCatalogResolverNotReady)
+		}
+		view, ok := store.Get(tn.Catalog.O, tn.Schema.O, tn.Name.O)
+		if !ok {
+			return nil, fmt.Errorf("%w: %s.%s.%s", external.ErrCatalogNotFound, tn.Catalog.O, tn.Schema.O, tn.Name.O)
+		}
+		materialized = &view
+		tbl, err = table.TableFromMeta(autoid.NewAllocators(false), view.TableInfo)
+	} else {
+		tbl, err = is.TableByName(ctx, dbName, tn.Name)
+	}
 	if err != nil {
 		return nil, err
 	}
 
-	tbl, err = tryLockMDLAndUpdateSchemaIfNecessary(ctx, b.ctx, dbName, tbl, b.is)
-	if err != nil {
-		return nil, err
+	if materialized == nil {
+		tbl, err = tryLockMDLAndUpdateSchemaIfNecessary(ctx, b.ctx, dbName, tbl, b.is)
+		if err != nil {
+			return nil, err
+		}
 	}
 	tableInfo := tbl.Meta()
 
@@ -5326,6 +5346,9 @@ func (b *PlanBuilder) buildDataSource(ctx context.Context, tn *ast.TableName, as
 		IS:                     b.is,
 		IsForUpdateRead:        b.isForUpdateRead,
 	}.Init(b.ctx, b.getSelectOffset())
+	if materialized != nil {
+		ds.ExternalObjectContext = &materialized.ObjectContext
+	}
 	var handleCols util.HandleCols
 	schema := expression.NewSchema(make([]*expression.Column, 0, len(columns))...)
 	names := make([]*types.FieldName, 0, len(columns))

@@ -55,3 +55,17 @@ func TestMaterializeExternalTableRejectsDuplicateFields(t *testing.T) {
 	})
 	require.ErrorIs(t, err, ErrExternalObjectContextInvalid)
 }
+
+func TestMaterializedCatalogTableStoreReplacesSessionView(t *testing.T) {
+	store := NewMaterializedCatalogTableStore()
+	first := MaterializedExternalTable{TableInfo: &model.TableInfo{
+		ExternalCatalogProfile: "lake", ExternalNamespace: "9:analytics", ExternalTableName: "orders",
+	}}
+	second := first
+	second.VirtualObjectID = "ext-v1-new"
+	require.NoError(t, store.Put(first))
+	require.NoError(t, store.Put(second))
+	loaded, ok := store.Get("lake", "9:analytics", "orders")
+	require.True(t, ok)
+	require.Equal(t, "ext-v1-new", loaded.VirtualObjectID)
+}

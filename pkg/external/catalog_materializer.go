@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
@@ -23,6 +24,66 @@ type MaterializedExternalTable struct {
 	TableInfo       *model.TableInfo
 	VirtualObjectID string
 	ObjectContext   ExternalObjectContext
+}
+
+// MaterializedCatalogTableStore keeps statement-local dynamic table views out
+// of persistent InfoSchema. The session owns this store; entries are replaced
+// on refresh and never become local DDL objects.
+type MaterializedCatalogTableStore struct {
+	mu     sync.RWMutex
+	tables map[string]MaterializedExternalTable
+}
+
+func NewMaterializedCatalogTableStore() *MaterializedCatalogTableStore {
+	return &MaterializedCatalogTableStore{tables: make(map[string]MaterializedExternalTable)}
+}
+
+func (s *MaterializedCatalogTableStore) Put(table MaterializedExternalTable) error {
+	if s == nil || table.TableInfo == nil {
+		return fmt.Errorf("%w: materialized table store is nil", ErrExternalObjectContextInvalid)
+	}
+	key := materializedTableKey(table.TableInfo.ExternalCatalogProfile, table.TableInfo.ExternalNamespace, table.TableInfo.ExternalTableName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tables == nil {
+		s.tables = make(map[string]MaterializedExternalTable)
+	}
+	s.tables[key] = table
+	return nil
+}
+
+func (s *MaterializedCatalogTableStore) Get(catalog, namespace, table string) (MaterializedExternalTable, bool) {
+	if s == nil {
+		return MaterializedExternalTable{}, false
+	}
+	s.mu.RLock()
+	materialized, ok := s.tables[materializedTableKey(catalog, namespace, table)]
+	s.mu.RUnlock()
+	return materialized, ok
+}
+
+type MaterializedCatalogTableStoreKey struct{}
+
+func (MaterializedCatalogTableStoreKey) String() string {
+	return "external.materialized_catalog_tables"
+}
+
+func SetMaterializedCatalogTableStore(ctx interface{ SetValue(fmt.Stringer, any) }, store *MaterializedCatalogTableStore) {
+	if ctx != nil {
+		ctx.SetValue(MaterializedCatalogTableStoreKey{}, store)
+	}
+}
+
+func MaterializedCatalogTableStoreFromContext(ctx interface{ Value(fmt.Stringer) any }) *MaterializedCatalogTableStore {
+	if ctx == nil {
+		return nil
+	}
+	store, _ := ctx.Value(MaterializedCatalogTableStoreKey{}).(*MaterializedCatalogTableStore)
+	return store
+}
+
+func materializedTableKey(catalog, namespace, table string) string {
+	return catalog + "\x00" + namespace + "\x00" + table
 }
 
 // MaterializeExternalTable converts one resolved Catalog identity, pinned
@@ -58,6 +119,10 @@ func MaterializeExternalTable(resolved ResolvedExternalTable, input ExternalObje
 		clonedColumns = append(clonedColumns, &clone)
 	}
 
+	namespaceName := resolved.Identity.NamespaceKey()
+	if len(resolved.Identity.Namespace) == 1 {
+		namespaceName = resolved.Identity.Namespace[0]
+	}
 	tableInfo := &model.TableInfo{
 		ID:                        stableMaterializedTableID(objectContext.VirtualObjectID),
 		Name:                      pmodel.NewCIStr(resolved.Identity.Table),
@@ -67,7 +132,7 @@ func MaterializeExternalTable(resolved ResolvedExternalTable, input ExternalObje
 		IsExternal:                true,
 		ExternalConnector:         resolved.Catalog.Provider,
 		ExternalCatalogProfile:    resolved.Catalog.Name,
-		ExternalNamespace:         resolved.Identity.NamespaceKey(),
+		ExternalNamespace:         namespaceName,
 		ExternalTableName:         resolved.Identity.Table,
 		ExternalCredentialProfile: resolved.Catalog.CredentialProfile,
 	}

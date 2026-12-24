@@ -1615,10 +1615,41 @@ func (p *preprocessor) stmtType() string {
 
 func (p *preprocessor) handleTableName(tn *ast.TableName) {
 	if tn.Catalog.L != "" {
-		// The parser preserves Catalog identity, but dynamic InfoSchema and the
-		// Catalog resolver are not yet installed in this planner path. Never
-		// silently reinterpret catalog.namespace.table as a native schema.table.
-		p.err = fmt.Errorf("%w: explicit catalog %s requires Catalog resolver", external.ErrCatalogResolverNotReady, tn.Catalog.O)
+		materializer, err := external.CatalogReferenceMaterializerFromContext(p.sctx)
+		if err != nil {
+			p.err = err
+			return
+		}
+		if materializer == nil {
+			// Never silently reinterpret catalog.namespace.table as a native
+			// schema.table when the dynamic resolver is not installed.
+			p.err = fmt.Errorf("%w: explicit catalog %s requires Catalog resolver", external.ErrCatalogResolverNotReady, tn.Catalog.O)
+			return
+		}
+		materialized, err := materializer.ResolveAndMaterializeCatalogTable(p.ctx, external.CatalogTableReference{
+			Catalog:         tn.Catalog.O,
+			Namespace:       []string{tn.Schema.O},
+			Table:           tn.Name.O,
+			ExplicitCatalog: true,
+		})
+		if err != nil {
+			p.err = err
+			return
+		}
+		store := external.MaterializedCatalogTableStoreFromContext(p.sctx)
+		if store == nil {
+			store = external.NewMaterializedCatalogTableStore()
+			external.SetMaterializedCatalogTableStore(p.sctx, store)
+		}
+		if err := store.Put(materialized); err != nil {
+			p.err = err
+			return
+		}
+		p.resolveCtx.AddTableName(&resolve.TableNameW{
+			TableName: tn,
+			DBInfo:    &model.DBInfo{Name: pmodel.NewCIStr(materialized.TableInfo.ExternalNamespace), State: model.StatePublic},
+			TableInfo: materialized.TableInfo,
+		})
 		return
 	}
 	if tn.Schema.L == "" {

@@ -34,6 +34,24 @@ type CatalogReferenceMaterializer interface {
 	ResolveAndMaterializeCatalogTable(context.Context, CatalogTableReference) (MaterializedExternalTable, error)
 }
 
+type CatalogReferenceMaterializerKey struct{}
+
+func (CatalogReferenceMaterializerKey) String() string {
+	return "external.catalog_reference_materializer"
+}
+
+func CatalogReferenceMaterializerFromContext(ctx interface{ Value(fmt.Stringer) any }) (CatalogReferenceMaterializer, error) {
+	value := ctx.Value(CatalogReferenceMaterializerKey{})
+	if value == nil {
+		return nil, nil
+	}
+	materializer, ok := value.(CatalogReferenceMaterializer)
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid reference materializer", ErrCatalogResolverNotReady)
+	}
+	return materializer, nil
+}
+
 // CatalogReferenceResolverKey carries the name-resolution hook independently
 // from the legacy external TableInfo hook. A missing value keeps native plans
 // unchanged; an invalid value fails closed.
