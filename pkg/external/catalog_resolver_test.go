@@ -97,6 +97,16 @@ func TestCatalogSessionCanBeInjectedAndCleared(t *testing.T) {
 	require.Empty(t, CatalogSessionFromContext(ctx).DefaultCatalog)
 }
 
+func TestCatalogReferenceResolverHookFailsClosedWhenInvalid(t *testing.T) {
+	ctx := &registryValueContext{values: make(map[fmt.Stringer]any)}
+	resolver, err := CatalogReferenceResolverFromContext(ctx)
+	require.NoError(t, err)
+	require.Nil(t, resolver)
+	ctx.values[CatalogReferenceResolverKey{}] = struct{}{}
+	_, err = CatalogReferenceResolverFromContext(ctx)
+	require.ErrorIs(t, err, ErrCatalogResolverNotReady)
+}
+
 func TestResolvedExternalTableBuildsPinnedObjectContext(t *testing.T) {
 	registry := NewMemoryCatalogRegistry()
 	catalog := mustCatalogDescriptor(t, "lake", "catalog-1")

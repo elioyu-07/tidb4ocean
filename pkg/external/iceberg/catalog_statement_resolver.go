@@ -32,6 +32,7 @@ type CatalogStatementResolverAdapter struct {
 }
 
 var _ external.CatalogStatementResolver = (*CatalogStatementResolverAdapter)(nil)
+var _ external.CatalogReferenceResolver = (*CatalogStatementResolverAdapter)(nil)
 
 // NewCatalogStatementResolverAdapter constructs the optional planner hook.
 // Callers inject the returned value under external.CatalogStatementResolverKey
@@ -59,12 +60,26 @@ func (a *CatalogStatementResolverAdapter) ResolveExternalTable(ctx context.Conte
 	if tableInfo.ExternalTableName == "" {
 		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, fmt.Errorf("%w: table name is empty", external.ErrInvalidCatalogReference)
 	}
-	resolved, err := a.Resolver.ResolveTable(ctx, a.Principal, a.Session, external.CatalogTableReference{
+	return a.ResolveCatalogTable(ctx, external.CatalogTableReference{
 		Catalog:         tableInfo.ExternalCatalogProfile,
 		Namespace:       namespace,
 		Table:           tableInfo.ExternalTableName,
 		ExplicitCatalog: tableInfo.ExternalCatalogProfile != "",
 	})
+}
+
+// ResolveCatalogTable resolves an already parsed Catalog-qualified identity.
+// This is the C3 seam used before a dynamic InfoSchema TableInfo exists; it
+// applies the same Usage/External Select checks, provider lookup, and pinned
+// metadata load as the legacy external-table adapter.
+func (a *CatalogStatementResolverAdapter) ResolveCatalogTable(ctx context.Context, ref external.CatalogTableReference) (external.ResolvedExternalTable, external.ExternalObjectContextInput, error) {
+	if a == nil || a.Resolver == nil || a.ProviderFactory == nil {
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, ErrStatementResolverNotReady
+	}
+	resolved, err := a.Resolver.ResolveTable(ctx, a.Principal, a.Session, ref)
+	if err != nil {
+		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
+	}
 	if err != nil {
 		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, err
 	}

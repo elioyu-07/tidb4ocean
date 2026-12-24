@@ -76,6 +76,10 @@ planner 对该身份显式返回 `catalog resolver not configured`，不允许�
 **证据：** `pkg/parser/parser_test.go`、`pkg/external/catalog_resolver_test.go`、
 `pkg/executor/catalog_ddl_test.go`、`pkg/planner/core/preprocess.go`。
 
+Catalog reference resolver hook 已独立于旧 `TableInfo` hook，Iceberg adapter 可直接
+接收解析后的 `CatalogTableReference` 并执行同一套 Usage/External Select 与 pinned
+metadata 流程；动态 schema materialization/plan 注入仍是 C4 入口。
+
 **验收：** 显式 Catalog 覆盖 session default；未知 Catalog/namespace/table、无
 Catalog Usage、native 两段名均产生正确分类；同一 statement 只解析一次并固定
 External Object Context。

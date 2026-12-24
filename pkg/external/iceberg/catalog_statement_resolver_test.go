@@ -124,6 +124,13 @@ func TestCatalogStatementResolverAdapterUsesSessionDefaultCatalog(t *testing.T) 
 	require.NoError(t, err)
 	require.Equal(t, identity, resolved.Identity)
 	require.Equal(t, int64(1), input.SnapshotID)
+
+	resolved, input, err = adapter.ResolveCatalogTable(context.Background(), external.CatalogTableReference{
+		Catalog: "lake", Namespace: []string{"analytics"}, Table: "orders", ExplicitCatalog: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, identity, resolved.Identity)
+	require.Equal(t, int64(1), input.SnapshotID)
 }
 
 func TestCatalogStatementResolverAdapterFailsClosedOnProviderError(t *testing.T) {
