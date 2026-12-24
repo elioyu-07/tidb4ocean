@@ -10,8 +10,7 @@ specification is the Apache Iceberg table format spec:
 * [Avro object container file](https://avro.apache.org/docs/current/specification/#object-container-files)
 
 The Apache implementation that constructs the schemas is in
-[`ManifestLists.java`](https://github.com/apache/iceberg/blob/main/core/src/main/java/org/apache/iceberg/ManifestLists.java)
-and [`ManifestSchemas.java`](https://github.com/apache/iceberg/blob/main/core/src/main/java/org/apache/iceberg/ManifestSchemas.java);
+[`ManifestLists.java`](https://github.com/apache/iceberg/blob/main/core/src/main/java/org/apache/iceberg/ManifestLists.java),
 the manifest reader/writer code is in
 [`ManifestReader.java`](https://github.com/apache/iceberg/blob/main/core/src/main/java/org/apache/iceberg/ManifestReader.java)
 and [`ManifestWriter.java`](https://github.com/apache/iceberg/blob/main/core/src/main/java/org/apache/iceberg/ManifestWriter.java).
