@@ -17,6 +17,10 @@ required_env() {
     echo 'EXTERNAL_CATALOG_DDL must be supplied; legacy EXTERNAL_TABLE_DDL requires ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1' >&2
     return 1
   fi
+  if [[ -z "${CATALOG_DISCOVERY_SQL:-}" ]]; then
+    echo 'CATALOG_DISCOVERY_SQL must set the Catalog and execute a discovery query' >&2
+    return 1
+  fi
 }
 
 required_env
@@ -28,7 +32,7 @@ curl --fail --silent "http://127.0.0.1:${ICEBERG_REST_PORT:-8181}/v1/config" >/d
 echo '[2/8] Register External Catalog/Table and verify metadata'
 if [[ -n "${EXTERNAL_CATALOG_DDL:-}" ]]; then
   sql_lake -e "${EXTERNAL_CATALOG_DDL}"
-  if [[ -n "${CATALOG_DISCOVERY_SQL:-}" ]]; then sql_lake -e "${CATALOG_DISCOVERY_SQL}"; fi
+  sql_lake -e "${CATALOG_DISCOVERY_SQL}"
 else
   if [[ "${ALLOW_LEGACY_EXTERNAL_TABLE_DDL:-0}" != "1" || -z "${EXTERNAL_TABLE_DDL:-}" ]]; then
     echo 'legacy EXTERNAL_TABLE_DDL is disabled; use EXTERNAL_CATALOG_DDL' >&2

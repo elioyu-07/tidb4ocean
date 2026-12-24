@@ -65,6 +65,10 @@ EXTERNAL_CATALOG_DDL='CREATE EXTERNAL CATALOG ...' tests/release-gate/run.sh e2e
 tests/release-gate/run.sh down
 ```
 
+The e2e command also requires `CATALOG_DISCOVERY_SQL`, for example
+`SET CATALOG lake; SELECT ...`, so the journey proves session Catalog selection
+and remote discovery rather than only local registration.
+
 The `acceptance.sh` script intentionally requires the deployment-specific SQL
 and failure/cancellation checks through environment variables. It exits nonzero
 when a stage is not supplied, so an incomplete run cannot be mistaken for a

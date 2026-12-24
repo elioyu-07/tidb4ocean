@@ -146,7 +146,8 @@ Native Table 跑完整用户旅程。
 **当前进度：** `run.sh e2e` 预检现要求 `EXTERNAL_CATALOG_DDL` 且必须包含
 `CREATE EXTERNAL CATALOG`，并验证 REST `/v1/config` 返回 defaults/overrides 后才
 进入 acceptance journey；这保证真实 gate 不会误跑 legacy per-table 入口或未配置的
-Catalog。
+Catalog。acceptance 同时强制 `CATALOG_DISCOVERY_SQL`（通常为
+`SET CATALOG lake; SELECT ...`），确保真实旅程覆盖 session Catalog 选择与远端发现。
 
 **验收：** Catalog 注册/发现、projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN、
 snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results、Lake/Native
