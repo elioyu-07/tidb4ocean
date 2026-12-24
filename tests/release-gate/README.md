@@ -55,13 +55,16 @@ pinned build.
 
 ## Run the journey
 
-`acceptance.sh` requires the deployment-specific `CREATE EXTERNAL TABLE` DDL
-and explicit checks for failure classification and cancellation. Use
+`acceptance.sh` requires the deployment-specific Catalog-native registration
+command (`EXTERNAL_CATALOG_DDL`, preferred; `EXTERNAL_TABLE_DDL` remains a
+transitional fallback) and explicit checks for failure classification and
+cancellation. Use
 `FAILURE_CHECK_CMD` when the check must assert expected SQL failures; the
 command must exit zero only after validating the error class. For example:
 
 ```bash
-EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE lake_orders ...' \
+EXTERNAL_CATALOG_DDL='CREATE EXTERNAL CATALOG lake ...' \
+CATALOG_DISCOVERY_SQL='SET CATALOG lake; SELECT ...' \
 FAILURE_CHECK_CMD='tests/release-gate/check-failures.sh' \
 CANCELLATION_TABLE='test.cancel_orders' \
 CANCELLATION_CHECK_CMD='CANCELLATION_TABLE=test.cancel_orders tests/release-gate/cancel-long-query.sh' \

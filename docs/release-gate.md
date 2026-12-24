@@ -8,7 +8,9 @@ S3-compatible storage containing Parquet data, and a Native TiDB table.
 
 The TiDB process must register connector factories during startup. The factory
 seam keeps Catalog endpoints and credentials in server-side configuration;
-`CREATE EXTERNAL TABLE` stores only named profile references.
+The Catalog-native path stores only named Catalog and Credential references;
+the legacy `CREATE EXTERNAL TABLE` path is transitional and is not the target
+release surface.
 
 ```go
 external.RegisterConnector("iceberg", iceberg.NewConnectorFactory(
@@ -23,7 +25,8 @@ is the path required by a real SQL client connecting to a running TiDB server.
 ## Required journey
 
 1. Configure and validate Catalog and Credential Profiles.
-2. Register an External Table through SQL, then verify `SHOW CREATE TABLE`.
+2. Register an External Catalog through SQL, set the session Catalog, discover
+   a namespace/table, and verify the Catalog-native metadata surface.
 3. Run projection, filter, `LIMIT`, `COUNT(*)`, partition pruning, and a
    Native/External hybrid join against real data.
 4. Verify `EXPLAIN` source identity, snapshot, pruning, pushed-down and
@@ -58,7 +61,7 @@ under `tests/release-gate/fixtures/`, then run:
 
 ```bash
 tests/release-gate/run.sh up
-EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE ...' tests/release-gate/run.sh e2e
+EXTERNAL_CATALOG_DDL='CREATE EXTERNAL CATALOG ...' tests/release-gate/run.sh e2e
 tests/release-gate/run.sh down
 ```
 
