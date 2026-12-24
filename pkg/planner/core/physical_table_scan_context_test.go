@@ -12,6 +12,7 @@ import (
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
 	"github.com/pingcap/tidb/pkg/planner/property"
 	"github.com/pingcap/tidb/pkg/util/mock"
@@ -83,4 +84,61 @@ func (plannerStatementResolverForTest) ResolveExternalTable(context.Context, *mo
 		}, external.ExternalObjectContextInput{
 			SchemaID: 1, SchemaFingerprint: "schema-v1", MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101",
 		}, nil
+}
+
+func TestPhysicalTableScanExplainIDUsesConnectorDisplayName(t *testing.T) {
+	external.RegisterConnectorDisplayName("iceberg-rest", "Iceberg")
+	t.Cleanup(func() { external.UnregisterConnectorDisplayName("iceberg-rest") })
+
+	ctx := mock.NewContext()
+	ctx.GetSessionVars().StmtCtx.IgnoreExplainIDSuffix = true
+	scan := (&PhysicalTableScan{
+		Table: &model.TableInfo{
+			Name:              pmodel.NewCIStr("orders"),
+			IsExternal:        true,
+			ExternalConnector: "iceberg-rest",
+		},
+		DBName: pmodel.NewCIStr("analytics"),
+	}).Init(ctx, 0)
+	require.Equal(t, "IcebergTableFullScan", scan.ExplainID().String())
+	require.Equal(t, "TableFullScan", scan.TP())
+
+	native := (&PhysicalTableScan{
+		Table:  &model.TableInfo{Name: pmodel.NewCIStr("orders")},
+		DBName: pmodel.NewCIStr("analytics"),
+	}).Init(ctx, 0)
+	require.Equal(t, "TableFullScan", native.ExplainID().String())
+}
+
+func TestPhysicalTableScanUnknownConnectorExplainIDFallsBack(t *testing.T) {
+	ctx := mock.NewContext()
+	ctx.GetSessionVars().StmtCtx.IgnoreExplainIDSuffix = true
+	scan := (&PhysicalTableScan{
+		Table: &model.TableInfo{
+			Name:              pmodel.NewCIStr("orders"),
+			IsExternal:        true,
+			ExternalConnector: "unknown-provider",
+		},
+		DBName: pmodel.NewCIStr("analytics"),
+	}).Init(ctx, 0)
+	require.Equal(t, "ExternalTableFullScan", scan.ExplainID().String())
+}
+
+func TestPhysicalTableReaderExplainInfoReferencesConnectorDisplayName(t *testing.T) {
+	external.RegisterConnectorDisplayName("iceberg-rest", "Iceberg")
+	t.Cleanup(func() { external.UnregisterConnectorDisplayName("iceberg-rest") })
+
+	ctx := mock.NewContext()
+	ctx.GetSessionVars().StmtCtx.IgnoreExplainIDSuffix = true
+	scan := (&PhysicalTableScan{
+		Table: &model.TableInfo{
+			Name:              pmodel.NewCIStr("orders"),
+			IsExternal:        true,
+			ExternalConnector: "iceberg-rest",
+		},
+		DBName: pmodel.NewCIStr("analytics"),
+	}).Init(ctx, 0)
+	reader := (&PhysicalTableReader{}).Init(ctx, 0)
+	reader.SetChildren(scan)
+	require.Equal(t, "data:IcebergTableFullScan", reader.ExplainInfo())
 }
