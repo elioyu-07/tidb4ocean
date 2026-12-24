@@ -11,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/sqlexec"
 )
@@ -80,7 +81,7 @@ func (b *RestrictedSQLCatalogRowBackend) InsertCatalogRow(ctx context.Context, r
 	if err := b.validate(); err != nil {
 		return err
 	}
-	_, _, err := b.Executor.ExecRestrictedSQL(ctx, nil,
+	_, _, err := b.Executor.ExecRestrictedSQL(catalogSQLContext(ctx), nil,
 		"INSERT INTO mysql.tidb_external_catalog (name, uuid, provider, credential_profile, owner, version) VALUES (%?, %?, %?, %?, %?, %?)",
 		row.Name, row.UUID, row.Provider, row.CredentialProfile, row.Owner, row.Version)
 	return err
@@ -90,7 +91,7 @@ func (b *RestrictedSQLCatalogRowBackend) GetCatalogRow(ctx context.Context, name
 	if err := b.validate(); err != nil {
 		return CatalogRow{}, err
 	}
-	rows, _, err := b.Executor.ExecRestrictedSQL(ctx, nil,
+	rows, _, err := b.Executor.ExecRestrictedSQL(catalogSQLContext(ctx), nil,
 		"SELECT name, uuid, provider, credential_profile, owner, version FROM mysql.tidb_external_catalog WHERE name = %?", name)
 	if err != nil {
 		return CatalogRow{}, err
@@ -108,7 +109,7 @@ func (b *RestrictedSQLCatalogRowBackend) UpdateCatalogRow(ctx context.Context, r
 	if row.Version <= 1 {
 		return fmt.Errorf("%w: update version must be greater than one", ErrCatalogVersionConflict)
 	}
-	_, _, err := b.Executor.ExecRestrictedSQL(ctx, nil,
+	_, _, err := b.Executor.ExecRestrictedSQL(catalogSQLContext(ctx), nil,
 		"UPDATE mysql.tidb_external_catalog SET provider = %?, credential_profile = %?, owner = %?, version = %? WHERE name = %? AND uuid = %? AND version = %?",
 		row.Provider, row.CredentialProfile, row.Owner, row.Version, row.Name, row.UUID, row.Version-1)
 	return err
@@ -119,7 +120,7 @@ func (b *RestrictedSQLCatalogRowBackend) DeleteCatalogRow(ctx context.Context, n
 	if err != nil {
 		return CatalogRow{}, err
 	}
-	if _, _, err := b.Executor.ExecRestrictedSQL(ctx, nil,
+	if _, _, err := b.Executor.ExecRestrictedSQL(catalogSQLContext(ctx), nil,
 		"DELETE FROM mysql.tidb_external_catalog WHERE name = %?", name); err != nil {
 		return CatalogRow{}, err
 	}
@@ -130,7 +131,7 @@ func (b *RestrictedSQLCatalogRowBackend) ListCatalogRows(ctx context.Context) ([
 	if err := b.validate(); err != nil {
 		return nil, err
 	}
-	rows, _, err := b.Executor.ExecRestrictedSQL(ctx, nil,
+	rows, _, err := b.Executor.ExecRestrictedSQL(catalogSQLContext(ctx), nil,
 		"SELECT name, uuid, provider, credential_profile, owner, version FROM mysql.tidb_external_catalog ORDER BY name")
 	if err != nil {
 		return nil, err
@@ -151,6 +152,13 @@ func (b *RestrictedSQLCatalogRowBackend) validate() error {
 		return fmt.Errorf("%w: restricted SQL executor is nil", ErrCatalogResolverNotReady)
 	}
 	return nil
+}
+
+func catalogSQLContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return kv.WithInternalSourceType(ctx, kv.InternalTxnMeta)
 }
 
 func catalogChunkRowToRow(row chunk.Row) (CatalogRow, error) {
