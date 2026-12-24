@@ -100,6 +100,26 @@ type ScanMetricsProvider interface {
 	ScanMetrics() ScanMetrics
 }
 
+// ScanPlanProvider exposes static pushdown/residual decisions for EXPLAIN.
+// Runtime file and row counters remain owned by ScanMetricsProvider.
+type ScanPlanProvider interface {
+	ScanPlan() ScanMetrics
+}
+
+// StaticScanPlan returns provider-declared scan decisions without opening a
+// reader. It is intentionally optional so EXPLAIN remains side-effect free.
+func StaticScanPlan(tableID int64) (ScanMetrics, bool) {
+	value, ok := providers.Load(tableID)
+	if !ok {
+		return ScanMetrics{}, false
+	}
+	provider, ok := value.(ScanPlanProvider)
+	if !ok {
+		return ScanMetrics{}, false
+	}
+	return provider.ScanPlan(), true
+}
+
 var scanMetrics sync.Map // map[int64]ScanMetrics
 
 // SetScanMetrics publishes the latest metrics for a table ID.
@@ -190,6 +210,10 @@ func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader,
 // Schema implements SchemaProvider for registration tests.
 func (p MockProvider) Schema(context.Context, ExternalIdentity) ([]*model.ColumnInfo, error) {
 	return p.SchemaColumns, nil
+}
+
+func (p MockProvider) ScanPlan() ScanMetrics {
+	return ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}
 }
 
 type mockBatchReader struct {

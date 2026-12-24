@@ -107,6 +107,8 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	externalExplain := tk.MustQuery("EXPLAIN SELECT id FROM orders").Rows()
 	require.Contains(t, externalExplain[1][4], "external source:connector=mock")
 	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")
+	require.Contains(t, externalExplain[1][4], "pushed-down:projection")
+	require.Contains(t, externalExplain[1][4], "residual:filter,limit,aggregate")
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])

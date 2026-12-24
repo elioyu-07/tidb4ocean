@@ -23,6 +23,7 @@ import (
 	perrors "github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	lakeexternal "github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/parser/ast"
@@ -277,6 +278,16 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 			p.Table.ExternalNamespace,
 			p.Table.ExternalTableName,
 		)
+		if plan, ok := lakeexternal.StaticScanPlan(p.Table.ID); ok {
+			if plan.PushedDown != "" {
+				buffer.WriteString(", pushed-down:")
+				buffer.WriteString(plan.PushedDown)
+			}
+			if plan.Residual != "" {
+				buffer.WriteString(", residual:")
+				buffer.WriteString(plan.Residual)
+			}
+		}
 	}
 	if p.AnnIndexExtra != nil && p.AnnIndexExtra.PushDownQueryInfo != nil {
 		buffer.WriteString(", annIndex:")

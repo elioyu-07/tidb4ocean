@@ -121,6 +121,14 @@ type Provider struct {
 	Prune     func(ScanTask) bool
 }
 
+func (p *Provider) ScanPlan() external.ScanMetrics {
+	plan := external.ScanMetrics{Residual: "sql-filter"}
+	if p.Prune != nil {
+		plan.PushedDown = "partition-pruning"
+	}
+	return plan
+}
+
 // CatalogLoader is the narrow seam used by Provider and deterministic tests.
 type CatalogLoader interface {
 	LoadTable(context.Context, string, string) (TableMetadata, error)
