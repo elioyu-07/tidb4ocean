@@ -99,6 +99,21 @@ func TestSetCatalogSyntax(t *testing.T) {
 	require.Equal(t, "SET CATALOG = DEFAULT", restored.String())
 }
 
+func TestCatalogQualifiedTableNameSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("SELECT * FROM lake.analytics.orders", "", "")
+	require.NoError(t, err)
+	selectStmt := stmt.(*ast.SelectStmt)
+	tableSource := selectStmt.From.TableRefs.Left.(*ast.TableSource)
+	tableName := tableSource.Source.(*ast.TableName)
+	require.Equal(t, "lake", tableName.Catalog.O)
+	require.Equal(t, "analytics", tableName.Schema.O)
+	require.Equal(t, "orders", tableName.Name.O)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "SELECT * FROM `lake`.`analytics`.`orders`", restored.String())
+}
+
 func TestAlterAndDropExternalCatalogSyntax(t *testing.T) {
 	p := parser.New()
 	stmt, err := p.ParseOneStmt("ALTER EXTERNAL CATALOG lake SET (owner='bob')", "", "")

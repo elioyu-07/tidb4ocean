@@ -9213,6 +9213,20 @@ TableName:
 	{
 		$$ = &ast.TableName{Name: model.NewCIStr($1)}
 	}
+|	Identifier '.' Identifier '.' Identifier
+	{
+		catalog := $1
+		schema := $3
+		if isInCorrectIdentifierName(catalog) {
+			yylex.AppendError(ErrWrongDBName.GenWithStackByArgs(catalog))
+			return 1
+		}
+		if isInCorrectIdentifierName(schema) {
+			yylex.AppendError(ErrWrongDBName.GenWithStackByArgs(schema))
+			return 1
+		}
+		$$ = &ast.TableName{Catalog: model.NewCIStr(catalog), Schema: model.NewCIStr(schema), Name: model.NewCIStr($5)}
+	}
 |	Identifier '.' Identifier
 	{
 		schema := $1

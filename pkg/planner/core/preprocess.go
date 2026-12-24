@@ -23,6 +23,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/autoid"
@@ -1613,6 +1614,13 @@ func (p *preprocessor) stmtType() string {
 }
 
 func (p *preprocessor) handleTableName(tn *ast.TableName) {
+	if tn.Catalog.L != "" {
+		// The parser preserves Catalog identity, but dynamic InfoSchema and the
+		// Catalog resolver are not yet installed in this planner path. Never
+		// silently reinterpret catalog.namespace.table as a native schema.table.
+		p.err = fmt.Errorf("%w: explicit catalog %s requires Catalog resolver", external.ErrCatalogResolverNotReady, tn.Catalog.O)
+		return
+	}
 	if tn.Schema.L == "" {
 		for _, cte := range p.preprocessWith.cteCanUsed {
 			if cte == tn.Name.L {

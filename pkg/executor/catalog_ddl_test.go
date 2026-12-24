@@ -82,3 +82,10 @@ func TestSetCatalogStoresAndClearsSessionDefault(t *testing.T) {
 	tk.MustExec("SET CATALOG = DEFAULT")
 	require.Empty(t, external.CatalogSessionFromContext(tk.Session()).DefaultCatalog)
 }
+
+func TestCatalogQualifiedNameFailsClosedBeforeNativeResolution(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	_, err := tk.Exec("SELECT * FROM lake.analytics.orders")
+	require.ErrorIs(t, err, external.ErrCatalogResolverNotReady)
+}
