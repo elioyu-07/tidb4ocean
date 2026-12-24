@@ -16,14 +16,17 @@ package executor
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/config"
 	"github.com/pingcap/tidb/pkg/ddl"
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
@@ -105,6 +108,8 @@ func (e *DDLExec) Next(ctx context.Context, _ *chunk.Chunk) (err error) {
 		if s.TemporaryKeyword == ast.TemporaryLocal {
 			return e.createSessionTemporaryTable(s)
 		}
+	case *ast.CreateExternalCatalogStmt:
+		return e.executeCreateExternalCatalog(s)
 	case *ast.DropTableStmt:
 		if s.IsView {
 			break
@@ -270,6 +275,62 @@ func (e *DDLExec) executeAlterDatabase(s *ast.AlterDatabaseStmt) error {
 func (e *DDLExec) executeCreateTable(s *ast.CreateTableStmt) error {
 	err := e.ddlExecutor.CreateTable(e.Ctx(), s)
 	return err
+}
+
+func (e *DDLExec) executeCreateExternalCatalog(s *ast.CreateExternalCatalogStmt) error {
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	if registry == nil {
+		return external.ErrCatalogResolverNotReady
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	name := s.CatalogName.O
+	if name == "" {
+		return fmt.Errorf("%w: catalog name is required", external.ErrInvalidCatalogDescriptor)
+	}
+	if existing, getErr := registry.Get(context.Background(), name); getErr == nil {
+		if s.IfNotExists {
+			e.Ctx().GetSessionVars().StmtCtx.AppendNote(fmt.Errorf("%w: %s", external.ErrCatalogAlreadyExists, name))
+			return nil
+		}
+		return fmt.Errorf("%w: %s", external.ErrCatalogAlreadyExists, existing.Name)
+	} else if !stderrors.Is(getErr, external.ErrCatalogNotFound) {
+		return getErr
+	}
+	options := make(map[string]string, len(s.Options))
+	for key, value := range s.Options {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" {
+			return fmt.Errorf("%w: empty option name", external.ErrInvalidCatalogDescriptor)
+		}
+		switch key {
+		case "provider", "credential_profile", "owner":
+			if value == "" {
+				return fmt.Errorf("%w: %s cannot be empty", external.ErrInvalidCatalogDescriptor, key)
+			}
+			options[key] = value
+		case "endpoint", "warehouse", "secret", "access_key", "secret_key", "token":
+			return fmt.Errorf("%w: %s must remain server-side", external.ErrInvalidCatalogDescriptor, key)
+		default:
+			return fmt.Errorf("%w: unsupported option %s", external.ErrInvalidCatalogDescriptor, key)
+		}
+	}
+	provider := options["provider"]
+	credential := options["credential_profile"]
+	if provider == "" || credential == "" {
+		return fmt.Errorf("%w: provider and credential_profile are required", external.ErrInvalidCatalogDescriptor)
+	}
+	descriptor, err := external.NewExternalCatalogDescriptor(name, uuid.NewString(), provider, credential)
+	if err != nil {
+		return err
+	}
+	descriptor.Owner = options["owner"]
+	return mutator.Create(context.Background(), descriptor)
 }
 
 func (e *DDLExec) createSessionTemporaryTable(s *ast.CreateTableStmt) error {

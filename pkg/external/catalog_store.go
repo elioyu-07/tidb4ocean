@@ -45,6 +45,17 @@ type CatalogStore interface {
 	List(context.Context) ([]ExternalCatalogDescriptor, error)
 }
 
+// CatalogMutationRegistry is the control-plane extension of query-time
+// CatalogRegistry. SQL DDL requires this seam; a read-only registry may expose
+// only Get and will fail closed when used for mutation.
+type CatalogMutationRegistry interface {
+	CatalogRegistry
+	Create(context.Context, ExternalCatalogDescriptor) error
+	Update(context.Context, ExternalCatalogDescriptor) error
+	Drop(context.Context, string) error
+	List(context.Context) ([]ExternalCatalogDescriptor, error)
+}
+
 // CatalogRow is the secret-free shape persisted by a system-table adapter.
 // Endpoint/connection blobs and credential values are intentionally absent;
 // providers resolve those through server-side profiles.
@@ -401,7 +412,7 @@ type PersistentCatalogRegistry struct {
 	CacheInvalidator CatalogCacheInvalidator
 }
 
-var _ CatalogRegistry = (*PersistentCatalogRegistry)(nil)
+var _ CatalogMutationRegistry = (*PersistentCatalogRegistry)(nil)
 
 func NewPersistentCatalogRegistry(store CatalogStore) *PersistentCatalogRegistry {
 	return &PersistentCatalogRegistry{Store: store}

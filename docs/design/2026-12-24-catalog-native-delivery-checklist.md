@@ -47,8 +47,10 @@ CatalogResolver 绑定实际 SQL name-resolution 属于 C3，不阻塞 C1 关闭
 **范围：** 只管理本地 descriptor；连接性验证可单独作为显式管理操作；不得在 DDL
 中写 endpoint/warehouse/secret 明文。
 
-**当前进度：** `CREATE EXTERNAL CATALOG` AST/grammar/restore round-trip 已完成；
-当前 slice 还未接 executor、权限检查或 ALTER/DROP。
+**当前进度：** `CREATE EXTERNAL CATALOG` AST/grammar/restore round-trip 与 executor
+已接通；executor 生成服务端 UUID、写入 session registry、实现 IF NOT EXISTS，
+并拒绝 endpoint/warehouse/secret 等明文 option。`intest` integration test 已覆盖
+DDL→system table round-trip；权限细化与 ALTER/DROP 仍待完成。
 
 **验收：** parser restore round-trip；重复/未知/无权限/版本冲突有稳定错误；DROP
 后本地 resolver 失败而远端表保持不变。
