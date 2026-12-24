@@ -41,6 +41,11 @@ func TestReaderRetriesTransientReadsAndHasDeterministicLifecycle(t *testing.T) {
 	decoder := fakeDecoder{batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}}}
 	reader := NewReader(store, []string{"orders.parquet"}, []int{0}, decoder, 2)
 	require.NoError(t, reader.Open(context.Background()))
+	// Opening a reader is lightweight; object ranges and row metrics begin
+	// only when the first batch is requested.
+	require.Empty(t, store.ranges)
+	require.Equal(t, int64(0), reader.ScanMetrics().ReadFiles)
+	require.Equal(t, int64(0), reader.ScanMetrics().Rows)
 	batch, err := reader.Next(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, int64(1), batch.Rows[0][0].GetInt64())
@@ -54,13 +59,31 @@ func TestReaderRetriesTransientReadsAndHasDeterministicLifecycle(t *testing.T) {
 	require.NoError(t, reader.Close())
 }
 
+func TestReaderLoadsFilesIncrementally(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"first.parquet": object, "second.parquet": object}}
+	decoder := fakeDecoder{batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}}}
+	reader := NewReader(store, []string{"first.parquet", "second.parquet"}, nil, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), reader.ScanMetrics().ReadFiles)
+	require.Len(t, store.ranges, 2)
+}
+
 func TestReaderCancellationAndPermanentFailure(t *testing.T) {
 	store := &memoryStore{objects: map[string][]byte{"bad": []byte("bad")}}
 	reader := NewReader(store, []string{"bad"}, nil, fakeDecoder{}, 1)
-	require.ErrorIs(t, reader.Open(context.Background()), ErrInvalidFooter)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err := reader.Next(context.Background())
+	require.ErrorIs(t, err, ErrInvalidFooter)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := ReadFooter(ctx, store, "bad", 1)
+	_, err = ReadFooter(ctx, store, "bad", 1)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

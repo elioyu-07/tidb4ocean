@@ -63,17 +63,23 @@ func newExternalTableReaderExec(
 
 // Open resolves the provider once for the statement.
 func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
-	start := time.Now()
-	defer func() {
-		if e.RuntimeStats() != nil {
-			e.RuntimeStats().Record(time.Since(start), 0)
-		}
-		if e.scanStats != nil {
-			e.scanStats.Record(time.Since(start), 0)
-		}
-	}()
 	if err := e.Close(); err != nil {
 		return err
+	}
+	if err := external.ValidateReader(e.tableInfo); err != nil {
+		return err
+	}
+	e.rows = e.rows[:0]
+	e.rowIdx = 0
+	e.eof = false
+	e.metrics = external.ScanMetrics{}
+	external.ResetScanMetrics(e.tableInfo.ID)
+	return nil
+}
+
+func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
+	if e.reader != nil {
+		return nil
 	}
 	reader, err := external.NewReader(ctx, e.tableInfo)
 	if err != nil {
@@ -85,11 +91,6 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 		e.reader = nil
 		return err
 	}
-	e.rows = e.rows[:0]
-	e.rowIdx = 0
-	e.eof = false
-	e.metrics = external.ScanMetrics{}
-	external.ResetScanMetrics(e.tableInfo.ID)
 	return nil
 }
 
@@ -105,9 +106,16 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		_ = e.Close()
 		return err
 	}
+	if err := e.openReader(ctx); err != nil {
+		return err
+	}
 	req.GrowAndReset(e.MaxChunkSize())
-	for req.NumRows() < e.MaxChunkSize() {
-		for e.rowIdx < len(e.rows) && req.NumRows() < e.MaxChunkSize() {
+	requiredRows := req.RequiredRows()
+	if requiredRows <= 0 || requiredRows > e.MaxChunkSize() {
+		requiredRows = e.MaxChunkSize()
+	}
+	for req.NumRows() < requiredRows {
+		for e.rowIdx < len(e.rows) && req.NumRows() < requiredRows {
 			row, err := e.projectRow(e.rows[e.rowIdx])
 			if err != nil {
 				return err
@@ -119,7 +127,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			}
 			e.rowIdx++
 		}
-		if req.NumRows() >= e.MaxChunkSize() || e.eof {
+		if req.NumRows() >= requiredRows || e.eof {
 			break
 		}
 		batch, err := e.reader.Next(ctx)
