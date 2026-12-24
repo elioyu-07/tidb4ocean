@@ -58,3 +58,17 @@ func authorizeExternalObjectContext(ctx context.Context, objectContext ExternalO
 	}
 	return authorization.authorizer.CheckSelect(ctx, authorization.principal, objectContext.Identity)
 }
+
+// RestoreExternalObjectContext validates and authorizes a serialized worker
+// payload before it can be handed to a pinned provider. It deliberately does
+// not refresh remote metadata or resolve a newer snapshot.
+func RestoreExternalObjectContext(ctx context.Context, data []byte) (ExternalObjectContext, error) {
+	objectContext, err := UnmarshalExternalObjectContext(data)
+	if err != nil {
+		return ExternalObjectContext{}, err
+	}
+	if err := authorizeExternalObjectContext(ctx, objectContext); err != nil {
+		return ExternalObjectContext{}, err
+	}
+	return objectContext, nil
+}

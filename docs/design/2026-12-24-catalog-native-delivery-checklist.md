@@ -108,6 +108,12 @@ type fail-closed；SHOW/DESCRIBE 与 resolver 使用同一 metadata/cache/权限
 **目标：** 将真实 session/worker 权限、schema fingerprint、snapshot、Catalog
 identity 接入 plan serialization、EXPLAIN 和 runtime metrics。
 
+**当前进度：** 新增 `RestoreExternalObjectContext`，worker 在反序列化后先执行
+known-field/identity/snapshot/schema fingerprint 校验，再执行 Catalog Usage 与
+External Select 二次授权；缺失授权或未知字段 fail-closed，且不会触发远端 refresh
+或替换 snapshot。现有 pinned reader 已消费该 immutable context；EXPLAIN/metrics
+字段扩展仍待完成。
+
 **验收：** worker 拒绝身份/权限/schema/snapshot mismatch；EXPLAIN 不输出 secret；
 metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态。
 

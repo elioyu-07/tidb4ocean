@@ -7,6 +7,7 @@ package external_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
@@ -98,6 +99,26 @@ func TestNewReaderWithObjectContextRechecksCatalogAuthorization(t *testing.T) {
 		external.WithCatalogAuthorization(context.Background(), "bob", authorizer),
 		&model.TableInfo{ID: 48, ExternalConnector: "pinned-auth-test"}, objectContext,
 	)
+	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
+}
+
+func TestRestoreExternalObjectContextRechecksAuthorization(t *testing.T) {
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		CatalogName: "lake", DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 7, ManifestList: "manifest.avro", Provider: "pinned-auth-test", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	encoded, err := json.Marshal(objectContext)
+	require.NoError(t, err)
+	authorizer := external.NewMemoryCatalogAuthorizer()
+	authorizer.GrantUsage("alice", external.ExternalCatalogDescriptor{Name: "lake", UUID: "catalog-1", Provider: "pinned-auth-test", CredentialProfile: "cred-lake"})
+	authorizer.GrantSelect("alice", identity)
+	restored, err := external.RestoreExternalObjectContext(external.WithCatalogAuthorization(context.Background(), "alice", authorizer), encoded)
+	require.NoError(t, err)
+	require.Equal(t, int64(7), restored.SnapshotID)
+	_, err = external.RestoreExternalObjectContext(external.WithCatalogAuthorization(context.Background(), "bob", authorizer), encoded)
 	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
 }
 
