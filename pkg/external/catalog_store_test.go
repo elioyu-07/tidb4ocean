@@ -115,6 +115,9 @@ func TestSQLCatalogStoreAdaptsSecretFreeRowsAndVersionChecks(t *testing.T) {
 func TestSQLCatalogStoreFailsClosedWithoutBackend(t *testing.T) {
 	_, err := (&SQLCatalogStore{}).Get(context.Background(), "lake")
 	require.ErrorIs(t, err, ErrCatalogResolverNotReady)
+	registry := NewPersistentCatalogRegistryFromExecutor(nil)
+	_, err = registry.Get(context.Background(), "lake")
+	require.ErrorIs(t, err, ErrCatalogResolverNotReady)
 }
 
 func TestExternalCatalogTableDDLContainsOnlyReferences(t *testing.T) {

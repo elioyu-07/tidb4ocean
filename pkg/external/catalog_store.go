@@ -399,6 +399,16 @@ func NewPersistentCatalogRegistry(store CatalogStore) *PersistentCatalogRegistry
 	return &PersistentCatalogRegistry{Store: store}
 }
 
+// NewPersistentCatalogRegistryFromExecutor wires the production restricted
+// SQL backend into the resolver registry. Server/session startup can construct
+// this once and inject it into CatalogResolver; tests may continue using the
+// memory store constructor.
+func NewPersistentCatalogRegistryFromExecutor(executor sqlexec.RestrictedSQLExecutor) *PersistentCatalogRegistry {
+	return NewPersistentCatalogRegistry(&SQLCatalogStore{
+		Backend: &RestrictedSQLCatalogRowBackend{Executor: executor},
+	})
+}
+
 func (r *PersistentCatalogRegistry) Get(ctx context.Context, name string) (ExternalCatalogDescriptor, error) {
 	if r == nil || r.Store == nil {
 		return ExternalCatalogDescriptor{}, fmt.Errorf("%w: store is nil", ErrCatalogResolverNotReady)
