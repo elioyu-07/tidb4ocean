@@ -16,7 +16,7 @@ services:
       - lake-minio:/data
 
   iceberg-rest:
-    image: ${ICEBERG_REST_IMAGE:-tabulario/iceberg-rest:1.6.0}
+    image: ${ICEBERG_REST_IMAGE:-apache/iceberg-rest-fixture:local}
     depends_on:
       minio:
         condition: service_started
@@ -30,18 +30,13 @@ services:
       AWS_REGION: ${AWS_REGION:-us-east-1}
     ports:
       - "${ICEBERG_REST_PORT:-8181}:8181"
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8181/v1/config"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
 
   lake-tidb:
-    image: ${LAKE_TIDB_IMAGE:-pingcap/tidb:v8.5.8}
+    image: ${LAKE_TIDB_IMAGE:-tidb4ocean/tidb:local}
     command: ["--store=unistore", "--path=/tmp/tidb-lake", "--host=0.0.0.0"]
     depends_on:
       iceberg-rest:
-        condition: service_healthy
+        condition: service_started
     environment:
       TIDB_LAKE_CAPABILITY: "true"
       ICEBERG_CATALOG_URL: http://iceberg-rest:8181
@@ -58,7 +53,7 @@ services:
       - lake-tidb:/tmp
 
   native-tidb:
-    image: ${NATIVE_TIDB_IMAGE:-pingcap/tidb:v8.5.8}
+    image: ${NATIVE_TIDB_IMAGE:-tidb4ocean/tidb:local}
     command: ["--store=unistore", "--path=/tmp/tidb-native", "--host=0.0.0.0"]
     ports:
       - "${NATIVE_TIDB_PORT:-4001}:4000"

@@ -13,6 +13,27 @@ tests.
 - a release fixture containing a real Parquet object and its Iceberg metadata;
 - a TiDB image that includes the TiDB for Lake connector registration hook.
 
+When Docker Hub is unavailable, build the current checkout into a local image
+instead of pulling `pingcap/tidb`:
+
+```bash
+tests/release-gate/build-local-images.sh
+```
+
+The Compose defaults use `tidb4ocean/tidb:local` for both TiDB instances after
+this step. Set `LAKE_TIDB_IMAGE` and `NATIVE_TIDB_IMAGE` explicitly to use an
+internal registry image.
+
+Build the Apache Iceberg REST fixture locally when Docker Hub is unavailable:
+
+```bash
+tests/release-gate/build-iceberg-rest-image.sh
+```
+
+This creates `apache/iceberg-rest-fixture:local`, the Compose default. Set
+`ICEBERG_SRC_DIR` to reuse an existing Iceberg checkout or
+`ICEBERG_REST_IMAGE` to select an internal image.
+
 The default upstream TiDB image is useful for topology smoke tests. For the
 full gate, set `LAKE_TIDB_IMAGE` and `NATIVE_TIDB_IMAGE` to the release image
 that wires `iceberg.NewConnectorFactoryWithReader` with a configured
