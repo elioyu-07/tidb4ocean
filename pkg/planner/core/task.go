@@ -71,29 +71,11 @@ func copTaskContainsExternalTable(cop *CopTask) bool {
 	if cop == nil {
 		return false
 	}
-	var containsExternal func(base.PhysicalPlan) bool
-	containsExternal = func(plan base.PhysicalPlan) bool {
-		if plan == nil {
-			return false
-		}
-		if ts, ok := plan.(*PhysicalTableScan); ok {
-			return ts.Table != nil && ts.Table.IsExternal
-		}
-		if is, ok := plan.(*PhysicalIndexScan); ok {
-			return is.Table != nil && is.Table.IsExternal
-		}
-		for _, child := range plan.Children() {
-			if containsExternal(child) {
-				return true
-			}
-		}
-		return false
-	}
-	if containsExternal(cop.tablePlan) || containsExternal(cop.indexPlan) {
+	if physicalPlanContainsExternalTable(cop.tablePlan) || physicalPlanContainsExternalTable(cop.indexPlan) {
 		return true
 	}
 	for _, plan := range cop.idxMergePartPlans {
-		if containsExternal(plan) {
+		if physicalPlanContainsExternalTable(plan) {
 			return true
 		}
 	}

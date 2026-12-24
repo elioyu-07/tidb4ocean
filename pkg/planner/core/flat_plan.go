@@ -172,6 +172,28 @@ type operatorCtx struct {
 	isLastChild bool
 }
 
+// physicalPlanContainsExternalTable reports whether a physical plan contains
+// a scan over an External Table. External scans are executed by TiDB's local
+// executor rather than by a TiKV coprocessor, so EXPLAIN must keep their
+// operator rows in the root task.
+func physicalPlanContainsExternalTable(plan base.PhysicalPlan) bool {
+	if plan == nil {
+		return false
+	}
+	if ts, ok := plan.(*PhysicalTableScan); ok {
+		return ts.Table != nil && ts.Table.IsExternal
+	}
+	if is, ok := plan.(*PhysicalIndexScan); ok {
+		return is.Table != nil && is.Table.IsExternal
+	}
+	for _, child := range plan.Children() {
+		if physicalPlanContainsExternalTable(child) {
+			return true
+		}
+	}
+	return false
+}
+
 // FlattenPhysicalPlan generates a FlatPhysicalPlan from a PhysicalPlan, Insert, Delete, Update, Explain or Execute.
 func FlattenPhysicalPlan(p base.Plan, buildSideFirst bool) *FlatPhysicalPlan {
 	if p == nil {
@@ -325,8 +347,16 @@ func (f *FlatPhysicalPlan) flattenRecursively(p base.Plan, info *operatorCtx, ta
 	// For PhysicalCTE, we need to add the plan tree into flatTree.ctesToFlatten.
 	switch plan := p.(type) {
 	case *PhysicalTableReader:
-		childCtx.isRoot = false
-		childCtx.storeType = plan.StoreType
+		// External readers are implemented by TiDB's local executor. Keep the
+		// scan in the root task instead of displaying it as cop[tikv]. Native
+		// table readers retain the usual remote cop-task labeling.
+		externalTable := physicalPlanContainsExternalTable(plan.tablePlan)
+		childCtx.isRoot = externalTable
+		if externalTable {
+			childCtx.storeType = kv.TiDB
+		} else {
+			childCtx.storeType = plan.StoreType
+		}
 		childCtx.reqType = plan.ReadReqType
 		childCtx.label = Empty
 		childCtx.isLastChild = true
