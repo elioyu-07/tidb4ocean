@@ -1,5 +1,9 @@
 # Agent-only development process
 
+本流程受 [`development-constitution.md`](development-constitution.md) 约束。该
+宪法定义产品 Epic、ADR、实现 Issue、垂直切片、PR 和 release gate 的层级与
+追溯要求；本文件保留日常执行的快速路径。
+
 This repository is developed by Agents. Keep the default path short and make the
 Issue, PR, CI result, and product acceptance the durable record of the work.
 
