@@ -153,11 +153,11 @@ Catalog。acceptance 同时强制 `CATALOG_DISCOVERY_SQL`（通常为
 `SET CATALOG = lake; SELECT ...`），确保真实旅程覆盖 session Catalog 选择与远端发现。
 已在本机启动 MinIO、Iceberg REST、Lake/Native TiDB 并用当前 checkout 构建
 `tidb4ocean/tidb:local`；Catalog 注册、`SET CATALOG = lake`、真实 Parquet
-projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN/metrics、snapshot stability
-和 failure classification 均已跑通。仓库刻意不携带真实 fixtures，以上验证使用
-本机临时运营数据，未写入仓库。当前 gate 停在 cancellation：TiDB 对 `KILL QUERY`
-中断 `SLEEP` 时返回成功结果而不是 interruption error，`cancel-long-query.sh`
-因此 fail-closed，gate **尚未通过**；需要修复查询取消语义后再重跑完整 acceptance。
+projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN/metrics、snapshot stability、
+failure classification 和 cancellation/no-partial-results 均已跑通，完整 8/8
+acceptance journey 已通过。仓库刻意不携带真实 fixtures，本次验证使用本机临时
+运营数据，未写入仓库；部署/CI 仍必须提供 `tests/release-gate/fixtures/` 后再运行
+同一 gate，不得用 mock 或空目录替代。
 
 **验收：** Catalog 注册/发现、projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN、
 snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results、Lake/Native
