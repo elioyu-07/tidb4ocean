@@ -117,6 +117,12 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
+	if e.objectContext != nil {
+		e.metrics.CatalogName = e.objectContext.CatalogName
+		e.metrics.SchemaID = e.objectContext.SchemaID
+		e.metrics.SchemaFingerprint = e.objectContext.SchemaFingerprint
+		e.metrics.RefreshStatus = "pinned"
+	}
 	e.runtime.Reset()
 	e.runtimeGroup = nil
 	e.firstBatchAt = time.Time{}

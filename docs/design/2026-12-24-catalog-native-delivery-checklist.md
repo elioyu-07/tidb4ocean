@@ -113,7 +113,9 @@ known-field/identity/snapshot/schema fingerprint 校验，再执行 Catalog Usag
 External Select 二次授权；缺失授权或未知字段 fail-closed，且不会触发远端 refresh
 或替换 snapshot。现有 pinned reader 已消费该 immutable context。EXPLAIN 现已输出
 Catalog-native scan 的 snapshot、schema ID 和 schema fingerprint；credential profile
-不参与输出，normalized EXPLAIN 保持稳定模板。
+不参与输出，normalized EXPLAIN 保持稳定模板。runtime metrics 表新增 Catalog
+name、schema ID/fingerprint 与 refresh status，其中 Catalog-native pinned scan
+标记为 `pinned`。
 
 **验收：** worker 拒绝身份/权限/schema/snapshot mismatch；EXPLAIN 不输出 secret；
 metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态。

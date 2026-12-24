@@ -103,14 +103,18 @@ var connectorFactories sync.Map // map[string]ConnectorFactory
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
 type ScanMetrics struct {
-	SnapshotID    int64
-	SelectedFiles int64
-	PrunedFiles   int64
-	ReadFiles     int64
-	Rows          int64
-	Bytes         int64
-	PushedDown    string
-	Residual      string
+	CatalogName       string
+	SchemaID          int
+	SchemaFingerprint string
+	RefreshStatus     string
+	SnapshotID        int64
+	SelectedFiles     int64
+	PrunedFiles       int64
+	ReadFiles         int64
+	Rows              int64
+	Bytes             int64
+	PushedDown        string
+	Residual          string
 }
 
 // ScanPhase identifies a phase of an external scan. The phase names are kept

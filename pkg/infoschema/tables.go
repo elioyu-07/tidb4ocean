@@ -1281,6 +1281,10 @@ var tableMetricSummaryByLabelCols = []columnInfo{
 
 var tableTiDBExternalScanMetricsCols = []columnInfo{
 	{name: "TABLE_ID", tp: mysql.TypeLonglong, size: 21},
+	{name: "CATALOG_NAME", tp: mysql.TypeVarchar, size: 128},
+	{name: "SCHEMA_ID", tp: mysql.TypeLonglong, size: 21},
+	{name: "SCHEMA_FINGERPRINT", tp: mysql.TypeVarchar, size: 256},
+	{name: "REFRESH_STATUS", tp: mysql.TypeVarchar, size: 32},
 	{name: "SNAPSHOT_ID", tp: mysql.TypeLonglong, size: 21},
 	{name: "SELECTED_FILES", tp: mysql.TypeLonglong, size: 21},
 	{name: "PRUNED_FILES", tp: mysql.TypeLonglong, size: 21},
