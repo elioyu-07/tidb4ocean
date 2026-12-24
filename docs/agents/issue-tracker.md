@@ -1,5 +1,10 @@
 # Issue tracker: GitHub
 
+Project governance follows [`development-constitution.md`](development-constitution.md).
+For product work, Issue #1 is the MVP Epic and every implementation Issue must
+declare its parent/traceability, scope, acceptance, risks, and evidence. Do not
+create a narrow implementation Issue that is orphaned from the Epic or ADR.
+
 Issues and specs for this repo live as GitHub issues in [`elioyu-07/tidb4ocean`](https://github.com/elioyu-07/tidb4ocean). Use the `gh` CLI for all operations. The local checkout's `origin` is `https://github.com/elioyu-07/tidb4ocean.git`.
 
 ## Conventions
