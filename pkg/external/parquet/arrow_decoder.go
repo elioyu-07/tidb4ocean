@@ -1,0 +1,209 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package parquet
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/apache/arrow-go/v18/parquet/file"
+	"github.com/apache/arrow-go/v18/parquet/metadata"
+	"github.com/apache/arrow-go/v18/parquet/pqarrow"
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/types"
+)
+
+// ArrowDecoder is the production Parquet decoder used by the Iceberg
+// connector. It keeps the object-store boundary range based: Arrow asks for
+// byte ranges through remoteReaderAtSeeker instead of requiring a local file.
+type ArrowDecoder struct {
+	Store     ObjectStore
+	BatchSize int64
+	Retries   int
+}
+
+func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, projection []int) ([]external.ExternalBatch, error) {
+	if d.Store == nil {
+		return nil, fmt.Errorf("Parquet decoder requires an object store")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	size := footer.MetadataOffset + int64(len(footer.Metadata)) + 8
+	metadataValue, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	if err != nil {
+		return nil, fmt.Errorf("decode Parquet metadata for %s: %w", key, err)
+	}
+	metadataValue.SetSourceFileSize(size)
+	source := &remoteReaderAtSeeker{ctx: ctx, store: d.Store, key: key, size: size, retries: d.Retries}
+	fileReader, err := file.NewParquetReader(source, file.WithMetadata(metadataValue))
+	if err != nil {
+		return nil, fmt.Errorf("open Parquet file %s: %w", key, err)
+	}
+	defer fileReader.Close()
+	props := pqarrow.ArrowReadProperties{BatchSize: d.BatchSize}
+	arrowReader, err := pqarrow.NewFileReader(fileReader, props, memory.DefaultAllocator)
+	if err != nil {
+		return nil, fmt.Errorf("create Parquet Arrow reader for %s: %w", key, err)
+	}
+	records, err := arrowReader.GetRecordReader(ctx, projection, nil)
+	if err != nil {
+		return nil, fmt.Errorf("select Parquet columns for %s: %w", key, err)
+	}
+	// GetRecordReader returns a ref-counted reader. Release the initial
+	// reference after the final record has been converted.
+	defer records.Release()
+
+	var batches []external.ExternalBatch
+	for records.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		record := records.Record()
+		batch, err := recordBatchToExternal(record)
+		if err != nil {
+			return nil, fmt.Errorf("convert Parquet batch for %s: %w", key, err)
+		}
+		batches = append(batches, batch)
+	}
+	if err := records.Err(); err != nil && err != io.EOF {
+		return nil, fmt.Errorf("read Parquet rows for %s: %w", key, err)
+	}
+	return batches, nil
+}
+
+func recordBatchToExternal(record arrow.Record) (external.ExternalBatch, error) {
+	rows := make([][]types.Datum, int(record.NumRows()))
+	for row := range rows {
+		rows[row] = make([]types.Datum, int(record.NumCols()))
+		for col := 0; col < int(record.NumCols()); col++ {
+			value, err := arrowDatum(record.Column(col), row)
+			if err != nil {
+				return external.ExternalBatch{}, fmt.Errorf("column %d row %d: %w", col, row, err)
+			}
+			rows[row][col] = value
+		}
+	}
+	return external.ExternalBatch{Rows: rows}, nil
+}
+
+func arrowDatum(values arrow.Array, row int) (types.Datum, error) {
+	if values.IsNull(row) {
+		return types.NewDatum(nil), nil
+	}
+	switch values.DataType().ID() {
+	case arrow.BOOL:
+		return types.NewDatum(values.(*array.Boolean).Value(row)), nil
+	case arrow.INT8:
+		return types.NewIntDatum(int64(values.(*array.Int8).Value(row))), nil
+	case arrow.INT16:
+		return types.NewIntDatum(int64(values.(*array.Int16).Value(row))), nil
+	case arrow.INT32:
+		return types.NewIntDatum(int64(values.(*array.Int32).Value(row))), nil
+	case arrow.INT64:
+		return types.NewIntDatum(values.(*array.Int64).Value(row)), nil
+	case arrow.UINT8:
+		return types.NewUintDatum(uint64(values.(*array.Uint8).Value(row))), nil
+	case arrow.UINT16:
+		return types.NewUintDatum(uint64(values.(*array.Uint16).Value(row))), nil
+	case arrow.UINT32:
+		return types.NewUintDatum(uint64(values.(*array.Uint32).Value(row))), nil
+	case arrow.UINT64:
+		return types.NewUintDatum(values.(*array.Uint64).Value(row)), nil
+	case arrow.FLOAT32:
+		return types.NewFloat32Datum(values.(*array.Float32).Value(row)), nil
+	case arrow.FLOAT64:
+		return types.NewFloat64Datum(values.(*array.Float64).Value(row)), nil
+	case arrow.STRING:
+		return types.NewStringDatum(values.(*array.String).Value(row)), nil
+	case arrow.LARGE_STRING:
+		return types.NewStringDatum(values.(*array.LargeString).Value(row)), nil
+	case arrow.BINARY:
+		return types.NewBytesDatum(values.(*array.Binary).Value(row)), nil
+	case arrow.LARGE_BINARY:
+		return types.NewBytesDatum(values.(*array.LargeBinary).Value(row)), nil
+	case arrow.FIXED_SIZE_BINARY:
+		return types.NewBytesDatum(values.(*array.FixedSizeBinary).Value(row)), nil
+	default:
+		return types.Datum{}, fmt.Errorf("unsupported Arrow type %s", values.DataType())
+	}
+}
+
+// remoteReaderAtSeeker provides the ReaderAtSeeker required by Arrow while
+// preserving the context and range-read semantics of ObjectStore.
+type remoteReaderAtSeeker struct {
+	ctx     context.Context
+	store   ObjectStore
+	key     string
+	size    int64
+	mu      sync.Mutex
+	pos     int64
+	retries int
+}
+
+func (r *remoteReaderAtSeeker) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	pos := r.pos
+	r.mu.Unlock()
+	n, err := r.ReadAt(p, pos)
+	r.mu.Lock()
+	r.pos += int64(n)
+	r.mu.Unlock()
+	return n, err
+}
+
+func (r *remoteReaderAtSeeker) ReadAt(p []byte, offset int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if offset < 0 || offset >= r.size {
+		return 0, io.EOF
+	}
+	length := int64(len(p))
+	if remaining := r.size - offset; length > remaining {
+		length = remaining
+	}
+	data, err := retry(r.ctx, r.retries, func() ([]byte, error) {
+		return r.store.ReadRange(r.ctx, r.key, offset, length)
+	})
+	copy(p, data)
+	if err != nil {
+		return len(data), err
+	}
+	if len(data) != int(length) {
+		return len(data), io.ErrUnexpectedEOF
+	}
+	if len(data) < len(p) {
+		return len(data), io.EOF
+	}
+	return len(data), nil
+}
+
+func (r *remoteReaderAtSeeker) Seek(offset int64, whence int) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = r.pos + offset
+	case io.SeekEnd:
+		next = r.size + offset
+	default:
+		return r.pos, fmt.Errorf("invalid seek whence %d", whence)
+	}
+	if next < 0 {
+		return r.pos, fmt.Errorf("negative seek position %d", next)
+	}
+	r.pos = next
+	return next, nil
+}

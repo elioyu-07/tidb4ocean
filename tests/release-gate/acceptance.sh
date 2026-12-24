@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# This script is the operator-facing, end-to-end journey.  It intentionally
+# fails fast when a deployment-specific SQL registration command is missing;
+# it must never report a green gate after silently skipping a stage.
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+LAKE_PORT=${LAKE_TIDB_PORT:-4000}
+NATIVE_PORT=${NATIVE_TIDB_PORT:-4001}
+MYSQL=(mysql --protocol=tcp -h 127.0.0.1)
+
+sql_lake() { "${MYSQL[@]}" -P "$LAKE_PORT" -uroot "$@"; }
+sql_native() { "${MYSQL[@]}" -P "$NATIVE_PORT" -uroot "$@"; }
+
+required_env() {
+  local name
+  for name in EXTERNAL_TABLE_DDL; do
+    if [[ -z "${!name:-}" ]]; then
+      echo "${name} must contain the deployment's CREATE EXTERNAL TABLE statement" >&2
+      return 1
+    fi
+  done
+}
+
+required_env
+
+echo '[1/8] Validate Catalog and Credential Profiles'
+sql_lake -e 'SELECT 1 AS lake_profile_check;'
+curl --fail --silent "http://127.0.0.1:${ICEBERG_REST_PORT:-8181}/v1/config" >/dev/null
+
+echo '[2/8] Register External Table and verify metadata'
+sql_lake -e "${EXTERNAL_TABLE_DDL}"
+sql_lake -e "${SHOW_CREATE_SQL:-SHOW CREATE TABLE lake_orders;}"
+
+echo '[3/8] Projection/filter/LIMIT/COUNT and partition pruning'
+sql_lake -e "${PROJECTION_SQL:-SELECT id, payload FROM lake_orders WHERE id > 0 LIMIT 10;}"
+sql_lake -e "${COUNT_SQL:-SELECT COUNT(*) FROM lake_orders;}"
+sql_lake -e "${PARTITION_SQL:-SELECT COUNT(*) FROM lake_orders WHERE region = 'us';}"
+
+echo '[4/8] Native/External hybrid query'
+sql_lake -e "${HYBRID_SQL:-SELECT n.id, e.payload FROM native_lookup n JOIN lake_orders e ON e.id = n.id LIMIT 10;}"
+
+echo '[5/8] EXPLAIN and ScanMetrics'
+sql_lake -e "${EXPLAIN_SQL:-EXPLAIN SELECT id FROM lake_orders WHERE id > 0 LIMIT 10;}"
+sql_lake -e "${METRICS_SQL:-SELECT * FROM information_schema.tidb_external_scan_metrics;}"
+
+echo '[6/8] Snapshot stability and visibility'
+sql_lake -e "${SNAPSHOT_SQL:-SELECT COUNT(*) FROM lake_orders;}"
+sql_lake -e "${SNAPSHOT_AFTER_UPDATE_SQL:-SELECT COUNT(*) FROM lake_orders;}"
+
+echo '[7/8] Classified failure and cancellation checks'
+if [[ -n "${FAILURE_CHECK_SQL:-}" ]]; then sql_lake -e "$FAILURE_CHECK_SQL"; else echo 'FAILURE_CHECK_SQL not supplied; gate is incomplete' >&2; exit 1; fi
+if [[ -n "${CANCELLATION_CHECK_CMD:-}" ]]; then bash -c "$CANCELLATION_CHECK_CMD"; else echo 'CANCELLATION_CHECK_CMD not supplied; gate is incomplete' >&2; exit 1; fi
+
+echo '[8/8] Physical isolation'
+sql_native -e 'CREATE DATABASE IF NOT EXISTS release_gate_native; CREATE TABLE IF NOT EXISTS release_gate_native.native_lookup (id BIGINT PRIMARY KEY);'
+if sql_native -e 'SELECT COUNT(*) FROM lake_orders' >/dev/null 2>&1; then
+  echo 'external table leaked into the Native TiDB instance' >&2
+  exit 1
+fi
+
+echo 'release-gate end-to-end journey passed'

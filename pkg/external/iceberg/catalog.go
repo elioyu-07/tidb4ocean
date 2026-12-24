@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -119,6 +120,9 @@ type Provider struct {
 	Table     string
 	Manifests ManifestLoader
 	Prune     func(ScanTask) bool
+	Store     externalparquet.ObjectStore
+	Decoder   externalparquet.Decoder
+	Retries   int
 }
 
 // NewConnectorFactory adapts a configured Iceberg Catalog and manifest loader
@@ -126,6 +130,13 @@ type Provider struct {
 // come from CREATE EXTERNAL TABLE metadata, while credentials/endpoints stay
 // in the embedding server's configuration.
 func NewConnectorFactory(catalog CatalogLoader, manifests ManifestLoader) external.ConnectorFactory {
+	return NewConnectorFactoryWithReader(catalog, manifests, nil, nil, 0)
+}
+
+// NewConnectorFactoryWithReader configures the production object-store and
+// Parquet decoder path. The two-argument NewConnectorFactory remains useful
+// for metadata-only deployments and deterministic tests.
+func NewConnectorFactoryWithReader(catalog CatalogLoader, manifests ManifestLoader, store externalparquet.ObjectStore, decoder externalparquet.Decoder, retries int) external.ConnectorFactory {
 	return func(_ context.Context, tableInfo *model.TableInfo) (external.TableProvider, error) {
 		if tableInfo == nil {
 			return nil, errors.New("iceberg connector requires table metadata")
@@ -139,6 +150,7 @@ func NewConnectorFactory(catalog CatalogLoader, manifests ManifestLoader) extern
 		return &Provider{
 			Catalog: catalog, Namespace: tableInfo.ExternalNamespace,
 			Table: tableInfo.ExternalTableName, Manifests: manifests,
+			Store: store, Decoder: decoder, Retries: retries,
 		}, nil
 	}
 }
@@ -223,10 +235,26 @@ func (p *Provider) NewReader(ctx context.Context, _ *model.TableInfo) (external.
 	if p.Prune != nil {
 		pushedDown = "partition-pruning"
 	}
-	return &reader{
+	result := &reader{
 		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
 		pushedDown: pushedDown, residual: "sql-filter",
-	}, nil
+	}
+	if p.Store != nil && p.Decoder != nil {
+		files := make([]string, 0, selectedFileCount(tasks))
+		for _, task := range tasks {
+			files = append(files, task.DataFiles...)
+		}
+		result.delegate = externalparquet.NewReader(p.Store, files, nil, p.Decoder, p.Retries)
+	}
+	return result, nil
+}
+
+func selectedFileCount(tasks []ScanTask) int {
+	count := 0
+	for _, task := range tasks {
+		count += len(task.DataFiles)
+	}
+	return count
 }
 
 // ScanTask is deterministic work derived from one fixed snapshot.
@@ -271,10 +299,19 @@ type reader struct {
 	prunedFiles int64
 	pushedDown  string
 	residual    string
+	delegate    external.BatchReader
 	opened      bool
 }
 
-func (r *reader) Open(context.Context) error { r.opened = true; return nil }
+func (r *reader) Open(ctx context.Context) error {
+	if r.delegate != nil {
+		if err := r.delegate.Open(ctx); err != nil {
+			return err
+		}
+	}
+	r.opened = true
+	return nil
+}
 func (r *reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	if err := ctx.Err(); err != nil {
 		return external.ExternalBatch{}, err
@@ -282,9 +319,18 @@ func (r *reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	if !r.opened {
 		return external.ExternalBatch{}, errors.New("iceberg reader is not open")
 	}
+	if r.delegate != nil {
+		return r.delegate.Next(ctx)
+	}
 	return external.ExternalBatch{}, io.EOF
 }
-func (r *reader) Close() error      { r.opened = false; return nil }
+func (r *reader) Close() error {
+	r.opened = false
+	if r.delegate != nil {
+		return r.delegate.Close()
+	}
+	return nil
+}
 func (r *reader) Tasks() []ScanTask { return append([]ScanTask(nil), r.tasks...) }
 func (r *reader) SnapshotID() int64 { return r.snapshotID }
 
@@ -293,10 +339,20 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 	for _, task := range r.tasks {
 		selected += int64(len(task.DataFiles))
 	}
-	return external.ScanMetrics{
+	metrics := external.ScanMetrics{
 		SnapshotID: r.snapshotID, SelectedFiles: selected, PrunedFiles: r.prunedFiles,
 		PushedDown: r.pushedDown, Residual: r.residual,
 	}
+	if provider, ok := r.delegate.(external.ScanMetricsProvider); ok {
+		delegateMetrics := provider.ScanMetrics()
+		delegateMetrics.SnapshotID = r.snapshotID
+		delegateMetrics.SelectedFiles = selected
+		delegateMetrics.PrunedFiles = r.prunedFiles
+		delegateMetrics.PushedDown = r.pushedDown
+		delegateMetrics.Residual = r.residual
+		metrics = delegateMetrics
+	}
+	return metrics
 }
 
 func mapType(icebergType string) (*types.FieldType, error) {

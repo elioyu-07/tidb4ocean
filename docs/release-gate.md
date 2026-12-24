@@ -36,8 +36,34 @@ is the path required by a real SQL client connecting to a running TiDB server.
 7. Run the same journey against separate Lake and Native TiDB instances to
    verify physical isolation.
 
-## Current prerequisites
+## Environment runner
 
-The release gate still needs a production Parquet decoder and an environment
-runner that provisions the real Catalog/S3/TiDB instances. Unit and embedded
-E2E tests cover the contracts; they are not a substitute for this gate.
+`tests/release-gate/docker-compose.yml` provisions the real-environment
+topology used by this gate:
+
+- MinIO as the S3-compatible object store;
+- an Iceberg REST Catalog configured to use that store;
+- one Lake TiDB instance with the Lake capability enabled; and
+- one independent Native TiDB instance for the physical-isolation check.
+
+The Iceberg connector can now be wired to the production Arrow-backed decoder
+with `iceberg.NewConnectorFactoryWithReader`. Pass an S3-backed
+`parquet.ObjectStore`, `parquet.ArrowDecoder{Store: store, Retries: 2}`, and
+the same retry budget to the factory. The decoder performs Arrow reads through
+the object-store range API and returns TiDB-owned `ExternalBatch` values.
+
+Put the release fixture (Parquet objects plus the Iceberg metadata/manifests)
+under `tests/release-gate/fixtures/`, then run:
+
+```bash
+tests/release-gate/run.sh up
+EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE ...' tests/release-gate/run.sh e2e
+tests/release-gate/run.sh down
+```
+
+The `acceptance.sh` script intentionally requires the deployment-specific SQL
+and failure/cancellation checks through environment variables. It exits nonzero
+when a stage is not supplied, so an incomplete run cannot be mistaken for a
+green release gate. Override `*_IMAGE` variables when validating a locally
+built TiDB image or a pinned Catalog/MinIO image. Unit and embedded E2E tests
+cover the contracts; they are not a substitute for this gate.

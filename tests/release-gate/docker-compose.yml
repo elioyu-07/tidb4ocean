@@ -1,0 +1,99 @@
+name: tidb4ocean-release-gate
+
+# This stack is intentionally self-contained.  Override the image variables
+# when testing a locally built TiDB binary (for example, TIDB_IMAGE=...).
+services:
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2024-01-18T22-51-28Z}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - lake-minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio-bootstrap:
+    image: ${MINIO_MC_IMAGE:-minio/mc:RELEASE.2024-01-13T08-44-48Z}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set lake http://minio:9000 "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}"
+        mc mb --ignore-existing "lake/$${S3_BUCKET}"
+        if [ -d /fixtures ] && find /fixtures -type f -print -quit | grep -q .; then
+          mc cp --recursive /fixtures "lake/$${S3_BUCKET}/"
+        fi
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+    volumes:
+      - ./fixtures:/fixtures:ro
+
+  iceberg-rest:
+    image: ${ICEBERG_REST_IMAGE:-tabulario/iceberg-rest:1.6.0}
+    depends_on:
+      minio:
+        condition: service_healthy
+      minio-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      CATALOG_WAREHOUSE: s3://${S3_BUCKET:-warehouse}/
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH_STYLE_ACCESS: "true"
+      AWS_ACCESS_KEY_ID: ${S3_ACCESS_KEY:-minioadmin}
+      AWS_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:-minioadmin}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    ports:
+      - "${ICEBERG_REST_PORT:-8181}:8181"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8181/v1/config"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  lake-tidb:
+    image: ${LAKE_TIDB_IMAGE:-pingcap/tidb:v8.5.8}
+    command: ["--store=unistore", "--path=/tmp/tidb-lake", "--host=0.0.0.0"]
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    environment:
+      TIDB_LAKE_CAPABILITY: "true"
+      ICEBERG_CATALOG_URL: http://iceberg-rest:8181
+      ICEBERG_CATALOG_PROFILE: ${ICEBERG_CATALOG_PROFILE:-lake_catalog}
+      ICEBERG_CREDENTIAL_PROFILE: ${ICEBERG_CREDENTIAL_PROFILE:-lake_s3}
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-warehouse}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+    ports:
+      - "${LAKE_TIDB_PORT:-4000}:4000"
+      - "${LAKE_TIDB_STATUS_PORT:-10080}:10080"
+    volumes:
+      - lake-tidb:/tmp
+
+  native-tidb:
+    image: ${NATIVE_TIDB_IMAGE:-pingcap/tidb:v8.5.8}
+    command: ["--store=unistore", "--path=/tmp/tidb-native", "--host=0.0.0.0"]
+    ports:
+      - "${NATIVE_TIDB_PORT:-4001}:4000"
+      - "${NATIVE_TIDB_STATUS_PORT:-10081}:10080"
+    volumes:
+      - native-tidb:/tmp
+
+volumes:
+  lake-minio:
+  lake-tidb:
+  native-tidb:

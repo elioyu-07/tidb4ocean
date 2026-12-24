@@ -1,0 +1,44 @@
+# Real-environment release gate
+
+This directory contains the repeatable environment and the end-to-end journey
+for issue #11. It is deliberately separate from the fast unit and embedded E2E
+tests.
+
+## Prerequisites
+
+- Docker Engine and Docker Compose v2;
+- network access to the pinned MinIO, Iceberg REST Catalog, and TiDB images;
+- a release fixture containing a real Parquet object and its Iceberg metadata;
+- a TiDB image that includes the TiDB for Lake connector registration hook.
+
+The default upstream TiDB image is useful for topology smoke tests. For the
+full gate, set `LAKE_TIDB_IMAGE` and `NATIVE_TIDB_IMAGE` to the release image
+that wires `iceberg.NewConnectorFactoryWithReader` with a configured
+`parquet.S3ObjectStore`.
+
+## Start and stop
+
+```bash
+tests/release-gate/run.sh up
+tests/release-gate/run.sh health
+tests/release-gate/run.sh down
+```
+
+The bootstrap service uploads every file under `fixtures/` to the configured
+bucket. It does not invent metadata or silently create a fake table.
+
+## Run the journey
+
+`acceptance.sh` requires the deployment-specific `CREATE EXTERNAL TABLE` DDL
+and explicit checks for failure classification and cancellation. For example:
+
+```bash
+EXTERNAL_TABLE_DDL='CREATE EXTERNAL TABLE lake_orders ...' \
+FAILURE_CHECK_SQL='SELECT lake_test_invalid_credentials();' \
+CANCELLATION_CHECK_CMD='./cancel-long-query.sh' \
+tests/release-gate/run.sh e2e
+```
+
+All other SQL statements can be overridden with the variables documented in
+`acceptance.sh`. Every stage is fail-fast; a missing stage is an error rather
+than a skipped check.

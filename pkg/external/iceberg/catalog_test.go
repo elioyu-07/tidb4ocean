@@ -11,9 +11,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/stretchr/testify/require"
 )
@@ -125,6 +127,36 @@ func TestProviderPrunesManifestTasksBeforeReader(t *testing.T) {
 	require.Equal(t, "sql-filter", metrics.Residual)
 }
 
+func TestProviderUsesProductionParquetDecoder(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := icebergFixtureStore{data: data}
+	provider := &Provider{
+		Namespace: "analytics", Table: "orders", Store: store,
+		Decoder: externalparquet.ArrowDecoder{Store: store, BatchSize: 64},
+		Catalog: fakeCatalog{metadata: TableMetadata{
+			CurrentSchemaID: 0,
+			Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+			CurrentSnapshot: 7,
+			Snapshots:       []Snapshot{{SnapshotID: 7, ManifestList: "manifest-list-7"}},
+			ManifestLists:   map[int64]string{7: "manifest-list-7"},
+		}},
+		Manifests: JSONManifestLoader{Load: func(_ context.Context, path string) ([]string, error) {
+			if path == "manifest-list-7" {
+				return []string{"manifest-a"}, nil
+			}
+			return []string{"test.parquet"}, nil
+		}},
+	}
+	result, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	require.NoError(t, result.Open(context.Background()))
+	batch, err := result.Next(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, batch.Rows)
+	require.NoError(t, result.Close())
+}
+
 func TestRESTCatalogClassifiesFailures(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
@@ -157,4 +189,14 @@ type fakeCatalog struct{ metadata TableMetadata }
 
 func (f fakeCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
 	return f.metadata, nil
+}
+
+type icebergFixtureStore struct{ data []byte }
+
+func (s icebergFixtureStore) Size(context.Context, string) (int64, error) {
+	return int64(len(s.data)), nil
+}
+
+func (s icebergFixtureStore) ReadRange(_ context.Context, _ string, offset, length int64) ([]byte, error) {
+	return s.data[offset : offset+length], nil
 }
