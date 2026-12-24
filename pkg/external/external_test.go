@@ -100,3 +100,13 @@ func TestResolveSchemaThroughIdentityProvider(t *testing.T) {
 	require.Len(t, columns, 1)
 	require.Equal(t, "id", columns[0].Name.O)
 }
+
+func TestConnectorExplainDisplayName(t *testing.T) {
+	external.RegisterConnectorDisplayName("ICEBERG-REST", "Iceberg")
+	t.Cleanup(func() { external.UnregisterConnectorDisplayName("iceberg-rest") })
+
+	require.Equal(t, "Iceberg", external.ExplainSourceName("iceberg-rest"))
+	require.Equal(t, "IcebergTableFullScan", external.ExplainExternalTableFullScanName("iceberg-rest"))
+	require.Equal(t, "External", external.ExplainSourceName("unknown-provider"))
+	require.Equal(t, "ExternalTableFullScan", external.ExplainExternalTableFullScanName("unknown-provider"))
+}

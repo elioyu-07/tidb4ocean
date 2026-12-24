@@ -96,9 +96,10 @@ type SchemaProvider interface {
 	Schema(context.Context, ExternalIdentity) ([]*model.ColumnInfo, error)
 }
 
-var providers sync.Map          // map[int64]TableProvider
-var identityProviders sync.Map  // map[string]TableProvider
-var connectorFactories sync.Map // map[string]ConnectorFactory
+var providers sync.Map             // map[int64]TableProvider
+var identityProviders sync.Map     // map[string]TableProvider
+var connectorFactories sync.Map    // map[string]ConnectorFactory
+var connectorExplainNames sync.Map // map[string]string
 
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
@@ -280,9 +281,47 @@ func RegisterConnector(name string, factory ConnectorFactory) {
 	connectorFactories.Store(strings.ToLower(strings.TrimSpace(name)), factory)
 }
 
-// UnregisterConnector removes a server-side connector factory.
+// UnregisterConnector removes a server-side connector factory and its
+// Explain display-name registration.
 func UnregisterConnector(name string) {
-	connectorFactories.Delete(strings.ToLower(strings.TrimSpace(name)))
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	connectorFactories.Delete(normalized)
+	connectorExplainNames.Delete(normalized)
+}
+
+// RegisterConnectorDisplayName installs the stable source-family name used by
+// Explain for one connector. The connector implementation name (for example,
+// iceberg-rest) is deliberately kept separate from this user-facing name.
+func RegisterConnectorDisplayName(name, displayName string) {
+	normalized := strings.ToLower(strings.TrimSpace(name))
+	displayName = strings.TrimSpace(displayName)
+	if normalized == "" || displayName == "" {
+		return
+	}
+	connectorExplainNames.Store(normalized, displayName)
+}
+
+// UnregisterConnectorDisplayName removes one connector's Explain display name.
+func UnregisterConnectorDisplayName(name string) {
+	connectorExplainNames.Delete(strings.ToLower(strings.TrimSpace(name)))
+}
+
+// ExplainSourceName resolves a connector implementation name to its stable
+// user-facing source family. Unknown connectors intentionally use a generic
+// label rather than exposing an implementation-specific identifier.
+func ExplainSourceName(connector string) string {
+	if value, ok := connectorExplainNames.Load(strings.ToLower(strings.TrimSpace(connector))); ok {
+		if displayName, valid := value.(string); valid && displayName != "" {
+			return displayName
+		}
+	}
+	return "External"
+}
+
+// ExplainExternalTableFullScanName returns the Explain-only display name for
+// an external table full scan. Internal plan types remain TableFullScan.
+func ExplainExternalTableFullScanName(connector string) string {
+	return ExplainSourceName(connector) + "TableFullScan"
 }
 
 // RegisterIdentityProvider installs a provider before SQL registration, so

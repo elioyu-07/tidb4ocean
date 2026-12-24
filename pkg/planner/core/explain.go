@@ -159,10 +159,14 @@ func (p *PhysicalIndexScan) isFullScan() bool {
 // ExplainID overrides the ExplainID in order to match different range.
 func (p *PhysicalTableScan) ExplainID() fmt.Stringer {
 	return stringutil.MemoizeStr(func() string {
-		if p.SCtx() != nil && p.SCtx().GetSessionVars().StmtCtx.IgnoreExplainIDSuffix {
-			return p.TP()
+		name := p.TP()
+		if p.Table != nil && p.Table.IsExternal && p.isFullScan() {
+			name = lakeexternal.ExplainExternalTableFullScanName(p.Table.ExternalConnector)
 		}
-		return p.TP() + "_" + strconv.Itoa(p.ID())
+		if p.SCtx() != nil && p.SCtx().GetSessionVars().StmtCtx.IgnoreExplainIDSuffix {
+			return name
+		}
+		return name + "_" + strconv.Itoa(p.ID())
 	})
 }
 
