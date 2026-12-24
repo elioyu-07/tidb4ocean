@@ -156,6 +156,12 @@ func TestCatalogStatementResolverAdapterFailsClosedOnProviderError(t *testing.T)
 	require.ErrorIs(t, err, ErrCatalogUnavailable)
 }
 
+func TestParseNamespaceAcceptsReversibleCatalogKey(t *testing.T) {
+	segments, err := parseNamespace("9:analytics|5:sales")
+	require.NoError(t, err)
+	require.Equal(t, []string{"analytics", "sales"}, segments)
+}
+
 type fakeCatalogProvider struct{ metadata TableMetadata }
 
 func (f fakeCatalogProvider) LoadTablePath(context.Context, []string, string) (TableMetadata, error) {

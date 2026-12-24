@@ -89,6 +89,14 @@ External Object Context。
 **目标：** 把远程 namespace/table/schema 映射成 TiDB logical database/table view，
 使用稳定 Virtual Object ID，不复制成永久本地 DDL 对象。
 
+**当前进度：** 已增加 `MaterializeExternalTable` seam：从已授权的
+`ResolvedExternalTable`、statement-level pinned metadata 和 Iceberg field-ID
+columns 构造只读 `TableInfo` view，保留 stable Virtual Object ID、Catalog
+identity、reversible namespace key 和 immutable `ExternalObjectContext`；空 schema、
+重复 field ID/name、非法列定义均 fail-closed。Iceberg adapter 同时接受该 reversible
+namespace key，后续可直接复用同一 resolver。InfoSchema 动态注册和 logical/physical
+plan 注入仍待完成。
+
 **验收：** namespace 多级路径无碰撞；schema 使用 Iceberg field ID；unsupported
 type fail-closed；SHOW/DESCRIBE 与 resolver 使用同一 metadata/cache/权限结果。
 

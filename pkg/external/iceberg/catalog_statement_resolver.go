@@ -110,6 +110,9 @@ func parseNamespace(value string) ([]string, error) {
 	if value == "" {
 		return nil, fmt.Errorf("%w: namespace is empty", external.ErrInvalidCatalogReference)
 	}
+	if decoded, err := external.DecodeNamespaceKey(value); err == nil {
+		return decoded, nil
+	}
 	segments := strings.Split(value, ".")
 	for _, segment := range segments {
 		if segment == "" {
