@@ -95,7 +95,10 @@ columns 构造只读 `TableInfo` view，保留 stable Virtual Object ID、Catalo
 identity、reversible namespace key 和 immutable `ExternalObjectContext`；空 schema、
 重复 field ID/name、非法列定义均 fail-closed。Iceberg adapter 已提供
 `ResolveAndMaterializeCatalogTable`，schema 从同一 pinned metadata 记录生成，不再
-二次远端加载。InfoSchema 动态注册和 logical/physical plan 注入仍待完成。
+二次远端加载。session-local materialized view store 已接入 preprocessor 与
+logical DataSource：显式三段名在 resolver 成功后生成临时 TableInfo，并把
+ExternalObjectContext 传到 logical plan；未配置 resolver 仍 fail-closed。真正的
+集群级 InfoSchema materializer 和 distributed restore 仍待完成。
 
 **验收：** namespace 多级路径无碰撞；schema 使用 Iceberg field ID；unsupported
 type fail-closed；SHOW/DESCRIBE 与 resolver 使用同一 metadata/cache/权限结果。
