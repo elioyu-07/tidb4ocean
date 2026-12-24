@@ -4,6 +4,11 @@
 
 This document turns ADR-0002 into deep modules and explicit seams for the P0 Catalog-native Iceberg path. It is a design artifact, not an implementation plan disguised as a public API: the interfaces below define caller-visible contracts, while storage formats, HTTP clients, and schema-cache data structures remain inside their modules.
 
+The executable delivery ledger for this architecture is
+`docs/design/2026-12-24-catalog-native-delivery-checklist.md`. It maps the
+completed seams and remaining Catalog DDL, name-resolution, InfoSchema,
+migration, and release-gate slices back to the MVP Epic.
+
 ## Domain invariants
 
 1. An **External Catalog** is a local registration; a **Catalog** is the remote metadata authority. Remote namespaces and tables are discovered, not copied as permanent local DDL objects.

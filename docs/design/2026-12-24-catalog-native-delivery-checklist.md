@@ -1,0 +1,98 @@
+# Catalog-native Iceberg Feature Delivery Checklist
+
+本清单把 MVP Epic、ADR-0002 和已经完成的垂直分片收敛成可执行的研发账本。
+它不是新的产品范围；Issue #1 仍是产品真相，Issue/PR 必须引用本清单中对应的
+阶段和验收条件。
+
+## 已完成的基础切片
+
+| 阶段 | 结果 | 证据 |
+| --- | --- | --- |
+| Identity/context | Catalog Identity、可逆 namespace、稳定 Virtual Object ID、External Object Context | `pkg/external/catalog_context*.go` |
+| REST provider | REST prefix、多级 namespace、分页、metadata/snapshot/manifest 读取 | `pkg/external/iceberg/catalog_provider_test.go` |
+| Pinned execution | Provider → pinned reader → executor hand-off，禁止 snapshot drift | `pkg/external/iceberg/pinned_reader_test.go` |
+| Planner hook | Statement-start resolver hook，错误向上返回，不生成 unpinned plan | `pkg/external/catalog_plan_hook.go`、planner tests |
+| REST resolver adapter | Catalog-qualified identity → REST metadata → pinned context | `pkg/external/iceberg/catalog_statement_resolver*.go` |
+| Metadata freshness | 5 分钟 TTL、refresh/invalidate、失败刷新 fail-closed | `pkg/external/iceberg/catalog_metadata_cache*.go` |
+| Worker safety | Catalog name、Usage/External Select 二次校验、缺少授权拒绝 | `pkg/external/catalog_authorization_context.go` |
+| Registry seam | CatalogStore、PersistentCatalogRegistry、SQLCatalogStore、版本冲突 | `pkg/external/catalog_store*.go` |
+
+以上切片已在 `f12f81f` 固化；研发宪法与流程在 `dadf1f2` 固化。
+
+## 下一组必须完成的实现切片
+
+### C1. TiDB system-table Catalog backend
+
+**目标：** 用真实 system table/受限 SQL 执行器实现 `CatalogRowBackend`，替换只用于
+测试的 memory backend。
+
+**范围：** 表结构/迁移、事务边界、唯一 name、稳定 UUID、owner/version、credential
+reference、分类错误；DROP 只删除本地行并失效本地 cache。
+
+**验收：** 重启后 descriptor 可加载；并发 create/update 有唯一性和版本冲突；任何
+查询结果、日志和行数据都不含 raw secret；远端 REST Catalog 不收到 drop 请求。
+
+### C2. Catalog DDL control plane
+
+**目标：** 增加 `CREATE/ALTER/DROP EXTERNAL CATALOG` AST、parser、executor 和
+权限检查。
+
+**范围：** 只管理本地 descriptor；连接性验证可单独作为显式管理操作；不得在 DDL
+中写 endpoint/warehouse/secret 明文。
+
+**验收：** parser restore round-trip；重复/未知/无权限/版本冲突有稳定错误；DROP
+后本地 resolver 失败而远端表保持不变。
+
+### C3. Session Catalog and name resolution
+
+**目标：** 增加 `SET CATALOG`，实现显式 `catalog.namespace.table` 优先级和
+session default；没有 Catalog 时保留 native 两段名语义。
+
+**验收：** 显式 Catalog 覆盖 session default；未知 Catalog/namespace/table、无
+Catalog Usage、native 两段名均产生正确分类；同一 statement 只解析一次并固定
+External Object Context。
+
+### C4. Dynamic InfoSchema materializer
+
+**目标：** 把远程 namespace/table/schema 映射成 TiDB logical database/table view，
+使用稳定 Virtual Object ID，不复制成永久本地 DDL 对象。
+
+**验收：** namespace 多级路径无碰撞；schema 使用 Iceberg field ID；unsupported
+type fail-closed；SHOW/DESCRIBE 与 resolver 使用同一 metadata/cache/权限结果。
+
+### C5. Distributed restore and observability integration
+
+**目标：** 将真实 session/worker 权限、schema fingerprint、snapshot、Catalog
+identity 接入 plan serialization、EXPLAIN 和 runtime metrics。
+
+**验收：** worker 拒绝身份/权限/schema/snapshot mismatch；EXPLAIN 不输出 secret；
+metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态。
+
+### C6. Legacy surface migration
+
+**目标：** 在 Catalog-native SQL 完整可用后，移除 Iceberg 的 per-table
+`CREATE EXTERNAL TABLE` 公共主路径；非 Iceberg raw-file 兼容若保留，必须单独定义。
+
+**验收：** 文档、parser、SHOW、release gate、错误提示和测试不再把旧路径当主路径；
+明确 upgrade/rollback 策略，不破坏 Lake Capability disabled 的 native 行为。
+
+### C7. Real-environment release gate
+
+**目标：** 用真实 TiDB、Iceberg REST Catalog、S3-compatible storage、Parquet 和
+Native Table 跑完整用户旅程。
+
+**验收：** Catalog 注册/发现、projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN、
+snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results、Lake/Native
+实例隔离全部通过。Mock/fixture 不能替代该 gate。
+
+## Issue/PR 追溯要求
+
+每个 C 阶段必须作为一个独立 Issue 或有明确子 Issue 的任务，至少写入：
+
+- `Parent: #1`（或更具体的上级 Issue）；
+- 对应 C 阶段、ADR-0002 条款和 MVP 用户故事；
+- in/out scope、acceptance、dependencies、risk、evidence；
+- 兼容性和回滚策略；
+- review context、commit 和 CI 结果。
+
+当前代码提交解决的是基础 seam，不代表 C1–C7 已完成，也不代表 release-ready。
