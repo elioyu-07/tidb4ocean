@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -35,7 +37,7 @@ func (s S3ObjectStore) Size(ctx context.Context, key string) (int64, error) {
 		return 0, fmt.Errorf("S3 object store is not configured")
 	}
 	result, err := s.Client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(s.Bucket), Key: aws.String(key),
+		Bucket: aws.String(s.Bucket), Key: aws.String(s.objectKey(key)),
 	})
 	if err != nil {
 		return 0, err
@@ -58,7 +60,7 @@ func (s S3ObjectStore) ReadRange(ctx context.Context, key string, offset, length
 	}
 	rangeValue := fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
 	result, err := s.Client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.Bucket), Key: aws.String(key), Range: aws.String(rangeValue),
+		Bucket: aws.String(s.Bucket), Key: aws.String(s.objectKey(key)), Range: aws.String(rangeValue),
 	})
 	if err != nil {
 		return nil, err
@@ -75,6 +77,17 @@ func (s S3ObjectStore) ReadRange(ctx context.Context, key string, offset, length
 		return nil, fmt.Errorf("S3 object %q returned %d bytes for a %d-byte range", key, len(data), length)
 	}
 	return data, nil
+}
+
+func (s S3ObjectStore) objectKey(key string) string {
+	parsed, err := url.Parse(key)
+	if err != nil || parsed.Scheme == "" {
+		return key
+	}
+	if parsed.Scheme == "s3" && (parsed.Host == "" || parsed.Host == s.Bucket) {
+		return strings.TrimPrefix(parsed.Path, "/")
+	}
+	return key
 }
 
 var _ ObjectStore = S3ObjectStore{}

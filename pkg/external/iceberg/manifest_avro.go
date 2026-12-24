@@ -1,0 +1,149 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package iceberg
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/hamba/avro/v2/ocf"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
+)
+
+// AvroManifestLoader is the production ManifestLoader for Iceberg OCF files.
+// It keeps Avro decoding and URI-to-object-key translation behind the existing
+// ManifestLoader seam used by Provider.
+type AvroManifestLoader struct {
+	Store externalparquet.ObjectStore
+}
+
+func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifestList string) ([]ScanTask, error) {
+	if l.Store == nil {
+		return nil, errors.New("Iceberg Avro manifest loader requires an object store")
+	}
+	listData, err := readManifestObject(ctx, l.Store, manifestList)
+	if err != nil {
+		return nil, err
+	}
+	listRecords, err := decodeManifestOCF(listData)
+	if err != nil {
+		return nil, fmt.Errorf("decode Iceberg manifest list: %w", err)
+	}
+	tasks := make([]ScanTask, 0, len(listRecords))
+	for _, listRecord := range listRecords {
+		content, err := optionalInt(listRecord["content"])
+		if err != nil {
+			return nil, fmt.Errorf("manifest-list content: %w", err)
+		}
+		if content != 0 { // v2+ delete manifests are not data scan inputs.
+			continue
+		}
+		manifestPath, ok := listRecord["manifest_path"].(string)
+		if !ok || manifestPath == "" {
+			return nil, errors.New("manifest-list record has no manifest_path")
+		}
+		manifestData, err := readManifestObject(ctx, l.Store, manifestPath)
+		if err != nil {
+			return nil, err
+		}
+		manifestRecords, err := decodeManifestOCF(manifestData)
+		if err != nil {
+			return nil, fmt.Errorf("decode Iceberg manifest %s: %w", manifestPath, err)
+		}
+		files := make([]string, 0, len(manifestRecords))
+		for _, entry := range manifestRecords {
+			status, err := optionalInt(entry["status"])
+			if err != nil {
+				return nil, fmt.Errorf("manifest %s status: %w", manifestPath, err)
+			}
+			if status == 2 { // DELETED entries are not live scan files.
+				continue
+			}
+			dataFile, ok := entry["data_file"].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("manifest %s has no data_file", manifestPath)
+			}
+			filePath, ok := dataFile["file_path"].(string)
+			if !ok || filePath == "" {
+				return nil, fmt.Errorf("manifest %s has no data_file.file_path", manifestPath)
+			}
+			files = append(files, filePath)
+		}
+		if len(files) > 0 {
+			tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifestPath, DataFiles: files})
+		}
+	}
+	return tasks, nil
+}
+
+func decodeManifestOCF(data []byte) ([]map[string]any, error) {
+	decoder, err := ocf.NewDecoder(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var records []map[string]any
+	for decoder.HasNext() {
+		var record map[string]any
+		if err := decoder.Decode(&record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	if err := decoder.Error(); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+func optionalInt(value any) (int, error) {
+	switch value := value.(type) {
+	case nil:
+		return 0, nil
+	case int:
+		return value, nil
+	case int32:
+		return int(value), nil
+	case int64:
+		return int(value), nil
+	case float64:
+		return int(value), nil
+	default:
+		return 0, fmt.Errorf("expected integer, got %T", value)
+	}
+}
+
+func readManifestObject(ctx context.Context, store externalparquet.ObjectStore, path string) ([]byte, error) {
+	key := manifestObjectKey(path)
+	size, err := store.Size(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	if size < 0 {
+		return nil, fmt.Errorf("invalid object size %d for %s", size, path)
+	}
+	data, err := store.ReadRange(ctx, key, 0, size)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != size {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return data, nil
+}
+
+func manifestObjectKey(path string) string {
+	parsed, err := url.Parse(path)
+	if err != nil || parsed.Scheme == "" {
+		return path
+	}
+	return strings.TrimPrefix(parsed.Path, "/")
+}

@@ -385,9 +385,30 @@ func setupExternalConnector() {
 		options.UsePathStyle = true
 	})
 	store := externalparquet.S3ObjectStore{Client: s3Client, Bucket: bucket}
+	catalogProfileName := os.Getenv("ICEBERG_CATALOG_PROFILE")
+	if catalogProfileName == "" {
+		catalogProfileName = "lake_catalog"
+	}
+	credentialProfileName := os.Getenv("ICEBERG_CREDENTIAL_PROFILE")
+	if credentialProfileName == "" {
+		credentialProfileName = "lake_s3"
+	}
+	if err := external.RegisterCatalogProfile(external.CatalogProfile{
+		Name: catalogProfileName, Endpoint: catalogURL,
+		Warehouse: "s3://" + bucket,
+	}); err != nil {
+		logutil.BgLogger().Warn("failed to register Iceberg Catalog profile", zap.Error(err))
+		return
+	}
+	if err := external.RegisterCredentialProfile(external.CredentialProfile{
+		Name: credentialProfileName, Secret: secretKey,
+	}); err != nil {
+		logutil.BgLogger().Warn("failed to register Iceberg credential profile", zap.Error(err))
+		return
+	}
 	external.SetLakeCapabilityEnabled(true)
 	external.RegisterConnector("iceberg", iceberg.NewConnectorFactoryWithReader(
-		&iceberg.RESTCatalog{BaseURL: catalogURL}, nil, store,
+		&iceberg.RESTCatalog{BaseURL: catalogURL}, iceberg.AvroManifestLoader{Store: store}, store,
 		externalparquet.ArrowDecoder{Store: store, Retries: 2}, 2,
 	))
 	logutil.BgLogger().Info("registered Iceberg external connector", zap.String("catalog_url", catalogURL), zap.String("bucket", bucket))
