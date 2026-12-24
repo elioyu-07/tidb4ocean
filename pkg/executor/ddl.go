@@ -110,6 +110,10 @@ func (e *DDLExec) Next(ctx context.Context, _ *chunk.Chunk) (err error) {
 		}
 	case *ast.CreateExternalCatalogStmt:
 		return e.executeCreateExternalCatalog(s)
+	case *ast.AlterExternalCatalogStmt:
+		return e.executeAlterExternalCatalog(s)
+	case *ast.DropExternalCatalogStmt:
+		return e.executeDropExternalCatalog(s)
 	case *ast.DropTableStmt:
 		if s.IsView {
 			break
@@ -331,6 +335,60 @@ func (e *DDLExec) executeCreateExternalCatalog(s *ast.CreateExternalCatalogStmt)
 	}
 	descriptor.Owner = options["owner"]
 	return mutator.Create(context.Background(), descriptor)
+}
+
+func (e *DDLExec) executeAlterExternalCatalog(s *ast.AlterExternalCatalogStmt) error {
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	descriptor, err := registry.Get(context.Background(), s.CatalogName.O)
+	if err != nil {
+		return err
+	}
+	for key, value := range s.Options {
+		key = strings.ToLower(strings.TrimSpace(key))
+		if value == "" {
+			return fmt.Errorf("%w: %s cannot be empty", external.ErrInvalidCatalogDescriptor, key)
+		}
+		switch key {
+		case "provider":
+			descriptor.Provider = value
+		case "credential_profile":
+			descriptor.CredentialProfile = value
+		case "owner":
+			descriptor.Owner = value
+		case "endpoint", "warehouse", "secret", "access_key", "secret_key", "token":
+			return fmt.Errorf("%w: %s must remain server-side", external.ErrInvalidCatalogDescriptor, key)
+		default:
+			return fmt.Errorf("%w: unsupported option %s", external.ErrInvalidCatalogDescriptor, key)
+		}
+	}
+	if descriptor.Provider == "" || descriptor.CredentialProfile == "" {
+		return fmt.Errorf("%w: provider and credential_profile are required", external.ErrInvalidCatalogDescriptor)
+	}
+	return mutator.Update(context.Background(), descriptor)
+}
+
+func (e *DDLExec) executeDropExternalCatalog(s *ast.DropExternalCatalogStmt) error {
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	mutator, ok := registry.(external.CatalogMutationRegistry)
+	if !ok {
+		return fmt.Errorf("%w: registry is read-only", external.ErrCatalogResolverNotReady)
+	}
+	err = mutator.Drop(context.Background(), s.CatalogName.O)
+	if stderrors.Is(err, external.ErrCatalogNotFound) && s.IfExists {
+		e.Ctx().GetSessionVars().StmtCtx.AppendNote(err)
+		return nil
+	}
+	return err
 }
 
 func (e *DDLExec) createSessionTemporaryTable(s *ast.CreateTableStmt) error {

@@ -35,6 +35,8 @@ var (
 	_ DDLNode = &AlterResourceGroupStmt{}
 	_ DDLNode = &CreateDatabaseStmt{}
 	_ DDLNode = &CreateExternalCatalogStmt{}
+	_ DDLNode = &AlterExternalCatalogStmt{}
+	_ DDLNode = &DropExternalCatalogStmt{}
 	_ DDLNode = &CreateIndexStmt{}
 	_ DDLNode = &CreateTableStmt{}
 	_ DDLNode = &CreateViewStmt{}
@@ -102,6 +104,68 @@ func (n *CreateExternalCatalogStmt) Accept(v Visitor) (Node, bool) {
 	newNode, skipChildren := v.Enter(n)
 	if skipChildren {
 		return v.Leave(newNode)
+	}
+	return v.Leave(newNode)
+}
+
+// AlterExternalCatalogStmt changes local, secret-free Catalog descriptor
+// references. Remote Catalog state is never mutated by this statement.
+type AlterExternalCatalogStmt struct {
+	ddlNode
+	CatalogName model.CIStr
+	Options     map[string]string
+}
+
+func (n *AlterExternalCatalogStmt) Restore(ctx *format.RestoreCtx) error {
+	ctx.WriteKeyWord("ALTER EXTERNAL CATALOG ")
+	ctx.WriteName(n.CatalogName.O)
+	ctx.WriteKeyWord(" SET (")
+	keys := make([]string, 0, len(n.Options))
+	for key := range n.Options {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for i, key := range keys {
+		if i > 0 {
+			ctx.WritePlain(", ")
+		}
+		ctx.WriteName(key)
+		ctx.WritePlain(" = ")
+		ctx.WriteString(n.Options[key])
+	}
+	ctx.WritePlain(")")
+	return nil
+}
+
+func (n *AlterExternalCatalogStmt) Accept(v Visitor) (Node, bool) {
+	newNode, skipChildren := v.Enter(n)
+	if skipChildren {
+		return v.Leave(newNode)
+	}
+	return v.Leave(newNode)
+}
+
+// DropExternalCatalogStmt drops only the local Catalog descriptor and cache.
+type DropExternalCatalogStmt struct {
+	ddlNode
+	IfExists    bool
+	CatalogName model.CIStr
+}
+
+func (n *DropExternalCatalogStmt) Restore(ctx *format.RestoreCtx) error {
+	ctx.WriteKeyWord("DROP EXTERNAL CATALOG ")
+	if n.IfExists {
+		ctx.WriteKeyWord("IF EXISTS ")
+	}
+	ctx.WriteName(n.CatalogName.O)
+	return nil
+}
+
+func (n *DropExternalCatalogStmt) Accept(v Visitor) (Node, bool) {
+	newNode, skipChildren := v.Enter(n)
+	if skipChildren {
+		return v.Leave(newNode)
+
 	}
 	return v.Leave(newNode)
 }

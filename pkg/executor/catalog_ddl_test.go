@@ -28,4 +28,8 @@ func TestCreateExternalCatalogDDLStoresSecretFreeDescriptor(t *testing.T) {
 
 	tk.MustExec("CREATE EXTERNAL CATALOG IF NOT EXISTS lake WITH (provider='iceberg-rest', credential_profile='cred-lake')")
 	tk.MustQuery("SELECT COUNT(*) FROM mysql.tidb_external_catalog").Check(testkit.Rows("1"))
+	tk.MustExec("ALTER EXTERNAL CATALOG lake SET (owner='bob')")
+	tk.MustQuery("SELECT owner, version FROM mysql.tidb_external_catalog WHERE name='lake'").Check(testkit.Rows("bob 2"))
+	tk.MustExec("DROP EXTERNAL CATALOG IF EXISTS lake")
+	tk.MustQuery("SELECT COUNT(*) FROM mysql.tidb_external_catalog").Check(testkit.Rows("0"))
 }

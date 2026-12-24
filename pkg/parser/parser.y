@@ -987,6 +987,7 @@ import (
 	CreateRoleStmt             "CREATE Role statement"
 	CreateDatabaseStmt         "Create Database Statement"
 	CreateExternalStmt         "CREATE EXTERNAL statement"
+	AlterExternalCatalogStmt   "ALTER EXTERNAL CATALOG statement"
 	CreateIndexStmt            "CREATE INDEX statement"
 	CreateBindingStmt          "CREATE BINDING statement"
 	CreatePolicyStmt           "CREATE PLACEMENT POLICY statement"
@@ -997,6 +998,7 @@ import (
 	CreateStatisticsStmt       "CREATE STATISTICS statement"
 	DoStmt                     "Do statement"
 	DropDatabaseStmt           "DROP DATABASE statement"
+	DropExternalCatalogStmt    "DROP EXTERNAL CATALOG statement"
 	DropIndexStmt              "DROP INDEX statement"
 	DropProcedureStmt          "DROP PROCEDURE statement"
 	DropQueryWatchStmt         "DROP QUERY WATCH statement"
@@ -4634,6 +4636,15 @@ CreateExternalStmt:
 			IfNotExists: $5.(bool),
 			CatalogName: model.NewCIStr($6),
 			Options:     options,
+		}
+	}
+
+AlterExternalCatalogStmt:
+	"ALTER" "EXTERNAL" "CATALOG" Identifier "SET" '(' ExternalTableOptionList ')'
+	{
+		$$ = &ast.AlterExternalCatalogStmt{
+			CatalogName: model.NewCIStr($4),
+			Options:     $7.(map[string]string),
 		}
 	}
 
@@ -12450,6 +12461,7 @@ Statement:
 |	CancelDistributionJobStmt
 |	CreateDatabaseStmt
 |	CreateExternalStmt
+|	AlterExternalCatalogStmt
 |	CreateIndexStmt
 |	CreateTableStmt
 |	CreateViewStmt
@@ -12465,6 +12477,7 @@ Statement:
 |	DistributeTableStmt
 |	DoStmt
 |	DropDatabaseStmt
+|	DropExternalCatalogStmt
 |	DropIndexStmt
 |	DropTableStmt
 |	DropProcedureStmt
@@ -15604,6 +15617,15 @@ DropPolicyStmt:
 		$$ = &ast.DropPlacementPolicyStmt{
 			IfExists:   $4.(bool),
 			PolicyName: model.NewCIStr($5),
+		}
+	}
+
+DropExternalCatalogStmt:
+	"DROP" "EXTERNAL" "CATALOG" IfExists Identifier
+	{
+		$$ = &ast.DropExternalCatalogStmt{
+			IfExists:    $4.(bool),
+			CatalogName: model.NewCIStr($5),
 		}
 	}
 

@@ -76,6 +76,24 @@ func TestCreateExternalCatalogSyntax(t *testing.T) {
 	require.Empty(t, catalog.Options)
 }
 
+func TestAlterAndDropExternalCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("ALTER EXTERNAL CATALOG lake SET (owner='bob')", "", "")
+	require.NoError(t, err)
+	alter := stmt.(*ast.AlterExternalCatalogStmt)
+	require.Equal(t, "lake", alter.CatalogName.O)
+	require.Equal(t, map[string]string{"owner": "bob"}, alter.Options)
+	var restored strings.Builder
+	require.NoError(t, stmt.Restore(NewRestoreCtx(DefaultRestoreFlags, &restored)))
+	require.Equal(t, "ALTER EXTERNAL CATALOG `lake` SET (`owner` = 'bob')", restored.String())
+
+	stmt, err = p.ParseOneStmt("DROP EXTERNAL CATALOG IF EXISTS lake", "", "")
+	require.NoError(t, err)
+	drop := stmt.(*ast.DropExternalCatalogStmt)
+	require.True(t, drop.IfExists)
+	require.Equal(t, "lake", drop.CatalogName.O)
+}
+
 func TestMaxParenthesesDepth(t *testing.T) {
 	p := parser.New()
 	nestedExpr := func(depth int) string {
