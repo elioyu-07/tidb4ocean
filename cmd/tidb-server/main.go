@@ -26,6 +26,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/opentracing/opentracing-go"
 	"github.com/pingcap/errors"
 	"github.com/pingcap/failpoint"
@@ -39,6 +42,9 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/mppcoordmanager"
 	"github.com/pingcap/tidb/pkg/extension"
 	_ "github.com/pingcap/tidb/pkg/extension/_import"
+	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/external/iceberg"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
 	"github.com/pingcap/tidb/pkg/keyspace"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/metrics"
@@ -289,6 +295,7 @@ func main() {
 	setupLog()
 	memory.InitMemoryHook()
 	setupExtensions()
+	setupExternalConnector()
 	setupStmtSummary()
 
 	err = cpuprofile.StartCPUProfiler()
@@ -336,6 +343,54 @@ func main() {
 	terror.MustNil(svr.Run(dom))
 	<-exited
 	syncLog()
+}
+
+// setupExternalConnector wires the server-side Iceberg factory when the Lake
+// capability is explicitly enabled. Endpoints and credentials stay in the
+// process environment/configuration; SQL stores only profile references.
+func setupExternalConnector() {
+	if strings.ToLower(strings.TrimSpace(os.Getenv("TIDB_LAKE_CAPABILITY"))) != "true" {
+		return
+	}
+	catalogURL := strings.TrimRight(strings.TrimSpace(os.Getenv("ICEBERG_CATALOG_URL")), "/")
+	endpoint := strings.TrimSpace(os.Getenv("S3_ENDPOINT"))
+	bucket := strings.TrimSpace(os.Getenv("S3_BUCKET"))
+	if catalogURL == "" || endpoint == "" || bucket == "" {
+		logutil.BgLogger().Warn("Lake capability requested but connector configuration is incomplete",
+			zap.String("catalog_url_set", strconv.FormatBool(catalogURL != "")),
+			zap.String("s3_endpoint_set", strconv.FormatBool(endpoint != "")),
+			zap.String("s3_bucket_set", strconv.FormatBool(bucket != "")))
+		return
+	}
+	ctx := context.Background()
+	region := os.Getenv("AWS_REGION")
+	if region == "" {
+		region = "us-east-1"
+	}
+	accessKey := os.Getenv("S3_ACCESS_KEY")
+	secretKey := os.Getenv("S3_SECRET_KEY")
+	loadOptions := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(region)}
+	if accessKey != "" || secretKey != "" {
+		loadOptions = append(loadOptions, awsconfig.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(accessKey, secretKey, "")))
+	}
+	awsCfg, err := awsconfig.LoadDefaultConfig(ctx, loadOptions...)
+	if err != nil {
+		logutil.BgLogger().Warn("failed to load S3 connector configuration", zap.Error(err))
+		return
+	}
+	s3Client := s3.NewFromConfig(awsCfg, func(options *s3.Options) {
+		endpointValue := endpoint
+		options.BaseEndpoint = &endpointValue
+		options.UsePathStyle = true
+	})
+	store := externalparquet.S3ObjectStore{Client: s3Client, Bucket: bucket}
+	external.SetLakeCapabilityEnabled(true)
+	external.RegisterConnector("iceberg", iceberg.NewConnectorFactoryWithReader(
+		&iceberg.RESTCatalog{BaseURL: catalogURL}, nil, store,
+		externalparquet.ArrowDecoder{Store: store, Retries: 2}, 2,
+	))
+	logutil.BgLogger().Info("registered Iceberg external connector", zap.String("catalog_url", catalogURL), zap.String("bucket", bucket))
 }
 
 func syncLog() {
