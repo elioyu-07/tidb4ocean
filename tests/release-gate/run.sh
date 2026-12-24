@@ -33,9 +33,35 @@ wait_for_mysql() {
   return 1
 }
 
+wait_for_http() {
+  local url=$1
+  local deadline=$((SECONDS + ${RELEASE_GATE_TIMEOUT_SECONDS:-180}))
+  while (( SECONDS < deadline )); do
+    if curl --fail --silent "$url" >/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "HTTP endpoint ${url} did not become ready" >&2
+  return 1
+}
+
+bootstrap_minio() {
+  if ! command -v mc >/dev/null 2>&1; then
+    echo "mc is required on the host to upload release fixtures" >&2
+    return 1
+  fi
+  local endpoint="http://127.0.0.1:${MINIO_PORT:-9000}"
+  mc alias set "$PROJECT_NAME" "$endpoint" "${S3_ACCESS_KEY:-minioadmin}" "${S3_SECRET_KEY:-minioadmin}" >/dev/null
+  mc mb --ignore-existing "$PROJECT_NAME/${S3_BUCKET:-warehouse}" >/dev/null
+  if find "${ROOT_DIR}/fixtures" -type f -print -quit 2>/dev/null | grep -q .; then
+    mc cp --recursive "${ROOT_DIR}/fixtures/" "$PROJECT_NAME/${S3_BUCKET:-warehouse}/"
+  fi
+}
+
 health() {
   compose ps
-  curl --fail --silent "http://127.0.0.1:${MINIO_PORT:-9000}/minio/health/live" >/dev/null
+  wait_for_http "http://127.0.0.1:${MINIO_PORT:-9000}/minio/health/live"
   curl --fail --silent "http://127.0.0.1:${ICEBERG_REST_PORT:-8181}/v1/config" >/dev/null
   wait_for_mysql "${LAKE_TIDB_PORT:-4000}"
   wait_for_mysql "${NATIVE_TIDB_PORT:-4001}"
@@ -53,7 +79,10 @@ e2e() {
 
 case "${1:-}" in
   up)
-    compose up -d minio minio-bootstrap iceberg-rest lake-tidb native-tidb
+    compose up -d minio
+    wait_for_http "http://127.0.0.1:${MINIO_PORT:-9000}/minio/health/live"
+    bootstrap_minio
+    compose up -d iceberg-rest lake-tidb native-tidb
     health
     ;;
   down)

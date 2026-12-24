@@ -7,6 +7,8 @@ tests.
 ## Prerequisites
 
 - Docker Engine and Docker Compose v2;
+- the MinIO client (`mc`) on the host (the default MinIO image is
+  `cgr.dev/chainguard/minio`, so fixture upload is host-side);
 - network access to the pinned MinIO, Iceberg REST Catalog, and TiDB images;
 - a release fixture containing a real Parquet object and its Iceberg metadata;
 - a TiDB image that includes the TiDB for Lake connector registration hook.
@@ -24,8 +26,11 @@ tests/release-gate/run.sh health
 tests/release-gate/run.sh down
 ```
 
-The bootstrap service uploads every file under `fixtures/` to the configured
-bucket. It does not invent metadata or silently create a fake table.
+`run.sh up` uploads every file under `fixtures/` to the configured bucket using
+the host's `mc` client. It does not invent metadata or silently create a fake
+table. The default MinIO image is `cgr.dev/chainguard/minio:latest`, which is
+reachable on this host; override `MINIO_IMAGE` if your mirror provides a
+pinned build.
 
 ## Run the journey
 

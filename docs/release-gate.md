@@ -41,7 +41,8 @@ is the path required by a real SQL client connecting to a running TiDB server.
 `tests/release-gate/docker-compose.yml` provisions the real-environment
 topology used by this gate:
 
-- MinIO as the S3-compatible object store;
+- MinIO (`cgr.dev/chainguard/minio` by default) as the S3-compatible object
+  store;
 - an Iceberg REST Catalog configured to use that store;
 - one Lake TiDB instance with the Lake capability enabled; and
 - one independent Native TiDB instance for the physical-isolation check.
