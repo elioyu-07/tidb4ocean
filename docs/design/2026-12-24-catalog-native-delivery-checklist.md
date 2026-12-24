@@ -143,6 +143,11 @@ metrics 报告 Catalog、snapshot、schema、文件/行/字节和 refresh 状态
 **目标：** 用真实 TiDB、Iceberg REST Catalog、S3-compatible storage、Parquet 和
 Native Table 跑完整用户旅程。
 
+**当前进度：** `run.sh e2e` 预检现要求 `EXTERNAL_CATALOG_DDL` 且必须包含
+`CREATE EXTERNAL CATALOG`，并验证 REST `/v1/config` 返回 defaults/overrides 后才
+进入 acceptance journey；这保证真实 gate 不会误跑 legacy per-table 入口或未配置的
+Catalog。
+
 **验收：** Catalog 注册/发现、projection/filter/LIMIT/COUNT、hybrid JOIN、EXPLAIN、
 snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results、Lake/Native
 实例隔离全部通过。Mock/fixture 不能替代该 gate。

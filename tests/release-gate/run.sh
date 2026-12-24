@@ -70,6 +70,16 @@ health() {
 
 e2e() {
   health
+  if [[ -z "${EXTERNAL_CATALOG_DDL:-}" || "${EXTERNAL_CATALOG_DDL}" != *"CREATE EXTERNAL CATALOG"* ]]; then
+    echo 'C7 requires Catalog-native EXTERNAL_CATALOG_DDL (CREATE EXTERNAL CATALOG ...)' >&2
+    return 1
+  fi
+  local config
+  config=$(curl --fail --silent "http://127.0.0.1:${ICEBERG_REST_PORT:-8181}/v1/config")
+  if [[ "$config" != *'defaults'* && "$config" != *'overrides'* ]]; then
+    echo 'Iceberg REST Catalog config response is missing defaults/overrides' >&2
+    return 1
+  fi
   if [[ ! -x "${ROOT_DIR}/acceptance.sh" ]]; then
     echo "acceptance.sh is missing or not executable" >&2
     return 1
