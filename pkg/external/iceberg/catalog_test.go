@@ -157,6 +157,31 @@ func TestProviderUsesProductionParquetDecoder(t *testing.T) {
 	require.NoError(t, result.Close())
 }
 
+func TestProviderReloadsSnapshotForEachStatement(t *testing.T) {
+	catalog := &mutableCatalog{metadata: TableMetadata{
+		CurrentSchemaID: 0,
+		Schemas:         []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+		CurrentSnapshot: 7,
+		Snapshots:       []Snapshot{{SnapshotID: 7, ManifestList: "manifest-list-7"}},
+		ManifestLists:   map[int64]string{7: "manifest-list-7"},
+	}}
+	provider := &Provider{Catalog: catalog, Namespace: "analytics", Table: "orders", Manifests: JSONManifestLoader{
+		Load: func(_ context.Context, path string) ([]string, error) {
+			return []string{"file-" + path + ".parquet"}, nil
+		},
+	}}
+	first, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	require.Equal(t, int64(7), first.(*reader).SnapshotID())
+
+	catalog.metadata.CurrentSnapshot = 8
+	catalog.metadata.Snapshots = []Snapshot{{SnapshotID: 8, ManifestList: "manifest-list-8"}}
+	catalog.metadata.ManifestLists = map[int64]string{8: "manifest-list-8"}
+	second, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.NoError(t, err)
+	require.Equal(t, int64(8), second.(*reader).SnapshotID())
+}
+
 func TestRESTCatalogClassifiesFailures(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
@@ -189,6 +214,12 @@ type fakeCatalog struct{ metadata TableMetadata }
 
 func (f fakeCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
 	return f.metadata, nil
+}
+
+type mutableCatalog struct{ metadata TableMetadata }
+
+func (c *mutableCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {
+	return c.metadata, nil
 }
 
 type icebergFixtureStore struct{ data []byte }
