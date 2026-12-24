@@ -63,6 +63,35 @@ type CatalogRegistry interface {
 	Get(context.Context, string) (ExternalCatalogDescriptor, error)
 }
 
+// CatalogRegistryKey carries the process-local registry into session/plan
+// contexts without coupling parser/planner packages to a storage adapter.
+type CatalogRegistryKey struct{}
+
+func (CatalogRegistryKey) String() string { return "external.catalog_registry" }
+
+// SetCatalogRegistry installs a registry on a ValueStoreContext (for example a
+// TiDB session). The registry itself contains no remote secrets.
+func SetCatalogRegistry(ctx interface{ SetValue(fmt.Stringer, any) }, registry CatalogRegistry) {
+	if ctx != nil {
+		ctx.SetValue(CatalogRegistryKey{}, registry)
+	}
+}
+
+func CatalogRegistryFromContext(ctx interface{ Value(fmt.Stringer) any }) (CatalogRegistry, error) {
+	if ctx == nil {
+		return nil, nil
+	}
+	value := ctx.Value(CatalogRegistryKey{})
+	if value == nil {
+		return nil, nil
+	}
+	registry, ok := value.(CatalogRegistry)
+	if !ok {
+		return nil, fmt.Errorf("%w: invalid registry", ErrCatalogResolverNotReady)
+	}
+	return registry, nil
+}
+
 // MemoryCatalogRegistry is a deterministic registry adapter for the first
 // vertical slice and resolver tests. A system-table adapter will implement the
 // same CatalogRegistry seam.

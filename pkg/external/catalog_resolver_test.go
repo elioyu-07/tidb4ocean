@@ -7,6 +7,7 @@ package external
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -79,6 +80,15 @@ func TestMemoryCatalogRegistryRejectsDuplicateNamesAndInvalidDescriptors(t *test
 	require.ErrorIs(t, registry.Put(ExternalCatalogDescriptor{Name: "", UUID: "catalog-2", Provider: "iceberg-rest"}), ErrInvalidCatalogDescriptor)
 }
 
+func TestCatalogRegistryCanBeInjectedIntoValueContext(t *testing.T) {
+	registry := NewMemoryCatalogRegistry()
+	ctx := &registryValueContext{values: make(map[fmt.Stringer]any)}
+	SetCatalogRegistry(ctx, registry)
+	loaded, err := CatalogRegistryFromContext(ctx)
+	require.NoError(t, err)
+	require.Same(t, registry, loaded)
+}
+
 func TestResolvedExternalTableBuildsPinnedObjectContext(t *testing.T) {
 	registry := NewMemoryCatalogRegistry()
 	catalog := mustCatalogDescriptor(t, "lake", "catalog-1")
@@ -125,3 +135,9 @@ func mustCatalogDescriptor(t *testing.T, name, uuid string) ExternalCatalogDescr
 	require.NoError(t, err)
 	return descriptor
 }
+
+type registryValueContext struct{ values map[fmt.Stringer]any }
+
+func (c *registryValueContext) SetValue(key fmt.Stringer, value any) { c.values[key] = value }
+
+func (c *registryValueContext) Value(key fmt.Stringer) any { return c.values[key] }
