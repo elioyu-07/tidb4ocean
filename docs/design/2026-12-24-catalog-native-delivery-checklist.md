@@ -30,9 +30,9 @@
 reference、分类错误；DROP 只删除本地行并失效本地 cache。
 
 **当前进度：** 已加入 `mysql.tidb_external_catalog` bootstrap/migration DDL、
-`RestrictedSQLCatalogRowBackend` 和参数化 SQL 测试；仍需在真实 session/control
-plane 初始化路径中构造 `SQLCatalogStore`/`PersistentCatalogRegistry` 并补真实
-system-table integration gate。
+`RestrictedSQLCatalogRowBackend`、参数化 SQL 测试，并在每个 TiDB session 注入
+`SQLCatalogStore`/`PersistentCatalogRegistry` 构造链；仍需补真实 system-table
+integration gate 和将 CatalogResolver 绑定到实际 SQL name-resolution 流程。
 
 **验收：** 重启后 descriptor 可加载；并发 create/update 有唯一性和版本冲突；任何
 查询结果、日志和行数据都不含 raw secret；远端 REST Catalog 不收到 drop 请求。
