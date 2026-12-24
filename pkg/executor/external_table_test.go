@@ -7,6 +7,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,24 @@ type cancelReader struct {
 	started chan struct{}
 	closed  atomic.Bool
 }
+
+type failureProvider struct{ reader *failureReader }
+
+func (p failureProvider) NewReader(context.Context, *metamodel.TableInfo) (external.BatchReader, error) {
+	return p.reader, nil
+}
+
+type failureReader struct{ calls int }
+
+func (r *failureReader) Open(context.Context) error { return nil }
+func (r *failureReader) Next(context.Context) (external.ExternalBatch, error) {
+	if r.calls == 0 {
+		r.calls++
+		return external.ExternalBatch{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}, nil
+	}
+	return external.ExternalBatch{}, errors.New("external source failed")
+}
+func (r *failureReader) Close() error { return nil }
 
 func (r *cancelReader) Open(context.Context) error {
 	close(r.started)
@@ -170,5 +189,30 @@ func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
 	cancel()
 	require.ErrorIs(t, <-errCh, context.Canceled)
 	require.True(t, reader.closed.Load())
+	require.NoError(t, rs.Close())
+}
+
+func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-failure"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-failure", Secret: "secret"}))
+	tk.MustExec("use test")
+	tk.MustExec("CREATE EXTERNAL TABLE failure_orders (id INT) WITH (connector='mock', catalog_profile='catalog-failure', namespace='analytics', table='failure_orders', credential_profile='credential-failure')")
+	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
+		context.Background(), model.NewCIStr("test"), model.NewCIStr("failure_orders"),
+	)
+	require.NoError(t, err)
+	external.RegisterProvider(tableInfo.Meta().ID, failureProvider{reader: &failureReader{}})
+	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
+
+	rs, err := tk.Exec("SELECT id FROM failure_orders")
+	require.NoError(t, err)
+	ctx := context.Background()
+	req := rs.NewChunk(nil)
+	require.EqualError(t, rs.Next(ctx, req), "external source failed")
+	require.Equal(t, 1, req.NumRows())
 	require.NoError(t, rs.Close())
 }
