@@ -99,6 +99,12 @@ type PushdownTableProvider interface {
 	NewReaderWithPushdown(context.Context, ExternalObjectContext, NegotiatedPushdown) (BatchReader, error)
 }
 
+// ParallelPushdownScanPlanProvider preserves bounded split execution while
+// applying the negotiated request to each connector-owned split reader.
+type ParallelPushdownScanPlanProvider interface {
+	PlanParallelScanWithPushdown(context.Context, ExternalObjectContext, NegotiatedPushdown) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error)
+}
+
 // ScanSplit aliases the connector-neutral split contract for executor callers.
 type ScanSplit = externalscan.ScanSplit
 
@@ -536,10 +542,6 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 	if err != nil {
 		return nil, NegotiatedPushdown{}, err
 	}
-	pushdownProvider, ok := provider.(PushdownTableProvider)
-	if !ok {
-		return nil, NegotiatedPushdown{}, fmt.Errorf("%w: connector %s", ErrPushdownProviderNotSupported, tableInfo.ExternalConnector)
-	}
 	capabilities := CapabilitySet{}
 	if capabilityProvider, ok := provider.(CapabilityProvider); ok {
 		capabilities, err = capabilityProvider.Capabilities(ctx, objectContext)
@@ -548,11 +550,52 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 		}
 	}
 	negotiated := Negotiate(capabilities, request)
+	if parallelProvider, ok := provider.(ParallelPushdownScanPlanProvider); ok {
+		snapshot, splits, factory, err := parallelProvider.PlanParallelScanWithPushdown(ctx, objectContext, negotiated)
+		if err != nil {
+			return nil, negotiated, err
+		}
+		reader := newParallelBatchReader(snapshot, splits, factory, 2, externalscan.DefaultRuntime().NewQueryBudget())
+		reader.diagnostic.SetPushdownDiagnostic(pushdownDiagnosticFromNegotiated(request, negotiated))
+		return reader, negotiated, nil
+	}
+	pushdownProvider, ok := provider.(PushdownTableProvider)
+	if !ok {
+		return nil, NegotiatedPushdown{}, fmt.Errorf("%w: connector %s", ErrPushdownProviderNotSupported, tableInfo.ExternalConnector)
+	}
 	reader, err := pushdownProvider.NewReaderWithPushdown(ctx, objectContext, negotiated)
 	if err != nil {
 		return nil, negotiated, err
 	}
 	return reader, negotiated, nil
+}
+
+func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated NegotiatedPushdown) externalscan.PushdownDiagnostic {
+	requested := make([]string, 0, 3)
+	accepted := make([]string, 0, 3)
+	if len(request.Projection) > 0 {
+		requested = append(requested, "projection")
+	}
+	if request.Filter != "" {
+		requested = append(requested, "filter")
+	}
+	if request.Limit > 0 {
+		requested = append(requested, "limit")
+	}
+	if len(negotiated.AcceptedProjection) > 0 {
+		accepted = append(accepted, "projection")
+	}
+	if negotiated.AcceptedFilter != "" {
+		accepted = append(accepted, "filter")
+	}
+	if negotiated.LimitAccepted {
+		accepted = append(accepted, "limit")
+	}
+	fallbacks := make(map[string]int64, len(negotiated.FallbackReasons))
+	for _, reason := range negotiated.FallbackReasons {
+		fallbacks[string(reason)]++
+	}
+	return externalscan.PushdownDiagnostic{RequestedOperations: requested, AcceptedOperations: accepted, ResidualFilter: negotiated.ResidualFilter, Fallbacks: fallbacks}
 }
 
 // NewParallelReaderWithObjectContext uses the optional bounded split seam. It

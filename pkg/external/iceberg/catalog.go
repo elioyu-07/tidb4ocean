@@ -508,6 +508,28 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 	return p.newReader(ctx, metadata)
 }
 
+// Capabilities declares only projection as source-safe for the current
+// provider. SQL filters remain TiDB residual work until metadata conversion is
+// proven semantically equivalent.
+func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityProjection}, nil
+}
+
+// PlanParallelScanWithPushdown preserves bounded split execution while passing
+// the negotiated projection to each Parquet split reader.
+func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectContext external.ExternalObjectContext, negotiated external.NegotiatedPushdown) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {
+	snapshot, splits, factory, err := p.PlanParallelScan(ctx, objectContext)
+	if err != nil {
+		return externalscan.PinnedSnapshotContext{}, nil, nil, err
+	}
+	baseFactory, ok := factory.(icebergSplitReaderFactory)
+	if !ok {
+		return snapshot, splits, factory, nil
+	}
+	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
+	return snapshot, splits, baseFactory, nil
+}
+
 // PlanParallelScan creates one connector-neutral file split per selected data
 // file from the immutable statement context. It does not reload the Catalog.
 func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.ExternalObjectContext) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {
@@ -572,8 +594,9 @@ func stableSplitID(snapshot int64, manifest, path string, index int) string {
 }
 
 type icebergSplitReaderFactory struct {
-	provider *Provider
-	files    map[string]string
+	provider   *Provider
+	files      map[string]string
+	projection []int
 }
 
 func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
@@ -591,7 +614,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 	if f.provider.Store == nil || f.provider.Decoder == nil {
 		return nil, errors.New("Iceberg split reader requires object store and decoder")
 	}
-	reader := externalparquet.NewReader(f.provider.Store, []string{path}, nil, f.provider.Decoder, f.provider.Retries)
+	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{Projection: f.projection}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil
 }
 
