@@ -263,3 +263,7 @@ append-only and must be completed before the feature can be declared converged.
 - [x] T065 [US5] Make `DiagnosticRecorder` consume controller batch/file/row counters and preserve the terminal diagnostic after EOF or `Close`; update `pkg/external/external.go` and `pkg/executor/external_table.go` so final runtime stats are published after the reader is detached, per FR-010 and US5/AC1–AC3 (partial).
 - [x] T066 [US5] Extend the redacted EXPLAIN/InfoSchema diagnostics surface to include source identity, pinned Snapshot, split/read counts, concurrency, retries, cancellation, resource events, and final state without credentials; add executor and infoschema regression tests per FR-010/VI (missing).
 - [x] T067 [US4] Replace the legacy partial-result expectation in `pkg/executor/external_table_test.go` with a fail-closed assertion and add a post-delivery failure journey proving no partial success or split replay per FR-008/FR-009 and US4/AC5 (contradicts).
+
+## Phase 10: Convergence — Catalog-native release-gate harness
+
+- [x] T068 [P] Migrate `tests/release-gate/check-failures.sh` from legacy per-table DDL to Catalog-qualified SQL failure journeys (missing catalog, missing namespace/table, and unsupported provider with cleanup), preserving classified fail-closed assertions and V1 Catalog-native boundaries per FR-008/FR-010 and Constitution VI (contradicts). Evidence: `bash -n`, standalone checker, focused/race suites, and final-image `tests/release-gate/run.sh e2e` all passed on 2026-12-25.

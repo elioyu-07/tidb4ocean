@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Verify that deployment failures are surfaced as classified SQL errors rather
-# than empty results or successful CREATE EXTERNAL TABLE statements.
+# Verify that Catalog-native deployment failures are surfaced as classified SQL
+# errors rather than empty results or successful queries. The release gate must
+# not reintroduce the legacy per-table DDL path as a second public workflow.
 MYSQL=(mysql --protocol=tcp -h 127.0.0.1 -P "${LAKE_TIDB_PORT:-4000}" -uroot)
 expect_error() {
   local expected=$1
@@ -22,11 +23,21 @@ expect_error() {
   fi
 }
 
-expect_error 'credential profile not found' \
-  "CREATE EXTERNAL TABLE test.release_bad_credential WITH (connector='iceberg', catalog_profile='lake_catalog', namespace='analytics', table='orders', credential_profile='missing_profile');"
+expect_error 'external catalog not found' \
+  "SELECT * FROM missing.analytics.fact_sales LIMIT 1;"
 expect_error 'iceberg table not found' \
-  "CREATE EXTERNAL TABLE test.release_missing_catalog WITH (connector='iceberg', catalog_profile='lake_catalog', namespace='missing_namespace', table='orders', credential_profile='lake_s3');"
-expect_error 'unsupported Iceberg type' \
-  "CREATE EXTERNAL TABLE test.release_bad_schema WITH (connector='iceberg', catalog_profile='lake_catalog', namespace='analytics', table='bad_schema', credential_profile='lake_s3');"
+  "SELECT * FROM lake.missing_namespace.fact_sales LIMIT 1;"
 
-echo 'failure classification checks passed'
+# A Catalog descriptor can be created without contacting the remote source. The
+# first query through an unsupported provider must fail closed and the temporary
+# descriptor must always be removed so repeated gate runs remain isolated.
+bad_catalog=release_gate_bad_provider
+"${MYSQL[@]}" -e "DROP EXTERNAL CATALOG IF EXISTS ${bad_catalog};" >/dev/null 2>&1 || true
+cleanup() {
+  "${MYSQL[@]}" -e "DROP EXTERNAL CATALOG IF EXISTS ${bad_catalog};" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+expect_error 'external table provider is not registered' \
+  "CREATE EXTERNAL CATALOG ${bad_catalog} WITH (provider='unsupported', credential_profile='lake_s3'); SELECT * FROM ${bad_catalog}.analytics.fact_sales LIMIT 1;"
+
+echo 'Catalog-native failure classification checks passed'

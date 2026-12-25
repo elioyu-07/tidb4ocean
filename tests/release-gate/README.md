@@ -63,6 +63,10 @@ cancellation. Use
 `FAILURE_CHECK_CMD` when the check must assert expected SQL failures; the
 command must exit zero only after validating the error class. For example:
 
+The repository-provided `check-failures.sh` uses Catalog-qualified queries for
+missing Catalog/namespace and unsupported-provider failures; it does not invoke
+the legacy per-table DDL path.
+
 ```bash
 EXTERNAL_CATALOG_DDL='CREATE EXTERNAL CATALOG lake ...' \
 CATALOG_DISCOVERY_SQL='SET CATALOG = lake; SELECT ...' \
