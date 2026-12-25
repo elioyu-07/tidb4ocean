@@ -21,6 +21,9 @@ inside one physically isolated TiDB instance.
 - Q: ScanSplit 默认是否允许无序返回，由 SQL 的 `ORDER BY` 负责最终排序？
   → A: 是。并行扫描不承诺 split 之间的返回顺序；只有 SQL 明确包含
   `ORDER BY` 时，才由上层排序算子提供结果顺序。
+- Q: 一个 ScanSplit 发生瞬态错误时，是否只允许在首个 batch 交付前重试？
+  → A: 是。首个 batch 交付后若再次失败，直接 fail-closed，不重跑整个
+  split；V1 不做已交付后的断点重试。
 
 **Evolution boundary**: V1 schedules one file per ScanSplit. The ScanSplit
 contract is range-shaped and versioned so a later release can schedule a
@@ -32,6 +35,12 @@ intentionally unspecified. The scan controller MUST NOT add a global reorder
 buffer merely to make parallel output appear stable. `ORDER BY` remains an
 upper SQL-operator responsibility; retries and different worker completion
 orders MUST not change the result set or violate at-most-once ownership.
+
+**Retry boundary**: A split may be retried only while it has delivered no batch
+to the downstream consumer. Once any batch from a split is delivered, a later
+read failure MUST fail the statement closed rather than replaying the split.
+Checkpointed retry after delivery requires a separate sub-range/offset and
+deduplication protocol and is outside V1.
 
 ## User Scenarios & Testing
 
@@ -138,6 +147,12 @@ failures and verify bounded retries, cleanup, and result behavior.
 3. **Given** a permanent failure, exhausted retries, or an invalid credential,
    **When** the query runs, **Then** the query fails with a classified error and
    releases all other scan resources.
+4. **Given** a transient failure before a split delivers its first batch,
+   **When** retry policy permits, **Then** that split is retried against the same
+   Snapshot and emits rows at most once.
+5. **Given** a read failure after any batch from a split was delivered,
+   **When** the failure occurs, **Then** the statement fails closed and does not
+   replay the split or return a partial success.
 
 ### User Story 5 - Explain parallel scan cost and behavior (Priority: P1)
 
@@ -167,6 +182,7 @@ cancellation, and limit/backpressure events.
 - A table resolves to zero eligible units after pruning.
 - One large unit takes much longer than all other units.
 - A unit is retried after a partial network read but before a batch is emitted.
+- A unit fails after it has already delivered one or more batches downstream.
 - A remote Snapshot changes after planning but before a unit opens.
 - Object storage throttles requests while the downstream operator is blocked.
 - Memory accounting reaches the configured limit while readers are active.
@@ -196,8 +212,10 @@ cancellation, and limit/backpressure events.
   resource limits cannot accept more data.
 - **FR-006**: The product MUST stop readers, queues, and remote requests promptly
   on query cancellation or timeout.
-- **FR-007**: The product MUST retry only explicitly transient unit failures,
-  with a bounded policy and at-most-once result emission for each unit.
+- **FR-007**: The product MUST retry only explicitly transient unit failures
+  before that unit delivers its first batch, with a bounded policy and
+  at-most-once result emission for each unit; a failure after delivery MUST fail
+  the statement closed rather than replaying the unit.
 - **FR-008**: Permanent failures, exhausted retries, authorization failures,
   schema mismatches, and Snapshot mismatches MUST fail the query closed.
 - **FR-009**: The product MUST never return a silent partial result after a scan
