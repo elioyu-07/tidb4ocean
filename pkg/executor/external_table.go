@@ -666,6 +666,9 @@ func (s *externalTaskRuntimeStats) String() string {
 		"selected_files:"+strconv.FormatInt(s.stats.SelectedFiles, 10),
 		"pruned_files:"+strconv.FormatInt(s.stats.PrunedFiles, 10),
 		"read_files:"+strconv.FormatInt(s.stats.ReadFiles, 10),
+		"selected_row_groups:"+strconv.FormatInt(s.stats.SelectedRowGroups, 10),
+		"pruned_row_groups:"+strconv.FormatInt(s.stats.PrunedRowGroups, 10),
+		"retained_uncertain_row_groups:"+strconv.FormatInt(s.stats.RetainedUncertainRowGroups, 10),
 		"retries:"+strconv.FormatInt(s.stats.Retries, 10),
 		"splits:"+strconv.FormatInt(s.stats.SplitCount, 10),
 		"concurrency:"+strconv.FormatInt(s.stats.Concurrency, 10),
@@ -711,6 +714,9 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 	s.stats.SelectedFiles += tmp.stats.SelectedFiles
 	s.stats.PrunedFiles += tmp.stats.PrunedFiles
 	s.stats.ReadFiles += tmp.stats.ReadFiles
+	s.stats.SelectedRowGroups += tmp.stats.SelectedRowGroups
+	s.stats.PrunedRowGroups += tmp.stats.PrunedRowGroups
+	s.stats.RetainedUncertainRowGroups += tmp.stats.RetainedUncertainRowGroups
 	s.stats.Retries += tmp.stats.Retries
 	s.stats.SplitCount += tmp.stats.SplitCount
 	if tmp.stats.Concurrency > s.stats.Concurrency {

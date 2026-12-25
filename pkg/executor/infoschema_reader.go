@@ -119,6 +119,8 @@ func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.
 			diagnostic.SnapshotID, diagnostic.SplitCount, diagnostic.ActiveWork, diagnostic.QueuedWork,
 			diagnostic.Concurrency, diagnostic.Retries, diagnostic.Cancellation,
 			diagnostic.BackpressureEvents, diagnostic.ResourceLimitEvents, string(diagnostic.FinalState),
+			metric.SelectedRowGroups, metric.PrunedRowGroups, metric.RetainedUncertainRowGroups,
+			fmt.Sprint(metric.Fallbacks),
 		))
 	}
 	slices.SortFunc(rows, func(a, b []types.Datum) int {

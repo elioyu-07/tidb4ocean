@@ -1306,6 +1306,10 @@ var tableTiDBExternalScanMetricsCols = []columnInfo{
 	{name: "BACKPRESSURE_EVENTS", tp: mysql.TypeLonglong, size: 21},
 	{name: "RESOURCE_LIMIT_EVENTS", tp: mysql.TypeLonglong, size: 21},
 	{name: "FINAL_STATE", tp: mysql.TypeVarchar, size: 32},
+	{name: "SELECTED_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
+	{name: "PRUNED_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
+	{name: "RETAINED_UNCERTAIN_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
+	{name: "FALLBACKS", tp: mysql.TypeVarchar, size: 1024},
 }
 
 var tableDDLJobsCols = []columnInfo{
