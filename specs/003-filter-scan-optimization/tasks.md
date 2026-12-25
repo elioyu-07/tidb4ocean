@@ -36,7 +36,7 @@ changing production behavior.
 - [x] T004 [P] Add `PushdownRequest`, `CapabilitySet`, and `NegotiatedPushdown` contract tests in `pkg/external/capabilities_test.go` covering `PushdownRequest.projection`, `PushdownRequest.filter`, `PushdownRequest.limit`, `PushdownRequest.snapshot_context`, `CapabilitySet.projection`, `CapabilitySet.filter`, `CapabilitySet.limit`, `CapabilitySet.metadata_pruning`, and `NegotiatedPushdown.residual_filter` per `data-model.md` and FR-001–FR-004.
 - [x] T005 [P] Add pruning contract tests in `pkg/external/iceberg/pruning_test.go` for `PruningDecision.unit_id`, `PruningDecision.decision`, `PruningDecision.metadata_source`, `PruningDecision.predicate_fingerprint`, and `PruningDecision.reason` per `data-model.md` and FR-005–FR-008.
 - [x] T006 [P] Add diagnostic redaction/truthfulness tests in `pkg/external/scan/diagnostics_test.go` for `PushdownDiagnostic.requested_operations`, `accepted_operations`, `residual_filter`, `selected_units`, `pruned_units`, `retained_uncertain_units`, `rows`, `bytes`, `fallbacks`, and `phase_timings` per `data-model.md`, `contracts/diagnostics.md`, and FR-009.
-- [ ] T007 [P] Add failure/cancellation/resource tests in `pkg/external/scan/controller_test.go` for metadata planning, pruning, residual evaluation, early close, and permit release per `contracts/pushdown.md`, `contracts/pruning.md`, and FR-010.
+- [x] T007 [P] Add failure/cancellation/resource tests in `pkg/external/scan/controller_test.go` for metadata planning, pruning, residual evaluation, early close, and permit release per `contracts/pushdown.md`, `contracts/pruning.md`, and FR-010.
 
 ### Foundational implementation
 
@@ -55,13 +55,13 @@ changing production behavior.
 
 ### Tests for User Story 1 (write first; must fail before implementation)
 
-- [ ] T012 [P] [US1] Add capability negotiation tests in `pkg/external/capabilities_test.go` for simple comparisons, `IS NULL`/`IS NOT NULL`, conjunctions, projection, limit hints, unsupported functions/casts/collations/disjunctions, and complete `NegotiatedPushdown.residual_filter` (FR-001–FR-004; US1/AC1–AC2).
+- [x] T012 [P] [US1] Add capability negotiation tests in `pkg/external/capabilities_test.go` for simple comparisons, `IS NULL`/`IS NOT NULL`, conjunctions, projection, limit hints, unsupported functions/casts/collations/disjunctions, and complete `NegotiatedPushdown.residual_filter` (FR-001–FR-004; US1/AC1–AC2).
 - [ ] T013 [P] [US1] Add executor residual-correctness tests in `pkg/executor/external_table_test.go` for accepted, partial, and rejected predicates, including NULL and three-valued logic (FR-003/FR-004; US1/AC2).
 - [ ] T014 [P] [US1] Add Native-disabled compatibility tests in `pkg/executor/external_table_test.go` proving Native plans/results/resources are unchanged when Lake Capability is disabled (FR-011; US1/AC4).
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] Implement safe predicate decomposition and connector capability negotiation in `pkg/external/capabilities.go`, citing `data-model.md: PushdownRequest.*`, `CapabilitySet.*`, and `NegotiatedPushdown.*` (FR-001–FR-004).
+- [x] T015 [US1] Implement safe predicate decomposition and connector capability negotiation in `pkg/external/capabilities.go`, citing `data-model.md: PushdownRequest.*`, `CapabilitySet.*`, and `NegotiatedPushdown.*` (FR-001–FR-004).
 - [ ] T016 [US1] Thread `PushdownRequest` and `NegotiatedPushdown` through `pkg/executor/builder.go` and `pkg/executor/external_table.go` using the immutable `PinnedSnapshotContext`, without reloading Catalog metadata (FR-002/FR-004).
 - [ ] T017 [US1] Apply accepted projection/filter/limit operations in `pkg/external/iceberg/catalog.go` and `pkg/external/parquet/reader.go`, retaining the complete residual predicate for TiDB evaluation when conversion is unsupported (FR-003–FR-006).
 - [ ] T018 [US1] Preserve SQL NULL/type/collation/order semantics in residual evaluation and early-close handling in `pkg/executor/external_table.go`, reusing V1 budgets and cancellation (FR-004/FR-010; US1/AC3).
