@@ -18,8 +18,9 @@ FEATURE_DIR=specs/003-filter-scan-optimization
 
 1. Parquet 当前生产路径完整接入了 footer/min-max/null-count；dictionary、Bloom
    和 page-index 仍是可注入/保守保留接口，尚未完成真实对象范围读取与反序列化。
-2. Iceberg `PartitionPredicates` 已有安全评估 API，但尚未由 SQL planner 将所有
-   negotiated filter 自动转换并传入生产 Provider；需要真实 Catalog 端到端证明。
+2. Iceberg `PlanParallelScanWithPushdown` 已将安全简单谓词转换为
+   `PartitionPredicates`；仍需要真实 Catalog 端到端证明，并补齐 manifest
+   bounds 的字段 ID→列名解析。
 3. 本地 focused/race 与 `-tags=intest` executor 测试通过，但真实 Catalog/S3
    性能基线、work-reduction 中位数和资源上限仍需 release-gate 环境采集。
 4. Bazel focused target 与 `$speckit-converge` 后的产品评审仍是发布前工作。
