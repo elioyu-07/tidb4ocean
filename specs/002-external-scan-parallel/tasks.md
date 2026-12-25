@@ -16,8 +16,8 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 **Purpose**: Establish the package and deterministic fixtures without changing production behavior.
 
-- [ ] T001 [P] Create `pkg/external/scan/` package skeleton and `pkg/external/scan/BUILD.bazel` with Go/test targets matching repository conventions.
-- [ ] T002 [P] Add deterministic fake split readers, fake object-store failures and batch helpers in `pkg/external/scan/testutil_test.go`; keep secrets out of fixtures.
+- [x] T001 [P] Create `pkg/external/scan/` package skeleton and `pkg/external/scan/BUILD.bazel` with Go/test targets matching repository conventions.
+- [x] T002 [P] Add deterministic fake split readers, fake object-store failures and batch helpers in `pkg/external/scan/testutil_test.go`; keep secrets out of fixtures.
 - [ ] T003 [P] Add focused test commands and package ownership notes to `specs/002-external-scan-parallel/quickstart.md` and repository test documentation.
 - [ ] T004 [P] Capture the approved checklist commit and feature branch metadata in the PR description for traceability to Spec §FR-001–FR-014.
 
@@ -31,20 +31,20 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Contract tests first (must be red before implementation)
 
-- [ ] T005 [P] Add split validation contract tests in `pkg/external/scan/model_test.go` covering `ScanSplit.contract_version`, `ScanSplit.split_id`, `ScanSplit.source_identity`, `ScanSplit.virtual_object_id`, `ScanSplit.schema_fingerprint`, `ScanSplit.snapshot_id`, `ScanSplit.manifest_list`, `ScanSplit.range`, `ScanSplit.authorization_ref`, and `ScanSplit.result_owner` constraints from `data-model.md`.
-- [ ] T006 [P] Add typed-range tests in `pkg/external/scan/model_test.go` for `SplitRange.file`, `SplitRange.row_group`, `SplitRange.byte_range`, V1 file-only execution, and fail-closed rejection of unknown/future ranges.
-- [ ] T007 [P] Add `ScanController` state-transition and terminal-state tests in `pkg/external/scan/controller_test.go` for `planned`, `running`, `draining`, `succeeded`, `failed` and `cancelled` states from `data-model.md: ScanController.state`.
-- [ ] T008 [P] Add query/instance budget tests in `pkg/external/scan/budget_test.go` for `ResourceBudget.query`, `ResourceBudget.instance`, smaller-capacity admission, idempotent release and cancellation-safe acquisition.
-- [ ] T009 [P] Add split-attempt tests in `pkg/external/scan/retry_test.go` for `SplitAttempt.state`, `SplitAttempt.first_batch_delivered`, bounded attempts and classified transient/permanent errors.
+- [x] T005 [P] Add split validation contract tests in `pkg/external/scan/model_test.go` covering `ScanSplit.contract_version`, `ScanSplit.split_id`, `ScanSplit.source_identity`, `ScanSplit.virtual_object_id`, `ScanSplit.schema_fingerprint`, `ScanSplit.snapshot_id`, `ScanSplit.manifest_list`, `ScanSplit.range`, `ScanSplit.authorization_ref`, and `ScanSplit.result_owner` constraints from `data-model.md`.
+- [x] T006 [P] Add typed-range tests in `pkg/external/scan/model_test.go` for `SplitRange.file`, `SplitRange.row_group`, `SplitRange.byte_range`, V1 file-only execution, and fail-closed rejection of unknown/future ranges.
+- [x] T007 [P] Add `ScanController` state-transition and terminal-state tests in `pkg/external/scan/controller_test.go` for `planned`, `running`, `draining`, `succeeded`, `failed` and `cancelled` states from `data-model.md: ScanController.state`.
+- [x] T008 [P] Add query/instance budget tests in `pkg/external/scan/budget_test.go` for `ResourceBudget.query`, `ResourceBudget.instance`, smaller-capacity admission, idempotent release and cancellation-safe acquisition.
+- [x] T009 [P] Add split-attempt tests in `pkg/external/scan/retry_test.go` for `SplitAttempt.state`, `SplitAttempt.first_batch_delivered`, bounded attempts and classified transient/permanent errors.
 
 ### Foundational implementation
 
-- [ ] T010 Implement `ScanSplit`, `SplitRange`, `PinnedSnapshotContext`, `ExternalBatch`, `ScanController` state and `SplitAttempt` types in `pkg/external/scan/model.go`, citing every field and transition in `data-model.md` (`ScanSplit.*`, `PinnedSnapshotContext.*`, `ExternalBatch.*`, `ScanController.state`, `SplitAttempt.*`).
-- [ ] T011 Implement split identity/context/range validation and versioned serialization in `pkg/external/scan/model.go`, preserving `ScanSplit.split_id`, `ScanSplit.snapshot_id`, `ScanSplit.schema_fingerprint`, `ScanSplit.authorization_ref`, and `ScanSplit.result_owner` fail-closed rules.
-- [ ] T012 Implement query and Lake-instance permit accounting in `pkg/external/scan/budget.go`, including `ResourceBudget.query`, `ResourceBudget.instance`, reader/memory/queue/remote-request dimensions, context cancellation and idempotent release.
-- [ ] T013 Implement connector-neutral error classes and transient retry classification in `pkg/external/scan/errors.go`, mapping cancellation, mismatch, authorization, schema, Snapshot, permanent, transient and resource-limit outcomes.
-- [ ] T014 Add the controller/reader adapter interfaces in `pkg/external/scan/controller.go` and `pkg/external/external.go` without breaking existing `BatchReader`, `TableProvider` or `PinnedTableProvider` callers; document compatibility with Spec §FR-011–FR-013.
-- [ ] T015 Run `go test ./pkg/external/scan -count=1` and record the red-to-green foundational evidence in the PR before starting user-story implementation.
+- [x] T010 Implement `ScanSplit`, `SplitRange`, `PinnedSnapshotContext`, `ExternalBatch`, `ScanController` state and `SplitAttempt` types in `pkg/external/scan/model.go`, citing every field and transition in `data-model.md` (`ScanSplit.*`, `PinnedSnapshotContext.*`, `ExternalBatch.*`, `ScanController.state`, `SplitAttempt.*`).
+- [x] T011 Implement split identity/context/range validation and versioned serialization in `pkg/external/scan/model.go`, preserving `ScanSplit.split_id`, `ScanSplit.snapshot_id`, `ScanSplit.schema_fingerprint`, `ScanSplit.authorization_ref`, and `ScanSplit.result_owner` fail-closed rules.
+- [x] T012 Implement query and Lake-instance permit accounting in `pkg/external/scan/budget.go`, including `ResourceBudget.query`, `ResourceBudget.instance`, reader/memory/queue/remote-request dimensions, context cancellation and idempotent release.
+- [x] T013 Implement connector-neutral error classes and transient retry classification in `pkg/external/scan/errors.go`, mapping cancellation, mismatch, authorization, schema, Snapshot, permanent, transient and resource-limit outcomes.
+- [x] T014 Add the controller/reader adapter interfaces in `pkg/external/scan/controller.go` and `pkg/external/external.go` without breaking existing `BatchReader`, `TableProvider` or `PinnedTableProvider` callers; document compatibility with Spec §FR-011–FR-013.
+- [x] T015 Run `go test ./pkg/external/scan -count=1` and record the red-to-green foundational evidence in the PR before starting user-story implementation.
 
 **Checkpoint**: Model, contracts, errors and two-level budget primitives are stable; user stories can proceed in dependency order.
 
@@ -58,18 +58,18 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Tests for User Story 1 (write first; must fail before implementation)
 
-- [ ] T016 [P] [US1] Add controller contract tests in `pkg/external/scan/controller_test.go` for zero, one and many file `ScanSplit`s, concurrent completion and identical result sets (Spec §US1/AC1–AC2).
-- [ ] T017 [P] [US1] Add unordered-delivery tests in `pkg/external/scan/controller_test.go` proving no global reorder buffer and no stable row-order promise without `ORDER BY` (Spec §FR-014; `ScanController` state/ownership in `data-model.md`).
-- [ ] T018 [P] [US1] Add executor integration tests in `pkg/executor/external_table_test.go` for a multi-file fake provider, one-file fast path and Lake-disabled Native regression (Spec §US1/AC1–AC3).
+- [x] T016 [P] [US1] Add controller contract tests in `pkg/external/scan/controller_test.go` for zero, one and many file `ScanSplit`s, concurrent completion and identical result sets (Spec §US1/AC1–AC2).
+- [x] T017 [P] [US1] Add unordered-delivery tests in `pkg/external/scan/controller_test.go` proving no global reorder buffer and no stable row-order promise without `ORDER BY` (Spec §FR-014; `ScanController` state/ownership in `data-model.md`).
+- [x] T018 [P] [US1] Add executor integration tests in `pkg/executor/external_table_test.go` for a multi-file fake provider, one-file fast path and Lake-disabled Native regression (Spec §US1/AC1–AC3).
 
 ### Implementation for User Story 1
 
-- [ ] T019 [US1] Implement the query-local scheduler and bounded worker lifecycle in `pkg/external/scan/controller.go`, using `ScanController.state`, `ScanSplit.split_id`, `ScanSplit.range` and `ExternalBatch` ownership rules from `data-model.md`.
-- [ ] T020 [US1] Implement completion-order batch delivery and queue ownership in `pkg/external/scan/controller.go`; do not sort batches and preserve `ExternalBatch` split/Snapshot tags.
-- [ ] T021 [US1] Adapt Iceberg manifest planning in `pkg/external/iceberg/catalog.go` and `pkg/external/iceberg/manifest_avro.go` to emit deterministic file-level `ScanSplit.range=file` values with stable `ScanSplit.split_id` and the pinned `PinnedSnapshotContext.snapshot_id`.
-- [ ] T022 [US1] Add single-split fast-path and controller integration in `pkg/executor/external_table.go`, preserving the existing direct reader behavior when only one eligible split exists.
-- [ ] T023 [US1] Add multi-split controller integration in `pkg/executor/external_table.go` and `pkg/executor/builder.go`, passing the immutable `ExternalObjectContext` without a second Catalog lookup.
-- [ ] T024 [US1] Run the independent US1 tests and the deterministic quickstart scenario; record rows, files, concurrency and resource evidence in PR #37 before moving to later stories.
+- [x] T019 [US1] Implement the query-local scheduler and bounded worker lifecycle in `pkg/external/scan/controller.go`, using `ScanController.state`, `ScanSplit.split_id`, `ScanSplit.range` and `ExternalBatch` ownership rules from `data-model.md`.
+- [x] T020 [US1] Implement completion-order batch delivery and queue ownership in `pkg/external/scan/controller.go`; do not sort batches and preserve `ExternalBatch` split/Snapshot tags.
+- [x] T021 [US1] Adapt Iceberg manifest planning in `pkg/external/iceberg/catalog.go` and `pkg/external/iceberg/manifest_avro.go` to emit deterministic file-level `ScanSplit.range=file` values with stable `ScanSplit.split_id` and the pinned `PinnedSnapshotContext.snapshot_id`.
+- [x] T022 [US1] Add single-split fast-path and controller integration in `pkg/executor/external_table.go`, preserving the existing direct reader behavior when only one eligible split exists.
+- [x] T023 [US1] Add multi-split controller integration in `pkg/executor/external_table.go` and `pkg/executor/builder.go`, passing the immutable `ExternalObjectContext` without a second Catalog lookup.
+- [x] T024 [US1] Run the independent US1 tests and the deterministic quickstart scenario; record rows, files, concurrency and resource evidence in PR #37 before moving to later stories.
 
 **Checkpoint**: US1 is independently demonstrable as the V1 MVP.
 
@@ -83,16 +83,16 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Tests for User Story 2 (write first; must fail before implementation)
 
-- [ ] T025 [P] [US2] Add one-Snapshot multi-split tests in `pkg/external/iceberg/pinned_reader_test.go` and `pkg/external/scan/controller_test.go` asserting `PinnedSnapshotContext.snapshot_id` is identical for every split.
-- [ ] T026 [P] [US2] Add context/identity/schema mismatch tests in `pkg/external/catalog_context_test.go`, `pkg/external/catalog_reader_context_test.go` and `pkg/external/scan/model_test.go`, citing `ScanSplit.source_identity`, `ScanSplit.virtual_object_id`, `ScanSplit.schema_fingerprint` and `ScanSplit.snapshot_id`.
+- [x] T025 [P] [US2] Add one-Snapshot multi-split tests in `pkg/external/iceberg/pinned_reader_test.go` and `pkg/external/scan/controller_test.go` asserting `PinnedSnapshotContext.snapshot_id` is identical for every split.
+- [x] T026 [P] [US2] Add context/identity/schema mismatch tests in `pkg/external/catalog_context_test.go`, `pkg/external/catalog_reader_context_test.go` and `pkg/external/scan/model_test.go`, citing `ScanSplit.source_identity`, `ScanSplit.virtual_object_id`, `ScanSplit.schema_fingerprint` and `ScanSplit.snapshot_id`.
 - [ ] T027 [P] [US2] Add remote-Snapshot-change integration coverage in `pkg/executor/external_table_context_test.go` proving workers do not reload a newer Catalog snapshot.
 
 ### Implementation for User Story 2
 
-- [ ] T028 [US2] Thread `PinnedSnapshotContext` through every controller attempt in `pkg/external/scan/controller.go` and reject any `ScanSplit.snapshot_id`, schema or identity mismatch before reader open.
-- [ ] T029 [US2] Update `pkg/external/iceberg/catalog.go` and `pkg/external/iceberg/manifest_avro.go` to preserve manifest-list and schema fingerprints on every generated split; never refresh Catalog metadata during `Open`/`Next`.
-- [ ] T030 [US2] Update `pkg/executor/builder.go` and `pkg/executor/external_table.go` to restore and validate the exact `ExternalObjectContext` and authorization binding before creating the controller.
-- [ ] T031 [US2] Run US2 mismatch and snapshot-change tests plus `go test ./pkg/external/iceberg ./pkg/executor -run 'External|Iceberg|Snapshot|Context' -count=1` and attach evidence.
+- [x] T028 [US2] Thread `PinnedSnapshotContext` through every controller attempt in `pkg/external/scan/controller.go` and reject any `ScanSplit.snapshot_id`, schema or identity mismatch before reader open.
+- [x] T029 [US2] Update `pkg/external/iceberg/catalog.go` and `pkg/external/iceberg/manifest_avro.go` to preserve manifest-list and schema fingerprints on every generated split; never refresh Catalog metadata during `Open`/`Next`.
+- [x] T030 [US2] Update `pkg/executor/builder.go` and `pkg/executor/external_table.go` to restore and validate the exact `ExternalObjectContext` and authorization binding before creating the controller.
+- [x] T031 [US2] Run US2 mismatch and snapshot-change tests plus `go test ./pkg/external/iceberg ./pkg/executor -run 'External|Iceberg|Snapshot|Context' -count=1` and attach evidence.
 
 **Checkpoint**: Snapshot consistency and fail-closed identity semantics are independently proven.
 
@@ -106,18 +106,18 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Tests for User Story 3 (write first; must fail before implementation)
 
-- [ ] T032 [P] [US3] Add query-budget tests in `pkg/external/scan/budget_test.go` for max readers, queued batches, bytes in flight, remote requests and scan deadline (Spec §FR-004; `ResourceBudget.query`).
-- [ ] T033 [P] [US3] Add concurrent-instance-budget tests in `pkg/external/scan/budget_test.go` for multiple Lake queries and `ResourceBudget.instance` aggregate hard caps.
-- [ ] T034 [P] [US3] Add backpressure tests in `pkg/external/scan/controller_test.go` for a blocked downstream consumer and bounded queue/memory permits (Spec §US3/AC2; `ExternalBatch` ownership).
-- [ ] T035 [P] [US3] Add object-store throttle/resource-limit tests in `pkg/external/parquet/reader_test.go` and `pkg/external/scan/controller_test.go` for classified backoff/failure without Native impact.
+- [x] T032 [P] [US3] Add query-budget tests in `pkg/external/scan/budget_test.go` for max readers, queued batches, bytes in flight, remote requests and scan deadline (Spec §FR-004; `ResourceBudget.query`).
+- [x] T033 [P] [US3] Add concurrent-instance-budget tests in `pkg/external/scan/budget_test.go` for multiple Lake queries and `ResourceBudget.instance` aggregate hard caps.
+- [x] T034 [P] [US3] Add backpressure tests in `pkg/external/scan/controller_test.go` for a blocked downstream consumer and bounded queue/memory permits (Spec §US3/AC2; `ExternalBatch` ownership).
+- [x] T035 [P] [US3] Add object-store throttle/resource-limit tests in `pkg/external/parquet/reader_test.go` and `pkg/external/scan/controller_test.go` for classified backoff/failure without Native impact.
 
 ### Implementation for User Story 3
 
-- [ ] T036 [US3] Integrate `ResourceBudget.query` and `ResourceBudget.instance` acquisition/release with controller admission and worker lifecycle in `pkg/external/scan/budget.go` and `pkg/external/scan/controller.go`.
-- [ ] T037 [US3] Add queue byte accounting and downstream backpressure in `pkg/external/scan/controller.go`, releasing `ExternalBatch` permits exactly once after consume or terminal cleanup.
+- [x] T036 [US3] Integrate `ResourceBudget.query` and `ResourceBudget.instance` acquisition/release with controller admission and worker lifecycle in `pkg/external/scan/budget.go` and `pkg/external/scan/controller.go`.
+- [x] T037 [US3] Add queue byte accounting and downstream backpressure in `pkg/external/scan/controller.go`, releasing `ExternalBatch` permits exactly once after consume or terminal cleanup.
 - [ ] T038 [US3] Implement canonical scan configuration and safe defaults in `pkg/external/scan/config.go`; wire query-level overrides from `SessionVars` through `pkg/executor/external_table.go` and inject the Lake-instance hard cap from the Lake process configuration, documenting the exact cap names in `specs/002-external-scan-parallel/quickstart.md` (no alternate configuration seam).
-- [ ] T039 [US3] Ensure object-store request permits and Parquet range reads in `pkg/external/parquet/reader.go` honor controller cancellation and resource limits.
-- [ ] T040 [US3] Run US3 tests under blocked-consumer, slow-reader and concurrent-query scenarios; record peak reader, queue, memory and request counts.
+- [x] T039 [US3] Ensure object-store request permits and Parquet range reads in `pkg/external/parquet/reader.go` honor controller cancellation and resource limits.
+- [x] T040 [US3] Run US3 tests under blocked-consumer, slow-reader and concurrent-query scenarios; record peak reader, queue, memory and request counts.
 
 **Checkpoint**: Aggregate Lake resource behavior is bounded and observable without changing Native instance behavior.
 
@@ -132,17 +132,17 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 ### Tests for User Story 4 (write first; must fail before implementation)
 
 - [ ] T041 [P] [US4] Add cancellation tests in `pkg/external/scan/controller_test.go` for planning, admission, reader open, reading, blocked delivery and remote request phases (Spec §US4/AC1).
-- [ ] T042 [P] [US4] Add pre-first-batch retry tests in `pkg/external/scan/retry_test.go` for transient errors, bounded attempts and same `ScanSplit.snapshot_id` (Spec §FR-007; `SplitAttempt.first_batch_delivered`).
-- [ ] T043 [P] [US4] Add post-delivery failure tests in `pkg/external/scan/controller_test.go` proving the statement fails closed and does not replay a split after `ExternalBatch` ownership transfer.
-- [ ] T044 [P] [US4] Add permanent/authorization/credential/schema/Snapshot failure tests in `pkg/external/scan/errors_test.go` and `pkg/external/parquet/reader_test.go` for classified terminal errors and cleanup.
+- [x] T042 [P] [US4] Add pre-first-batch retry tests in `pkg/external/scan/retry_test.go` for transient errors, bounded attempts and same `ScanSplit.snapshot_id` (Spec §FR-007; `SplitAttempt.first_batch_delivered`).
+- [x] T043 [P] [US4] Add post-delivery failure tests in `pkg/external/scan/controller_test.go` proving the statement fails closed and does not replay a split after `ExternalBatch` ownership transfer.
+- [x] T044 [P] [US4] Add permanent/authorization/credential/schema/Snapshot failure tests in `pkg/external/scan/errors_test.go` and `pkg/external/parquet/reader_test.go` for classified terminal errors and cleanup.
 
 ### Implementation for User Story 4
 
-- [ ] T045 [US4] Implement context propagation, sibling cancellation and idempotent close in `pkg/external/scan/controller.go`, `pkg/external/scan/budget.go` and `pkg/external/parquet/reader.go`.
-- [ ] T046 [US4] Implement `SplitAttempt.state`, `SplitAttempt.first_batch_delivered`, bounded retry and terminal transition logic in `pkg/external/scan/retry.go` and `pkg/external/scan/controller.go`.
-- [ ] T047 [US4] Enforce fail-closed statement state after post-delivery reader error in `pkg/external/scan/controller.go` and `pkg/executor/external_table.go`; never return a partial success.
-- [ ] T048 [US4] Add transient object-store classification and retry instrumentation in `pkg/external/parquet/reader.go` and `pkg/external/external.go` without logging credentials.
-- [ ] T049 [US4] Run US4 fault tests and verify every opened reader, queue slot, memory token and remote permit is released on all terminal paths.
+- [x] T045 [US4] Implement context propagation, sibling cancellation and idempotent close in `pkg/external/scan/controller.go`, `pkg/external/scan/budget.go` and `pkg/external/parquet/reader.go`.
+- [x] T046 [US4] Implement `SplitAttempt.state`, `SplitAttempt.first_batch_delivered`, bounded retry and terminal transition logic in `pkg/external/scan/retry.go` and `pkg/external/scan/controller.go`.
+- [x] T047 [US4] Enforce fail-closed statement state after post-delivery reader error in `pkg/external/scan/controller.go` and `pkg/executor/external_table.go`; never return a partial success.
+- [x] T048 [US4] Add transient object-store classification and retry instrumentation in `pkg/external/parquet/reader.go` and `pkg/external/external.go` without logging credentials.
+- [x] T049 [US4] Run US4 fault tests and verify every opened reader, queue slot, memory token and remote permit is released on all terminal paths.
 
 **Checkpoint**: Reliability semantics are independently proven and no duplicate/partial result path remains.
 
@@ -156,16 +156,16 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Tests for User Story 5 (write first; must fail before implementation)
 
-- [ ] T050 [P] [US5] Add `ScanDiagnostic` redaction/completeness tests in `pkg/external/scan/diagnostics_test.go` covering `ScanDiagnostic.source_identity`, `snapshot`, `selected_files`, `read_files`, `split_count`, `active_work`, `queued_work`, `rows`, `bytes`, `concurrency`, `retries`, `cancellation`, `backpressure`, `resource_limit_events`, `phase_timings` and `final_state` constraints.
-- [ ] T051 [P] [US5] Add executor runtime-stat tests in `pkg/executor/external_table_test.go` for one-split no-parallel claim, multi-split concurrency, retry, cancellation and classified failure output (Spec §US5/AC1–AC3).
-- [ ] T052 [P] [US5] Add metrics snapshot tests in `pkg/external/external_test.go` proving credentials, tokens, signed URLs and authorization headers never enter `ScanMetrics` or runtime diagnostics.
+- [x] T050 [P] [US5] Add `ScanDiagnostic` redaction/completeness tests in `pkg/external/scan/diagnostics_test.go` covering `ScanDiagnostic.source_identity`, `snapshot`, `selected_files`, `read_files`, `split_count`, `active_work`, `queued_work`, `rows`, `bytes`, `concurrency`, `retries`, `cancellation`, `backpressure`, `resource_limit_events`, `phase_timings` and `final_state` constraints.
+- [x] T051 [P] [US5] Add executor runtime-stat tests in `pkg/executor/external_table_test.go` for one-split no-parallel claim, multi-split concurrency, retry, cancellation and classified failure output (Spec §US5/AC1–AC3).
+- [x] T052 [P] [US5] Add metrics snapshot tests in `pkg/external/external_test.go` proving credentials, tokens, signed URLs and authorization headers never enter `ScanMetrics` or runtime diagnostics.
 
 ### Implementation for User Story 5
 
-- [ ] T053 [US5] Implement `ScanDiagnostic` aggregation and redaction in `pkg/external/scan/diagnostics.go`, citing every field in `data-model.md: ScanDiagnostic.*`.
-- [ ] T054 [US5] Map controller/split counters and phase timings into `external.ScanMetrics`, `ScanRuntimeStats` and existing runtime-stat groups in `pkg/external/external.go` and `pkg/executor/external_table.go`.
-- [ ] T055 [US5] Extend EXPLAIN/InfoSchema rendering in `pkg/executor/infoschema_reader.go` and relevant explain code to expose source, Snapshot, files, rows, bytes, concurrency, retries, cancellation and resource events without secrets.
-- [ ] T056 [US5] Run US5 diagnostics tests and attach explain/runtime evidence for one-split, many-split, retry and cancellation journeys.
+- [x] T053 [US5] Implement `ScanDiagnostic` aggregation and redaction in `pkg/external/scan/diagnostics.go`, citing every field in `data-model.md: ScanDiagnostic.*`.
+- [x] T054 [US5] Map controller/split counters and phase timings into `external.ScanMetrics`, `ScanRuntimeStats` and existing runtime-stat groups in `pkg/external/external.go` and `pkg/executor/external_table.go`.
+- [x] T055 [US5] Extend EXPLAIN/InfoSchema rendering in `pkg/executor/infoschema_reader.go` and relevant explain code to expose source, Snapshot, files, rows, bytes, concurrency, retries, cancellation and resource events without secrets.
+- [x] T056 [US5] Run US5 diagnostics tests and attach explain/runtime evidence for one-split, many-split, retry and cancellation journeys.
 
 **Checkpoint**: Operators can explain bounded scan behavior and failure state without connector internals or secrets.
 
@@ -267,3 +267,9 @@ append-only and must be completed before the feature can be declared converged.
 ## Phase 10: Convergence — Catalog-native release-gate harness
 
 - [x] T068 [P] Migrate `tests/release-gate/check-failures.sh` from legacy per-table DDL to Catalog-qualified SQL failure journeys (missing catalog, missing namespace/table, and unsupported provider with cleanup), preserving classified fail-closed assertions and V1 Catalog-native boundaries per FR-008/FR-010 and Constitution VI (contradicts). Evidence: `bash -n`, standalone checker, focused/race suites, and final-image `tests/release-gate/run.sh e2e` all passed on 2026-12-25.
+
+## Ledger Reconciliation (2026-12-25)
+
+The implementation/evidence review verified the checked tasks against the current code, focused/race tests, PR #37 comments, and the real Catalog/S3 gate. T002/T007/T009 test helpers are implemented in `parallel_controller_test.go` rather than the originally named files; this is a path drift, not an unimplemented behavior.
+
+The following tasks remain intentionally open pending bounded follow-up work or human evidence: **T003** (package ownership notes), **T004** (checklist commit/branch metadata in PR description), **T027** (remote Snapshot-change executor integration), **T038** (document canonical external-scan cap names), **T041** (full cancellation-phase matrix), **T057** (architecture/glossary/North Star ScanSplit boundary), **T058** (CI/Bazel workflow coverage), and **T059** (copyable redacted real-gate command/evidence in quickstart).
