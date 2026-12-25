@@ -25,6 +25,21 @@ func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
 	require.NotEmpty(t, batches[0].Rows)
 }
 
+func TestArrowDecoderHonorsLimit(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := fixtureStore{data: data}
+	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
+	require.NoError(t, err)
+	batches, err := (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithLimit(context.Background(), "test.parquet", foot, nil, 3)
+	require.NoError(t, err)
+	rows := 0
+	for _, batch := range batches {
+		rows += len(batch.Rows)
+	}
+	require.Equal(t, 3, rows)
+}
+
 type fixtureStore struct{ data []byte }
 
 func (s fixtureStore) Size(context.Context, string) (int64, error) { return int64(len(s.data)), nil }

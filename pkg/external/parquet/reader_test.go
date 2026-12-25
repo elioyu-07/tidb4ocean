@@ -94,8 +94,10 @@ func TestReaderPlainScanReturnsDecoderBatchWithoutCopy(t *testing.T) {
 }
 
 type rowGroupRecordingDecoder struct {
-	groups []int
-	batch  external.ExternalBatch
+	groups        []int
+	limit         int64
+	rowGroupLimit int64
+	batch         external.ExternalBatch
 }
 
 func (d *rowGroupRecordingDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
@@ -104,6 +106,17 @@ func (d *rowGroupRecordingDecoder) Decode(context.Context, string, Footer, []int
 
 func (d *rowGroupRecordingDecoder) DecodeRowGroups(_ context.Context, _ string, _ Footer, _ []int, groups []int) ([]external.ExternalBatch, error) {
 	d.groups = append([]int(nil), groups...)
+	return []external.ExternalBatch{d.batch}, nil
+}
+
+func (d *rowGroupRecordingDecoder) DecodeWithLimit(_ context.Context, _ string, _ Footer, _ []int, limit int64) ([]external.ExternalBatch, error) {
+	d.limit = limit
+	return []external.ExternalBatch{d.batch}, nil
+}
+
+func (d *rowGroupRecordingDecoder) DecodeRowGroupsWithLimit(_ context.Context, _ string, _ Footer, _ []int, groups []int, limit int64) ([]external.ExternalBatch, error) {
+	d.groups = append([]int(nil), groups...)
+	d.rowGroupLimit = limit
 	return []external.ExternalBatch{d.batch}, nil
 }
 
@@ -119,6 +132,39 @@ func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
 	_, err = reader.Next(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, []int{0}, decoder.groups)
+}
+
+func TestReaderPassesLimitToDecoder(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{{types.NewIntDatum(1)}, {types.NewIntDatum(2)}}}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{Limit: 1}, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), decoder.limit)
+	require.Len(t, batch.Rows, 1)
+}
+
+func TestReaderLimitDoesNotOpenLaterFiles(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"first.parquet": object, "second.parquet": object}}
+	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{{types.NewIntDatum(1)}, {types.NewIntDatum(2)}}}}
+	reader := NewReaderWithPushdown(store, []string{"first.parquet", "second.parquet"}, PushdownOptions{Limit: 1}, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	require.Len(t, store.ranges, 2)
 }
 
 func TestReaderCancellationAndPermanentFailure(t *testing.T) {

@@ -123,6 +123,19 @@ type RowGroupDecoder interface {
 	DecodeRowGroups(context.Context, string, Footer, []int, []int) ([]external.ExternalBatch, error)
 }
 
+// LimitDecoder is an optional decoder extension for scans that have no
+// residual filter. It allows the decoder to stop reading data pages once the
+// requested number of rows has been produced instead of decoding the whole
+// object and truncating only in Reader.
+type LimitDecoder interface {
+	DecodeWithLimit(context.Context, string, Footer, []int, int64) ([]external.ExternalBatch, error)
+}
+
+// RowGroupLimitDecoder combines row-group pruning with decoder-side LIMIT.
+type RowGroupLimitDecoder interface {
+	DecodeRowGroupsWithLimit(context.Context, string, Footer, []int, []int, int64) ([]external.ExternalBatch, error)
+}
+
 const (
 	RowGroupSelected          = "selected"
 	RowGroupPruned            = "pruned"
@@ -622,12 +635,29 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		}
 		started = time.Now()
 		var batches []external.ExternalBatch
-		if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok && rowGroups != nil {
-			batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
-		} else {
-			if rowGroups != nil {
+		if rowGroups != nil {
+			if r.limit > 0 && r.filter == nil {
+				if limitedDecoder, ok := r.decoder.(RowGroupLimitDecoder); ok {
+					batches, err = limitedDecoder.DecodeRowGroupsWithLimit(ctx, key, footer, r.projection, rowGroups, r.limit)
+				} else if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
+					batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
+				} else {
+					r.metrics.Fallbacks["row_group_decoder_unsupported"]++
+					batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
+				}
+			} else if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
+				batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
+			} else {
 				r.metrics.Fallbacks["row_group_decoder_unsupported"]++
+				batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
 			}
+		} else if r.limit > 0 && r.filter == nil {
+			if limitedDecoder, ok := r.decoder.(LimitDecoder); ok {
+				batches, err = limitedDecoder.DecodeWithLimit(ctx, key, footer, r.projection, r.limit)
+			} else {
+				batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
+			}
+		} else {
 			batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
 		}
 		external.RecordScanPhase(ctx, external.ScanPhaseDecode, time.Since(started))
@@ -675,6 +705,9 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					rows = append(rows, row)
 					acceptedRows++
 				}
+			}
+			if r.limit > 0 && acceptedRows >= r.limit {
+				limitReached = true
 			}
 			if len(rows) > 0 {
 				batch.Rows = rows

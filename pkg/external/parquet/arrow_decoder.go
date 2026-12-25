@@ -32,16 +32,29 @@ type ArrowDecoder struct {
 }
 
 func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, projection []int) ([]external.ExternalBatch, error) {
-	return d.decode(ctx, key, footer, projection, nil)
+	return d.decode(ctx, key, footer, projection, nil, 0)
+}
+
+// DecodeWithLimit reads only enough record batches to satisfy limit. The
+// returned final batch is trimmed so callers never observe more than limit
+// rows, while the underlying Parquet reader avoids opening later pages.
+func (d ArrowDecoder) DecodeWithLimit(ctx context.Context, key string, footer Footer, projection []int, limit int64) ([]external.ExternalBatch, error) {
+	return d.decode(ctx, key, footer, projection, nil, limit)
 }
 
 // DecodeRowGroups is the metadata-pruning variant of Decode. The requested
 // row-group ordinals are validated by pqarrow before any data page is opened.
 func (d ArrowDecoder) DecodeRowGroups(ctx context.Context, key string, footer Footer, projection, rowGroups []int) ([]external.ExternalBatch, error) {
-	return d.decode(ctx, key, footer, projection, rowGroups)
+	return d.decode(ctx, key, footer, projection, rowGroups, 0)
 }
 
-func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, projection, rowGroups []int) ([]external.ExternalBatch, error) {
+// DecodeRowGroupsWithLimit combines row-group pruning with decoder-side
+// LIMIT, avoiding data-page reads after the limit has been reached.
+func (d ArrowDecoder) DecodeRowGroupsWithLimit(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64) ([]external.ExternalBatch, error) {
+	return d.decode(ctx, key, footer, projection, rowGroups, limit)
+}
+
+func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64) ([]external.ExternalBatch, error) {
 	if d.Store == nil {
 		return nil, fmt.Errorf("Parquet decoder requires an object store")
 	}
@@ -74,6 +87,7 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 	defer records.Release()
 
 	var batches []external.ExternalBatch
+	var decodedRows int64
 	for records.Next() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -85,7 +99,20 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 		if err != nil {
 			return nil, fmt.Errorf("convert Parquet batch for %s: %w", key, err)
 		}
+		if limit > 0 {
+			remaining := limit - decodedRows
+			if remaining <= 0 {
+				break
+			}
+			if int64(len(batch.Rows)) > remaining {
+				batch.Rows = batch.Rows[:remaining]
+			}
+		}
 		batches = append(batches, batch)
+		decodedRows += int64(len(batch.Rows))
+		if limit > 0 && decodedRows >= limit {
+			break
+		}
 	}
 	if err := records.Err(); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("read Parquet rows for %s: %w", key, err)
