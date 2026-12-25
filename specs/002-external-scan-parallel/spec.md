@@ -10,6 +10,20 @@
 Star: bounded parallel scanning of read-only Iceberg + Parquet External Tables
 inside one physically isolated TiDB instance.
 
+## Clarifications
+
+### Session 2026-12-25
+
+- Q: 是否同意 V1 执行采用文件级 ScanSplit，但 ScanSplit 契约从第一天支持
+  file/row-group/range 三类范围，未来 P3/P4 复用同一契约？ → A: 是。V1
+  只实现 file range，但契约、ID、重试、取消、去重和测试按未来多级 split
+  设计。
+
+**Evolution boundary**: V1 schedules one file per ScanSplit. The ScanSplit
+contract is range-shaped and versioned so a later release can schedule a
+row-group or byte/range sub-split without changing Snapshot, retry, cancellation,
+deduplication, or result-ownership semantics.
+
 ## User Scenarios & Testing
 
 ### User Story 1 - Run an interactive Hybrid Query with bounded parallel scan (Priority: P1)
@@ -157,8 +171,10 @@ cancellation, and limit/backpressure events.
   bounded concurrency inside one TiDB instance.
 - **FR-002**: The product MUST preserve one immutable Pinned Snapshot across all
   scan units in a statement.
-- **FR-003**: Each scan unit MUST carry enough stable identity, schema, Snapshot,
-  and authorization context to reject mismatches before data is emitted.
+- **FR-003**: Each scan unit MUST carry a stable ID, source identity, schema,
+  Snapshot, authorization context, and a typed range that can represent a file,
+  row-group, or byte/range sub-split; mismatches MUST be rejected before data is
+  emitted.
 - **FR-004**: The product MUST bound active readers, queued batches, memory, and
   remote request concurrency using explicit configuration or safe defaults.
 - **FR-005**: The product MUST apply backpressure when downstream operators or
@@ -174,9 +190,10 @@ cancellation, and limit/backpressure events.
 - **FR-010**: EXPLAIN ANALYZE and runtime metrics MUST expose common scan facts:
   source identity, Snapshot, selected units, rows, bytes, timing, concurrency,
   retries, cancellation, and resource-limit events.
-- **FR-011**: The implementation MUST preserve the connector-neutral ScanSplit
-  contract required by the North Star and leave a compatible seam for later
-  distributed External Scan.
+- **FR-011**: The implementation MUST preserve the connector-neutral, versioned
+  ScanSplit contract required by the North Star, including stable IDs,
+  idempotent result ownership, and typed ranges, so later distributed External
+  Scan can reuse it without changing V1 result or failure semantics.
 - **FR-012**: Lake Capability disabled behavior MUST remain unchanged for Native
   workloads.
 - **FR-013**: V1 MUST support only read-only Iceberg + Parquet through the
