@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/types"
 )
@@ -74,6 +75,15 @@ type TableProvider interface {
 type PinnedTableProvider interface {
 	NewReaderWithContext(context.Context, ExternalObjectContext) (BatchReader, error)
 }
+
+// ScanSplit aliases the connector-neutral split contract for executor callers.
+type ScanSplit = externalscan.ScanSplit
+
+// ScanSplitReader is the adapter seam used by the bounded Scan Controller.
+type ScanSplitReader = externalscan.SplitReader
+
+// ScanSplitReaderFactory creates one reader for a validated split.
+type ScanSplitReaderFactory = externalscan.SplitReaderFactory
 
 // ConnectorFactory creates a provider from server-side connector/profile
 // configuration. It is the runtime seam used by real TiDB instances; the

@@ -4,6 +4,7 @@ go_library(
     name = "scan",
     srcs = [
         "budget.go",
+        "controller.go",
         "errors.go",
         "model.go",
     ],
