@@ -17,7 +17,18 @@ REQUIRED = {
 def main() -> int:
     path = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).with_name("perf-p3-read-path.md"))
     text = path.read_text(encoding="utf-8")
-    lines = [line for line in text.splitlines() if line.startswith("|")]
+    all_lines = text.splitlines()
+    try:
+        header_index = next(i for i, line in enumerate(all_lines) if line.startswith("| Scenario | Mode |"))
+    except StopIteration:
+        header_index = -1
+    lines = []
+    if header_index >= 0:
+        for line in all_lines[header_index:]:
+            if line.startswith("|"):
+                lines.append(line)
+            elif lines:
+                break
     if len(lines) < 3:
         raise SystemExit(f"{path}: no evidence table found")
     header = [item.strip() for item in lines[0].strip("|").split("|")]

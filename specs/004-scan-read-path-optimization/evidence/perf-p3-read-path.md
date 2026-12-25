@@ -57,3 +57,39 @@ Command: `go test ./pkg/external/parquet -run '^$' -bench 'Benchmark(PruneRowGro
 - Wide columnar materialization, 4,096 rows × 8 columns: `1,782,525 ns/op`, `2,737,378 B/op`, 4,098 allocs. This is a measured conversion baseline for future Arrow-buffer elimination; no speedup claim is made yet.
 - Deterministic repeated-range test: direct mode issued 2 requests; optimized page/cache mode issued 1 remote request and recorded at least 1 cache hit for identical requested bytes.
 - `make test-external-read-path`: PASS (external unit, race, and read-path benchmarks).
+
+## Re-test 2026-12-26 — real MinIO S3
+
+Environment: `S3ObjectStore` → MinIO `127.0.0.1:19010`, bucket `warehouse`, object
+`real_p3.parquet` (1,177,300 bytes; 100,000 rows; 10 row groups; 3 columns;
+Snappy). Five sequential repetitions per mode. Baseline reads the full object and
+applies the same residual filter; optimized passes the equivalent row-group
+predicate to the decoder. P50 is the median of the five samples; rows must match.
+
+| Scenario | Baseline P50 | Optimized P50 | Change | Requests | Bytes | Rows |
+|---|---:|---:|---:|---:|---:|---:|
+| `id = 4242` | 95.664 ms | 14.009 ms | **85.4% faster** | 32 → 5 | 1,177,296 → 124,802 | 1 |
+| `id >= 50000` | 92.479 ms | 45.787 ms | **50.5% faster** | 32 → 17 | 1,177,296 → 584,353 | 50,000 |
+| `LIMIT 100` (no selective predicate) | 9.601 ms | 9.841 ms | 2.5% slower (noise-level) | 5 → 5 | 124,802 → 124,802 | 100 |
+
+The first two improvements are real I/O pruning gains. LIMIT alone has no new
+I/O benefit in this comparison because both paths already stop after the first
+batch.
+
+### Page-manager tuning check (same object, full scan)
+
+The page manager was explicitly enabled to test the new OceanBase-inspired
+mechanism; this is **not** the default path. Baseline full scan median was
+89.056 ms, 32 requests, 1,177,296 bytes. Results:
+
+| Read options | P50 | Requests | Bytes | Conclusion |
+|---|---:|---:|---:|---|
+| 64 KiB pages, no prefetch | 77.141 ms | 32 | 3,076,233 | Faster in this run, but 2.6× bytes; requires tuning |
+| 256 KiB pages, no prefetch | 98.235 ms | 32 | 8,248,881 | Negative; overfetch |
+| 4 KiB pages, no prefetch | 85.898 ms | 32 | 1,297,421 | Closest to baseline; slight latency gain |
+| 64 KiB pages, prefetch 1 | 131.638 ms | 59 | 4,841,009 | Negative; prefetch waste |
+| 64 KiB pages, prefetch 2 | 151.508 ms | 84 | 6,477,061 | Strong negative; do not enable default |
+
+Conclusion: row-group pruning is production-positive now. Page coalescing/prefetch
+needs access-pattern-aware tuning before enabling; the default remains disabled,
+so these experiments do not regress existing scans.
