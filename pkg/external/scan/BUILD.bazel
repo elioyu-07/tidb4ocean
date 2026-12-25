@@ -26,3 +26,11 @@ go_test(
     ],
     embed = [":scan"],
 )
+
+# Focused P3 target used by CI and release-gate jobs. Keep the alias separate
+# from the broad package target so diagnostics, budget, cancellation, and race
+# suites can be selected without pulling executor integration tests.
+test_suite(
+    name = "p3_scan_contract_suite",
+    tests = [":scan_test"],
+)
