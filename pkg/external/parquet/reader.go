@@ -633,6 +633,26 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
+		// A plain scan has no row-level work to do in this reader.  Return the
+		// decoder batches directly instead of allocating a second batch/row
+		// slice and copying every datum.  Projection is owned by the decoder,
+		// while row-group pruning (when requested) has already happened above.
+		// This keeps the pushdown seam from regressing the common full-scan
+		// path merely because the reader was constructed with P3 options.
+		if r.filter == nil && r.limit <= 0 {
+			r.batches = batches
+			r.idx = 0
+			r.metrics.ReadFiles++
+			for _, batch := range batches {
+				r.metrics.Rows += int64(len(batch.Rows))
+				for _, row := range batch.Rows {
+					for _, datum := range row {
+						r.metrics.Bytes += datum.EstimatedMemUsage()
+					}
+				}
+			}
+			continue
+		}
 		filtered := make([]external.ExternalBatch, 0, len(batches))
 		acceptedRows := r.delivered
 		limitReached := false

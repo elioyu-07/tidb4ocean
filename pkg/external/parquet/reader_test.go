@@ -76,6 +76,22 @@ func TestReaderLoadsFilesIncrementally(t *testing.T) {
 	require.Len(t, store.ranges, 2)
 }
 
+func TestReaderPlainScanReturnsDecoderBatchWithoutCopy(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	rows := [][]types.Datum{{types.NewIntDatum(1)}}
+	decoder := fakeDecoder{batches: []external.ExternalBatch{{Rows: rows}}}
+	reader := NewReader(store, []string{"orders.parquet"}, nil, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Same(t, &rows[0][0], &batch.Rows[0][0])
+}
+
 func TestReaderCancellationAndPermanentFailure(t *testing.T) {
 	store := &memoryStore{objects: map[string][]byte{"bad": []byte("bad")}}
 	reader := NewReader(store, []string{"bad"}, nil, fakeDecoder{}, 1)
