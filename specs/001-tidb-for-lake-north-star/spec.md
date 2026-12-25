@@ -16,12 +16,18 @@ Iceberg queries to distributed lake execution.
 
 - Q: 第一个可对外发布的版本，产品承诺应到哪一层？ → A: 第一版包含
   Catalog-native、Hybrid Query 和单 TiDB 内并行扫描；分布式 MPP 后续交付。
+- Q: V1 的用户入口，是否以 External Catalog + SET CATALOG +
+  catalog.namespace.table 作为唯一主路径？ → A: 旧 per-table DDL 移除，V1
+  只保留 Catalog-native 主路径。
 
 **Version boundary**: The first release includes Catalog-native External Table
 semantics, read-only Hybrid Query, and bounded parallel External Scan within one
 TiDB instance. Cross-TiDB distributed External Scan, Exchange, and distributed
 Join/Aggregation are later releases; their contracts must remain compatible with
-the first release but are not first-release acceptance gates.
+the first release but are not first-release acceptance gates. The only V1
+registration and resolution path is External Catalog plus Catalog-qualified
+names; per-table external-table DDL is removed rather than retained as a
+compatibility entry.
 
 ## User Scenarios & Testing
 
@@ -270,7 +276,8 @@ Catalog/object-storage release journey.
 - **FR-003**: The product MUST resolve one authoritative schema and one Pinned
   Snapshot for every statement that reads an External Table.
 - **FR-004**: The product MUST expose External Tables through ordinary SQL and
-  normal metadata/permission surfaces.
+  normal metadata/permission surfaces using the Catalog-native path; the V1
+  product MUST NOT expose per-table external-table registration DDL.
 - **FR-005**: The product MUST preserve correct results when projection, filter,
   LIMIT, partition pruning, or source-specific pushdown is unsupported.
 - **FR-006**: The product MUST support read-only Hybrid Queries that combine an
@@ -384,6 +391,8 @@ choices belong in the phase plan and ADRs.
   evolution support in the first release.
 - Hudi, Delta Lake, Hive, or other connectors before the common contract is
   proven by the first Iceberg path.
+- Per-table external-table DDL as a compatibility, rollback, or alternate
+  registration path.
 - Treating object storage as a SQL execution engine.
 - Replacing TiDB's Native execution path or requiring Lake Capability for Native
   workloads.
