@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"reflect"
 	"sync"
 	"time"
 )
@@ -93,6 +94,37 @@ func (r *DiagnosticRecorder) AddRowsBytes(rows, bytes int64) {
 	r.mu.Lock()
 	r.d.Rows += rows
 	r.d.Bytes += bytes
+	r.mu.Unlock()
+}
+func (r *DiagnosticRecorder) AddBatch(rows any, bytes int64) {
+	count := int64(0)
+	if rows != nil {
+		value := reflect.ValueOf(rows)
+		if value.Kind() == reflect.Slice || value.Kind() == reflect.Array {
+			count = int64(value.Len())
+		}
+	}
+	r.AddRowsBytes(count, bytes)
+}
+func (r *DiagnosticRecorder) AddReadFile() {
+	r.mu.Lock()
+	r.d.ReadFiles++
+	r.mu.Unlock()
+}
+func (r *DiagnosticRecorder) AddActive(delta int64) {
+	r.mu.Lock()
+	r.d.ActiveWork += delta
+	if r.d.ActiveWork < 0 {
+		r.d.ActiveWork = 0
+	}
+	r.mu.Unlock()
+}
+func (r *DiagnosticRecorder) AddQueued(delta int64) {
+	r.mu.Lock()
+	r.d.QueuedWork += delta
+	if r.d.QueuedWork < 0 {
+		r.d.QueuedWork = 0
+	}
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) AddRetry()        { r.mu.Lock(); r.d.Retries++; r.mu.Unlock() }

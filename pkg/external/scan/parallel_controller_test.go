@@ -147,10 +147,12 @@ func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		id := "split-" + string(rune('a'+i))
 		splits = append(splits, testSplit(id))
-		readers[id] = &fakeSplitReader{batches: []ExternalBatch{{SplitID: id, SnapshotID: "101", Rows: id}}, started: started, finished: finished, delay: 20 * time.Millisecond}
+		readers[id] = &fakeSplitReader{batches: []ExternalBatch{{SplitID: id, SnapshotID: "101", Rows: []string{id}}}, started: started, finished: finished, delay: 20 * time.Millisecond}
 	}
 	consumer := &collectingConsumer{}
-	controller, err := NewParallelController(testControllerConfig(splits, fakeFactory{readers: readers}, consumer), 2)
+	cfg := testControllerConfig(splits, fakeFactory{readers: readers}, consumer)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +167,13 @@ func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	}
 	if controller.State() != StateSucceeded {
 		t.Fatalf("state = %s, want succeeded", controller.State())
+	}
+	diagnostic := cfg.Diagnostic.Snapshot()
+	if diagnostic.SelectedFiles != 2 || diagnostic.ReadFiles != 2 || diagnostic.Rows != 2 {
+		t.Fatalf("unexpected work counters: %#v", diagnostic)
+	}
+	if diagnostic.ActiveWork != 0 || diagnostic.QueuedWork != 0 {
+		t.Fatalf("work permits not drained: %#v", diagnostic)
 	}
 }
 

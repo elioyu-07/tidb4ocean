@@ -56,7 +56,12 @@ func NewParallelController(config ControllerConfig, maxWorkers int) (*ParallelCo
 	controller := &ParallelController{Controller: NewController(nil), config: config, maxWorkers: maxWorkers}
 	if controller.config.Diagnostic != nil {
 		controller.config.Diagnostic.SetSplitCount(int64(len(config.Splits)))
-		controller.config.Diagnostic.SetConcurrency(int64(maxWorkers))
+		concurrency := maxWorkers
+		if len(config.Splits) > 0 && len(config.Splits) < concurrency {
+			concurrency = len(config.Splits)
+		}
+		controller.config.Diagnostic.SetConcurrency(int64(concurrency))
+		controller.config.Diagnostic.AddFiles(int64(len(config.Splits)), 0, 0)
 	}
 	if len(config.Splits) == 0 {
 		return controller, nil
@@ -174,6 +179,10 @@ produce:
 }
 
 func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err error) {
+	if p.config.Diagnostic != nil {
+		p.config.Diagnostic.AddActive(1)
+		defer p.config.Diagnostic.AddActive(-1)
+	}
 	maxAttempts := p.config.MaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = 2
@@ -224,6 +233,7 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 		return err
 	}
 	attempt.State = AttemptReading
+	readRecorded := false
 	for {
 		releaseRemote, remoteErr := p.config.Budget.Acquire(ctx, ResourceRemoteRequests, 1)
 		if remoteErr != nil {
@@ -261,11 +271,17 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 			attempt.State = AttemptFailed
 			return acquireErr
 		}
+		if p.config.Diagnostic != nil {
+			p.config.Diagnostic.AddQueued(1)
+		}
 		var releaseBytes func()
 		if batch.Bytes > 0 {
 			releaseBytes, acquireErr = p.config.Budget.Acquire(ctx, ResourceBytes, batch.Bytes)
 			if acquireErr != nil {
 				releaseQueue()
+				if p.config.Diagnostic != nil {
+					p.config.Diagnostic.AddQueued(-1)
+				}
 				if p.config.Diagnostic != nil && errors.Is(ClassifyError(acquireErr), ErrResourceLimit) {
 					p.config.Diagnostic.AddResourceLimit()
 				}
@@ -282,9 +298,19 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 			releaseBytes()
 		}
 		releaseQueue()
+		if p.config.Diagnostic != nil {
+			p.config.Diagnostic.AddQueued(-1)
+		}
 		if consumeErr != nil {
 			attempt.State = AttemptFailed
 			return consumeErr
+		}
+		if p.config.Diagnostic != nil {
+			if !readRecorded {
+				p.config.Diagnostic.AddReadFile()
+				readRecorded = true
+			}
+			p.config.Diagnostic.AddBatch(batch.Rows, batch.Bytes)
 		}
 	}
 }
