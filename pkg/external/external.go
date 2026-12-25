@@ -92,6 +92,12 @@ type ParallelScanPlanProvider interface {
 	PlanParallelScan(context.Context, ExternalObjectContext) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error)
 }
 
+// NewQueryBudget creates a statement budget against the shared Lake-instance
+// runtime. Session/executor callers provide only query-local overrides.
+func NewQueryBudget(limits externalscan.Limits) *externalscan.BudgetPair {
+	return externalscan.DefaultRuntime().NewQueryBudgetWithLimits(limits)
+}
+
 // ConnectorFactory creates a provider from server-side connector/profile
 // configuration. It is the runtime seam used by real TiDB instances; the
 // table-ID registry remains available for deterministic tests.

@@ -45,10 +45,16 @@ func NewRuntime(config Config) (*Runtime, error) {
 }
 
 func (r *Runtime) NewQueryBudget() *BudgetPair {
+	return r.NewQueryBudgetWithLimits(r.config.Query)
+}
+
+// NewQueryBudgetWithLimits applies a statement/session override while retaining
+// the shared process-level instance cap.
+func (r *Runtime) NewQueryBudgetWithLimits(query Limits) *BudgetPair {
 	if r == nil {
 		return nil
 	}
-	return NewBudgetPairWithInstance(r.config.Query, r.instance)
+	return NewBudgetPairWithInstance(query, r.instance)
 }
 
 func (r *Runtime) Config() Config {

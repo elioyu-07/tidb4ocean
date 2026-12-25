@@ -18,6 +18,7 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
@@ -31,6 +32,7 @@ import (
 // behind external.TableProvider.
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
+	vars          *variable.SessionVars
 	tableInfo     *model.TableInfo
 	objectContext *external.ExternalObjectContext
 	authorization *external.CatalogAuthorizationBinding
@@ -73,6 +75,7 @@ func newExternalTableReaderExec(
 	}
 	reader := &ExternalTableReaderExec{
 		BaseExecutorV2: exec.NewBaseExecutorV2(vars, schema, id),
+		vars:           vars,
 		tableInfo:      tableInfo,
 		columnOffsets:  columnOffsets,
 		scanPlanID:     scanPlanID,
@@ -161,7 +164,11 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			}
 			ctx = external.WithCatalogAuthorization(ctx, principal, e.authorization.Authorizer())
 		}
-		reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, nil)
+		queryBudget := external.NewQueryBudget(externalscan.Limits{
+			Readers: e.vars.ExternalScanMaxReaders, QueuedBatches: e.vars.ExternalScanMaxQueuedBatches,
+			Bytes: e.vars.ExternalScanMaxBytes, RemoteRequests: e.vars.ExternalScanMaxRemoteRequests,
+		})
+		reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, queryBudget)
 		if stderrors.Is(err, external.ErrPinnedProviderNotSupported) {
 			reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
 		}
