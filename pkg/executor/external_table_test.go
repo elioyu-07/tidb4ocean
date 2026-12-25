@@ -15,6 +15,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/domain"
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	metamodel "github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -136,13 +137,30 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "2", metricRows[0][5])
 	require.Equal(t, "projection", metricRows[0][7])
 	require.Equal(t, "filter,limit,aggregate", metricRows[0][8])
+	external.SetScanDiagnostic(tableInfo.Meta().ID, external.ScanDiagnostic{
+		SourceIdentity: externalscan.SourceIdentity{CatalogUUID: "catalog-uuid", Namespace: []string{"analytics"}, Table: "orders"},
+		SnapshotID:     "snapshot-101", SplitCount: 2, ReadFiles: 2, Concurrency: 2, Retries: 1,
+		FinalState: externalscan.StateSucceeded,
+	})
+	diagnosticRows := tk.MustQuery("SELECT source_catalog_uuid, source_namespace, source_table, pinned_snapshot, split_count, read_files, concurrency, retries, final_state FROM information_schema.tidb_external_scan_metrics WHERE table_id = " + fmt.Sprint(tableInfo.Meta().ID)).Rows()
+	require.Len(t, diagnosticRows, 1)
+	require.Equal(t, "catalog-uuid", diagnosticRows[0][0])
+	require.Equal(t, "analytics", diagnosticRows[0][1])
+	require.Equal(t, "orders", diagnosticRows[0][2])
+	require.Equal(t, "snapshot-101", diagnosticRows[0][3])
+	require.Equal(t, "2", diagnosticRows[0][4])
+	require.Equal(t, "0", diagnosticRows[0][5])
+	require.Equal(t, "2", diagnosticRows[0][6])
+	require.Equal(t, "1", diagnosticRows[0][7])
+	require.Equal(t, "succeeded", diagnosticRows[0][8])
 	externalExplain := tk.MustQuery("EXPLAIN SELECT id FROM orders").Rows()
 	// External scans execute in TiDB, not in a TiKV coprocessor task.
-	require.Equal(t, "root", externalExplain[1][2])
-	require.Contains(t, externalExplain[1][4], "external source:connector=mock")
-	require.Contains(t, externalExplain[1][4], "catalog=catalog-test")
-	require.Contains(t, externalExplain[1][4], "pushed-down:projection")
-	require.Contains(t, externalExplain[1][4], "residual:filter,limit,aggregate")
+	externalExplainRow := externalExplain[len(externalExplain)-1]
+	require.Equal(t, "root", externalExplainRow[2])
+	require.Contains(t, externalExplainRow[4], "external source:connector=mock")
+	require.Contains(t, externalExplainRow[4], "catalog=catalog-test")
+	require.Contains(t, externalExplainRow[4], "pushed-down:projection")
+	require.Contains(t, externalExplainRow[4], "residual:filter,limit,aggregate")
 	analyzed := tk.MustQuery("EXPLAIN ANALYZE SELECT id FROM orders LIMIT 10").Rows()
 	require.Len(t, analyzed, 3)
 	// Runtime rows must be reported on both the TableReader and its external

@@ -118,7 +118,7 @@ func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.
 			strings.Join(diagnostic.SourceIdentity.Namespace, "."), diagnostic.SourceIdentity.Table,
 			diagnostic.SnapshotID, diagnostic.SplitCount, diagnostic.ActiveWork, diagnostic.QueuedWork,
 			diagnostic.Concurrency, diagnostic.Retries, diagnostic.Cancellation,
-			diagnostic.BackpressureEvents, diagnostic.ResourceLimitEvents, diagnostic.FinalState,
+			diagnostic.BackpressureEvents, diagnostic.ResourceLimitEvents, string(diagnostic.FinalState),
 		))
 	}
 	slices.SortFunc(rows, func(a, b []types.Datum) int {
