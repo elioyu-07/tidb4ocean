@@ -1,0 +1,23 @@
+load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "scan",
+    srcs = [
+        "budget.go",
+        "controller.go",
+        "errors.go",
+        "model.go",
+    ],
+    importpath = "github.com/pingcap/tidb/pkg/external/scan",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "scan_test",
+    srcs = [
+        "budget_test.go",
+        "errors_test.go",
+        "model_test.go",
+    ],
+    embed = [":scan"],
+)
