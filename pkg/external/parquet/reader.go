@@ -598,7 +598,8 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				// all row groups and make the fallback visible to diagnostics.
 				r.metrics.Fallbacks["row_group_metadata_unavailable"]++
 			} else {
-				rowGroups, decisions := PruneRowGroups(groups, r.rowGroupPredicates)
+				var decisions []RowGroupDecision
+				rowGroups, decisions = PruneRowGroups(groups, r.rowGroupPredicates)
 				for _, decision := range decisions {
 					switch decision.Decision {
 					case rowGroupPruned:

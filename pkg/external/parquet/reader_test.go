@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
@@ -90,6 +91,34 @@ func TestReaderPlainScanReturnsDecoderBatchWithoutCopy(t *testing.T) {
 	batch, err := reader.Next(context.Background())
 	require.NoError(t, err)
 	require.Same(t, &rows[0][0], &batch.Rows[0][0])
+}
+
+type rowGroupRecordingDecoder struct {
+	groups []int
+	batch  external.ExternalBatch
+}
+
+func (d *rowGroupRecordingDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
+	return []external.ExternalBatch{d.batch}, nil
+}
+
+func (d *rowGroupRecordingDecoder) DecodeRowGroups(_ context.Context, _ string, _ Footer, _ []int, groups []int) ([]external.ExternalBatch, error) {
+	d.groups = append([]int(nil), groups...)
+	return []external.ExternalBatch{d.batch}, nil
+}
+
+func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": data}}
+	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
+		RowGroupPredicates: []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(1)}},
+	}, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, []int{0}, decoder.groups)
 }
 
 func TestReaderCancellationAndPermanentFailure(t *testing.T) {
