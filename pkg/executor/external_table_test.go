@@ -237,6 +237,8 @@ func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
 	ctx := context.Background()
 	req := rs.NewChunk(nil)
 	require.EqualError(t, rs.Next(ctx, req), "external source failed")
-	require.Equal(t, 1, req.NumRows())
+	// A post-delivery reader failure must fail the statement closed rather than
+	// returning a partial chunk as a successful result.
+	require.Zero(t, req.NumRows())
 	require.NoError(t, rs.Close())
 }
