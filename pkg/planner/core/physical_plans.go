@@ -1052,6 +1052,16 @@ func (ts *PhysicalTableScan) SetExternalObjectContext(objectContext external.Ext
 	return nil
 }
 
+// ExternalPushdownFilter returns the scan predicates in connector-neutral text
+// form. The predicates remain in the normal TiDB selection path as residual
+// work; this value is only a source-side optimization request.
+func (ts *PhysicalTableScan) ExternalPushdownFilter() string {
+	if ts == nil || len(ts.filterCondition) == 0 {
+		return ""
+	}
+	return expression.StringifyExpressionsWithCtx(ts.SCtx().GetExprCtx().GetEvalCtx(), ts.filterCondition)
+}
+
 // VectorIndexExtra is the extra information for vector index.
 type VectorIndexExtra struct {
 	// Note: Even if IndexInfo is not nil, it doesn't mean the VectorSearch push down

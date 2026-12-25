@@ -32,25 +32,27 @@ import (
 // behind external.TableProvider.
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
-	vars          *variable.SessionVars
-	tableInfo     *model.TableInfo
-	objectContext *external.ExternalObjectContext
-	authorization *external.CatalogAuthorizationBinding
-	reader        external.BatchReader
-	rows          [][]types.Datum
-	rowIdx        int
-	eof           bool
-	columnOffsets []int
-	metrics       external.ScanMetrics
-	diagnostic    external.ScanDiagnostic
-	diagnosticSet bool
-	scanStats     *execdetails.BasicRuntimeStats
-	scanPlanID    int
-	runtimeColl   *execdetails.RuntimeStatsColl
-	runtime       *externalScanRuntimeRecorder
-	runtimeGroup  *externalTaskRuntimeStats
-	firstBatchAt  time.Time
-	firstBatchSet bool
+	vars               *variable.SessionVars
+	tableInfo          *model.TableInfo
+	objectContext      *external.ExternalObjectContext
+	pushdownFilter     string
+	negotiatedPushdown *external.NegotiatedPushdown
+	authorization      *external.CatalogAuthorizationBinding
+	reader             external.BatchReader
+	rows               [][]types.Datum
+	rowIdx             int
+	eof                bool
+	columnOffsets      []int
+	metrics            external.ScanMetrics
+	diagnostic         external.ScanDiagnostic
+	diagnosticSet      bool
+	scanStats          *execdetails.BasicRuntimeStats
+	scanPlanID         int
+	runtimeColl        *execdetails.RuntimeStatsColl
+	runtime            *externalScanRuntimeRecorder
+	runtimeGroup       *externalTaskRuntimeStats
+	firstBatchAt       time.Time
+	firstBatchSet      bool
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -113,6 +115,12 @@ func newExternalTableReaderExecFromPlan(
 	return reader, nil
 }
 
+// SetPushdownFilter installs a source-side optimization request. The same
+// predicate remains in TiDB's normal selection path as residual work.
+func (e *ExternalTableReaderExec) SetPushdownFilter(filter string) {
+	e.pushdownFilter = filter
+}
+
 // SetObjectContext installs the immutable Catalog-native context selected at
 // statement planning. A context must be set before opening this executor; when
 // absent, legacy External Table execution retains its existing provider path.
@@ -172,9 +180,23 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			Readers: e.vars.ExternalScanMaxReaders, QueuedBatches: e.vars.ExternalScanMaxQueuedBatches,
 			Bytes: e.vars.ExternalScanMaxBytes, RemoteRequests: e.vars.ExternalScanMaxRemoteRequests,
 		})
-		reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, queryBudget)
-		if stderrors.Is(err, external.ErrPinnedProviderNotSupported) {
-			reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+		pinnedSnapshot := external.PinnedSnapshotContextForObject(*e.objectContext)
+		request := external.PushdownRequest{
+			Projection:      e.sourceProjection(),
+			Filter:          e.pushdownFilter,
+			SnapshotContext: &pinnedSnapshot,
+		}
+		var negotiated external.NegotiatedPushdown
+		reader, negotiated, err = external.NewReaderWithPushdown(ctx, e.tableInfo, *e.objectContext, request)
+		if err == nil {
+			e.negotiatedPushdown = &negotiated
+			e.metrics.PushedDown = negotiated.AcceptedFilter
+			e.metrics.Residual = negotiated.ResidualFilter
+		} else if stderrors.Is(err, external.ErrPushdownProviderNotSupported) {
+			reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, queryBudget)
+			if stderrors.Is(err, external.ErrPinnedProviderNotSupported) {
+				reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+			}
 		}
 	} else {
 		reader, err = external.NewReader(ctx, e.tableInfo)
@@ -268,6 +290,16 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 	e.publishMetrics()
 	e.publishRuntimeStats()
 	return nil
+}
+
+func (e *ExternalTableReaderExec) sourceProjection() []int {
+	projection := make([]int, 0, len(e.columnOffsets))
+	for _, offset := range e.columnOffsets {
+		if offset >= 0 {
+			projection = append(projection, offset)
+		}
+	}
+	return projection
 }
 
 func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, error) {

@@ -62,7 +62,7 @@ changing production behavior.
 ### Implementation for User Story 1
 
 - [x] T015 [US1] Implement safe predicate decomposition and connector capability negotiation in `pkg/external/capabilities.go`, citing `data-model.md: PushdownRequest.*`, `CapabilitySet.*`, and `NegotiatedPushdown.*` (FR-001–FR-004).
-- [ ] T016 [US1] Thread `PushdownRequest` and `NegotiatedPushdown` through `pkg/executor/builder.go` and `pkg/executor/external_table.go` using the immutable `PinnedSnapshotContext`, without reloading Catalog metadata (FR-002/FR-004).
+- [x] T016 [US1] Thread `PushdownRequest` and `NegotiatedPushdown` through `pkg/executor/builder.go` and `pkg/executor/external_table.go` using the immutable `PinnedSnapshotContext`, without reloading Catalog metadata (FR-002/FR-004).
 - [ ] T017 [US1] Apply accepted projection/filter/limit operations in `pkg/external/iceberg/catalog.go` and `pkg/external/parquet/reader.go`, retaining the complete residual predicate for TiDB evaluation when conversion is unsupported (FR-003–FR-006).
 - [ ] T018 [US1] Preserve SQL NULL/type/collation/order semantics in residual evaluation and early-close handling in `pkg/executor/external_table.go`, reusing V1 budgets and cancellation (FR-004/FR-010; US1/AC3).
 - [ ] T019 [US1] Run US1 focused, race, and Native regression tests; record supported/partial/unsupported result evidence and fallback classifications in the PR/Issue.

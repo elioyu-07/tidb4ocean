@@ -206,3 +206,45 @@ func (r *executorParallelSplitReader) Next(context.Context) (externalscan.Extern
 	return externalscan.ExternalBatch{SplitID: "split-1", SnapshotID: "101", Rows: [][]types.Datum{{types.NewIntDatum(7)}}}, nil
 }
 func (r *executorParallelSplitReader) Close() error { return nil }
+
+func TestExternalTableReaderExecNegotiatesPushdownFromPinnedPlan(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	provider := &executorPushdownProvider{}
+	external.RegisterConnector("executor-pushdown", func(context.Context, *model.TableInfo) (external.TableProvider, error) {
+		return provider, nil
+	})
+	t.Cleanup(func() { external.UnregisterConnector("executor-pushdown") })
+
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "executor-pushdown",
+	})
+	require.NoError(t, err)
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec, err := newExternalTableReaderExecFromPlan(variable.NewSessionVars(nil), expression.NewSchema(column), 1,
+		&model.TableInfo{ID: 1004, ExternalConnector: "executor-pushdown"}, []*expression.Column{column}, 0, &objectContext)
+	require.NoError(t, err)
+	exec.SetPushdownFilter("id = 1 AND unsupported_fn(id)")
+	require.NoError(t, exec.openReader(context.Background()))
+	require.Equal(t, "id = 1", provider.request.AcceptedFilter)
+	require.Equal(t, "unsupported_fn(id)", provider.request.ResidualFilter)
+	require.NoError(t, exec.Close())
+}
+
+type executorPushdownProvider struct{ request external.NegotiatedPushdown }
+
+func (p *executorPushdownProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return external.MockProvider{}.NewReader(context.Background(), nil)
+}
+
+func (p *executorPushdownProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter, FilterOperations: []external.FilterOperation{external.FilterEqual}}, nil
+}
+
+func (p *executorPushdownProvider) NewReaderWithPushdown(_ context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
+	p.request = request
+	return external.MockProvider{}.NewReader(context.Background(), nil)
+}

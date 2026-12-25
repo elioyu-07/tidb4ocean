@@ -496,6 +496,20 @@ func NewReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo,
 	return pinnedProvider.NewReaderWithContext(ctx, objectContext)
 }
 
+// PinnedSnapshotContextForObject adapts one immutable object context to the
+// connector-neutral statement context used by pushdown negotiation. The
+// external object identity and Snapshot are checked separately by the adapter;
+// the numeric ID is only a local contract token for this in-process seam.
+func PinnedSnapshotContextForObject(objectContext ExternalObjectContext) externalscan.PinnedSnapshotContext {
+	return externalscan.PinnedSnapshotContext{
+		SourceIdentity:    externalscan.SourceIdentity{CatalogUUID: objectContext.Identity.CatalogUUID, Namespace: append([]string(nil), objectContext.Identity.Namespace...), Table: objectContext.Identity.Table},
+		VirtualObjectID:   1,
+		SchemaFingerprint: objectContext.SchemaFingerprint,
+		SnapshotID:        strconv.FormatInt(objectContext.SnapshotID, 10),
+		ManifestList:      objectContext.ManifestList,
+	}
+}
+
 // NewReaderWithPushdown negotiates source operations once and passes the
 // immutable object context to a connector without reloading Catalog metadata.
 func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext, request PushdownRequest) (BatchReader, NegotiatedPushdown, error) {

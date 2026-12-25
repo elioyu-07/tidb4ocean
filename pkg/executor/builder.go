@@ -3883,6 +3883,9 @@ func (b *executorBuilder) buildTableReader(v *plannercore.PhysicalTableReader) e
 		reader, err := newExternalTableReaderExecFromPlan(
 			b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns, ts.ID(), ts.ExternalObjectContext, authorization...,
 		)
+		if err == nil {
+			reader.SetPushdownFilter(ts.ExternalPushdownFilter())
+		}
 		if err != nil {
 			b.err = err
 			return nil
