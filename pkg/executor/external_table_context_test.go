@@ -233,6 +233,9 @@ func TestExternalTableReaderExecNegotiatesPushdownFromPinnedPlan(t *testing.T) {
 	require.NoError(t, exec.openReader(context.Background()))
 	require.Equal(t, "id = 1", provider.request.AcceptedFilter)
 	require.Equal(t, "unsupported_fn(id)", provider.request.ResidualFilter)
+	exec.publishPushdownDiagnostic()
+	require.Equal(t, []string{"projection", "filter"}, exec.diagnostic.Pushdown.RequestedOperations)
+	require.Equal(t, []string{"projection", "filter"}, exec.diagnostic.Pushdown.AcceptedOperations)
 	require.NoError(t, exec.Close())
 
 	exec.SetPushdownFilter("unsupported_fn(id)")

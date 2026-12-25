@@ -402,6 +402,7 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		}
 		e.captureDiagnostic()
 	}
+	e.publishPushdownDiagnostic()
 	if e.diagnosticSet {
 		external.SetScanDiagnostic(e.tableInfo.ID, e.diagnostic)
 	}
@@ -440,6 +441,42 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	e.runtimeGroup.stats = stats
+}
+
+func (e *ExternalTableReaderExec) publishPushdownDiagnostic() {
+	if e.negotiatedPushdown == nil {
+		return
+	}
+	requested := make([]string, 0, 3)
+	accepted := make([]string, 0, 3)
+	if len(e.negotiatedPushdown.Projection) > 0 {
+		requested = append(requested, "projection")
+	}
+	if e.pushdownFilter != "" {
+		requested = append(requested, "filter")
+	}
+	if e.negotiatedPushdown.Limit > 0 {
+		requested = append(requested, "limit")
+	}
+	if len(e.negotiatedPushdown.AcceptedProjection) > 0 {
+		accepted = append(accepted, "projection")
+	}
+	if e.negotiatedPushdown.AcceptedFilter != "" {
+		accepted = append(accepted, "filter")
+	}
+	if e.negotiatedPushdown.LimitAccepted {
+		accepted = append(accepted, "limit")
+	}
+	fallbacks := make(map[string]int64, len(e.negotiatedPushdown.FallbackReasons))
+	for _, reason := range e.negotiatedPushdown.FallbackReasons {
+		fallbacks[string(reason)]++
+	}
+	e.diagnostic.Pushdown = external.PushdownDiagnostic{
+		RequestedOperations: requested,
+		AcceptedOperations:  accepted,
+		ResidualFilter:      e.negotiatedPushdown.ResidualFilter,
+		Fallbacks:           fallbacks,
+	}
 }
 
 func (e *ExternalTableReaderExec) captureDiagnostic() {

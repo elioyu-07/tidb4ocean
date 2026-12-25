@@ -128,6 +128,7 @@ func NewQueryBudget(limits externalscan.Limits) *externalscan.BudgetPair {
 }
 
 type ScanDiagnostic = externalscan.ScanDiagnostic
+type PushdownDiagnostic = externalscan.PushdownDiagnostic
 
 var scanDiagnostics sync.Map // map[int64]ScanDiagnostic
 
