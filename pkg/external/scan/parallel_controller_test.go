@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
@@ -86,6 +87,47 @@ func testControllerConfig(splits []ScanSplit, factory SplitReaderFactory, consum
 		Factory:  factory,
 		Consumer: consumer,
 	}
+}
+
+type flakySplitReader struct {
+	err     error
+	batches []ExternalBatch
+	idx     int
+}
+
+func (r *flakySplitReader) Open(context.Context, ScanSplit) error { return nil }
+func (r *flakySplitReader) Next(context.Context) (ExternalBatch, error) {
+	if r.err != nil {
+		err := r.err
+		r.err = nil
+		return ExternalBatch{}, err
+	}
+	if r.idx >= len(r.batches) {
+		return ExternalBatch{}, io.EOF
+	}
+	batch := r.batches[r.idx]
+	r.idx++
+	return batch, nil
+}
+func (r *flakySplitReader) Close() error { return nil }
+
+type retryFactory struct {
+	mu      sync.Mutex
+	created int
+	reader  *flakySplitReader
+}
+
+func (f *retryFactory) NewSplitReader(context.Context, ScanSplit) (SplitReader, error) {
+	f.mu.Lock()
+	f.created++
+	created := f.created
+	f.mu.Unlock()
+	// Each attempt gets a fresh reader instance, as a real connector would.
+	initialErr := error(nil)
+	if created == 1 {
+		initialErr = f.reader.err
+	}
+	return &flakySplitReader{err: initialErr, batches: append([]ExternalBatch(nil), f.reader.batches...)}, nil
 }
 
 func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
@@ -206,3 +248,77 @@ func TestParallelControllerRejectsIdentityMismatchBeforeReaderOpen(t *testing.T)
 		t.Fatal("reader opened after identity mismatch")
 	}
 }
+
+func TestParallelControllerRetriesTransientBeforeFirstBatch(t *testing.T) {
+	split := testSplit("retry")
+	consumer := &collectingConsumer{}
+	factory := &retryFactory{reader: &flakySplitReader{
+		err:     fmt.Errorf("temporary object-store outage: %w", ErrTransient),
+		batches: []ExternalBatch{{SplitID: split.SplitID, SnapshotID: split.SnapshotID, Rows: "row"}},
+	}}
+	cfg := testControllerConfig([]ScanSplit{split}, factory, consumer)
+	cfg.MaxAttempts = 2
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if factory.created != 2 {
+		t.Fatalf("created readers = %d, want 2", factory.created)
+	}
+	if len(consumer.ids) != 1 || consumer.ids[0] != split.SplitID {
+		t.Fatalf("delivered batches = %v, want one retry result", consumer.ids)
+	}
+	if got := cfg.Diagnostic.Snapshot().Retries; got != 1 {
+		t.Fatalf("retries = %d, want 1", got)
+	}
+}
+
+func TestParallelControllerDoesNotRetryAfterDelivery(t *testing.T) {
+	split := testSplit("post-delivery")
+	consumer := &collectingConsumer{}
+	factory := &postDeliveryFailureFactory{split: split}
+	cfg := testControllerConfig([]ScanSplit{split}, factory, consumer)
+	cfg.MaxAttempts = 2
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err == nil {
+		t.Fatal("post-delivery failure must fail closed")
+	}
+	if factory.created != 1 {
+		t.Fatalf("created readers = %d, want no replay after delivery", factory.created)
+	}
+	if len(consumer.ids) != 1 {
+		t.Fatalf("delivered batches = %v, want exactly one", consumer.ids)
+	}
+}
+
+type postDeliveryFailureFactory struct {
+	split   ScanSplit
+	created int
+}
+
+func (f *postDeliveryFailureFactory) NewSplitReader(context.Context, ScanSplit) (SplitReader, error) {
+	f.created++
+	return &postDeliveryFailureReader{split: f.split}, nil
+}
+
+type postDeliveryFailureReader struct {
+	split ScanSplit
+	step  int
+}
+
+func (r *postDeliveryFailureReader) Open(context.Context, ScanSplit) error { return nil }
+func (r *postDeliveryFailureReader) Next(context.Context) (ExternalBatch, error) {
+	r.step++
+	if r.step == 1 {
+		return ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: "row"}, nil
+	}
+	return ExternalBatch{}, fmt.Errorf("read after delivery: %w", ErrTransient)
+}
+func (r *postDeliveryFailureReader) Close() error { return nil }

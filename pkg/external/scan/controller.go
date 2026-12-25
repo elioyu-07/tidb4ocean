@@ -36,6 +36,9 @@ type ControllerConfig struct {
 	Factory    SplitReaderFactory
 	Consumer   BatchConsumer
 	Diagnostic *DiagnosticRecorder
+	// MaxAttempts bounds retries for one split. A zero value uses the V1
+	// default of two total attempts (one initial read plus one retry).
+	MaxAttempts int
 }
 
 // ParallelController executes validated file-level splits with bounded local
@@ -171,33 +174,63 @@ produce:
 }
 
 func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err error) {
+	maxAttempts := p.config.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 2
+	}
+	for attemptNumber := 1; attemptNumber <= maxAttempts; attemptNumber++ {
+		attempt := newSplitAttempt(split.SplitID, attemptNumber, maxAttempts)
+		if err := p.runSplitAttempt(ctx, split, &attempt); err != nil {
+			if attempt.canRetry(err) {
+				if p.config.Diagnostic != nil {
+					p.config.Diagnostic.AddRetry()
+				}
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: split %s exhausted retry attempts", ErrTransient, split.SplitID)
+}
+
+func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSplit, attempt *SplitAttempt) (err error) {
 	releaseReader, err := p.config.Budget.Acquire(ctx, ResourceReaders, 1)
 	if err != nil {
 		return err
 	}
 	defer releaseReader()
+
+	attempt.State = AttemptOpening
 	reader, err := p.config.Factory.NewSplitReader(ctx, split)
 	if err != nil {
+		attempt.State = AttemptFailed
 		return err
 	}
 	if reader == nil {
+		attempt.State = AttemptFailed
 		return fmt.Errorf("%w: nil reader for split %s", ErrInvalidSplit, split.SplitID)
 	}
 	defer func() {
 		closeErr := reader.Close()
 		if err == nil && closeErr != nil {
+			attempt.State = AttemptFailed
 			err = closeErr
 		}
 	}()
 	if err = reader.Open(ctx, split); err != nil {
+		attempt.State = AttemptFailed
 		return err
 	}
+	attempt.State = AttemptReading
 	for {
 		batch, nextErr := reader.Next(ctx)
 		if nextErr == io.EOF {
+			attempt.State = AttemptSucceeded
 			return nil
 		}
 		if nextErr != nil {
+			attempt.State = AttemptFailed
 			return nextErr
 		}
 		if batch.SplitID == "" {
@@ -207,15 +240,22 @@ func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err
 			batch.SnapshotID = split.SnapshotID
 		}
 		if batch.SplitID != split.SplitID || batch.SnapshotID != split.SnapshotID {
+			attempt.State = AttemptFailed
 			return fmt.Errorf("%w: batch from split %s", ErrSnapshotMismatch, split.SplitID)
 		}
 		releaseQueue, acquireErr := p.config.Budget.Acquire(ctx, ResourceQueuedBatches, 1)
 		if acquireErr != nil {
+			attempt.State = AttemptFailed
 			return acquireErr
 		}
+		// Mark ownership before invoking the consumer. A consumer error after
+		// this point must fail closed rather than replaying the split.
+		attempt.FirstBatchDelivered = true
+		attempt.State = AttemptDelivered
 		consumeErr := p.config.Consumer.Consume(ctx, batch)
 		releaseQueue()
 		if consumeErr != nil {
+			attempt.State = AttemptFailed
 			return consumeErr
 		}
 	}
