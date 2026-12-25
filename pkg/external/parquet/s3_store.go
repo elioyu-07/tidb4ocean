@@ -48,6 +48,29 @@ func (s S3ObjectStore) Size(ctx context.Context, key string) (int64, error) {
 	return *result.ContentLength, nil
 }
 
+// ObjectVersion returns a trusted object identity token for page-cache keys.
+// ETag is preferred; VersionId is included when the backend provides it. A
+// missing token causes callers to bypass cache reuse rather than guessing.
+func (s S3ObjectStore) ObjectVersion(ctx context.Context, key string) (string, error) {
+	if s.Client == nil || s.Bucket == "" {
+		return "", fmt.Errorf("S3 object store is not configured")
+	}
+	result, err := s.Client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.Bucket), Key: aws.String(s.objectKey(key)),
+	})
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, 0, 2)
+	if result.ETag != nil && strings.Trim(*result.ETag, "\"") != "" {
+		parts = append(parts, "etag:"+strings.Trim(*result.ETag, "\""))
+	}
+	if result.VersionId != nil && *result.VersionId != "" {
+		parts = append(parts, "version:"+*result.VersionId)
+	}
+	return strings.Join(parts, ";"), nil
+}
+
 func (s S3ObjectStore) ReadRange(ctx context.Context, key string, offset, length int64) ([]byte, error) {
 	if s.Client == nil || s.Bucket == "" {
 		return nil, fmt.Errorf("S3 object store is not configured")

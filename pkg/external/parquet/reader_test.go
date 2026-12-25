@@ -134,6 +134,28 @@ func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
 	require.Equal(t, []int{0}, decoder.groups)
 }
 
+func TestPruneRowGroupsBoundedMatchesSerialOrder(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(0), Max: int64(9)}}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(10), Max: int64(19)}}},
+	}
+	predicates := []MetadataPredicate{{Column: 0, Operation: PredicateGreaterEqual, Value: int64(15)}}
+	serialSelected, serialDecisions := PruneRowGroups(groups, predicates)
+	parallelSelected, parallelDecisions, err := PruneRowGroupsBounded(context.Background(), groups, predicates, MetadataPruneOptions{Workers: 3, Threshold: 1})
+	require.NoError(t, err)
+	require.Equal(t, serialSelected, parallelSelected)
+	require.Equal(t, serialDecisions, parallelDecisions)
+}
+
+func TestPruneRowGroupsBoundedCancellation(t *testing.T) {
+	groups := []RowGroupMetadata{{Index: 0, NumRows: 1, Columns: map[int]RowGroupColumnMetadata{}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, err := PruneRowGroupsBounded(ctx, groups, nil, MetadataPruneOptions{Workers: 2, Threshold: 1})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestReaderPassesLimitToDecoder(t *testing.T) {
 	object := make([]byte, 4+2+4+4)
 	copy(object[:4], "PAR1")

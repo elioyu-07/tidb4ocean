@@ -49,15 +49,111 @@ func LakeCapabilityEnabled() bool {
 	return lakeCapability.Load()
 }
 
+// ColumnarBatch is an optional source-neutral columnar representation.  It
+// deliberately stores TiDB Datums rather than Arrow values so the common
+// external package does not depend on a connector implementation.  Consumers
+// that only understand Rows can call MaterializeRows once; columnar-aware
+// consumers may keep the buffers column-oriented until release.
+type ColumnarBatch struct {
+	RowCount   int
+	Columns    [][]types.Datum
+	Projection []int
+	Bytes      int64
+
+	mu       sync.Mutex
+	rows     [][]types.Datum
+	released bool
+}
+
+// MaterializeRows creates a stable row view exactly once.  The returned view
+// aliases the batch-owned Datum values and is invalid after Release.
+func (b *ColumnarBatch) MaterializeRows() ([][]types.Datum, error) {
+	if b == nil {
+		return nil, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.released {
+		return nil, errors.New("columnar batch has been released")
+	}
+	if b.rows != nil {
+		return b.rows, nil
+	}
+	if b.RowCount < 0 {
+		return nil, errors.New("columnar batch has negative row count")
+	}
+	rows := make([][]types.Datum, b.RowCount)
+	for row := 0; row < b.RowCount; row++ {
+		rows[row] = make([]types.Datum, len(b.Columns))
+		for column, values := range b.Columns {
+			if row >= len(values) {
+				return nil, fmt.Errorf("columnar batch column %d has %d rows, want %d", column, len(values), b.RowCount)
+			}
+			rows[row][column] = values[row]
+		}
+	}
+	b.rows = rows
+	return rows, nil
+}
+
+// Release drops owned buffers and prevents future materialization.
+func (b *ColumnarBatch) Release() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.Columns = nil
+	b.Projection = nil
+	b.rows = nil
+	b.released = true
+	b.mu.Unlock()
+}
+
 // ExternalBatch is the TiDB-owned batch contract at the External Source seam.
-// Rows are kept as datums in the mock implementation; the executor converts
-// them to chunks and future connectors can provide a columnar representation
-// without exposing executor internals.
+// Rows remains the compatibility representation; Columnar may be populated by
+// an opt-in connector/decoder and materialized only by row-oriented consumers.
 type ExternalBatch struct {
 	SplitID    string
 	SnapshotID string
 	Rows       [][]types.Datum
+	Columnar   *ColumnarBatch
 	Bytes      int64
+	released   bool
+}
+
+// MaterializeRows returns the existing row view or creates it from Columnar.
+func (b *ExternalBatch) MaterializeRows() ([][]types.Datum, error) {
+	if b == nil {
+		return nil, nil
+	}
+	if b.released {
+		return nil, errors.New("external batch has been released")
+	}
+	if b.Rows != nil {
+		return b.Rows, nil
+	}
+	if b.Columnar == nil {
+		return nil, nil
+	}
+	rows, err := b.Columnar.MaterializeRows()
+	if err != nil {
+		return nil, err
+	}
+	b.Rows = rows
+	return rows, nil
+}
+
+// Release releases optional columnar ownership.  Row-only batches are no-op.
+func (b *ExternalBatch) Release() {
+	if b == nil {
+		return
+	}
+	if b.Columnar != nil {
+		b.Columnar.Release()
+	}
+	b.Rows = nil
+	b.Columnar = nil
+	b.released = true
 }
 
 // BatchReader reads one external scan. Implementations must return io.EOF only
@@ -209,6 +305,14 @@ type ScanMetrics struct {
 	Fallbacks                  map[string]int64
 	PushedDown                 string
 	Residual                   string
+	RemoteRequests             int64
+	RemoteBytes                int64
+	Prefetches                 int64
+	CacheHits                  int64
+	CacheMisses                int64
+	CacheEvictions             int64
+	MetadataWorkers            int64
+	MetadataThreshold          int64
 }
 
 // ScanPhase identifies a phase of an external scan. The phase names are kept

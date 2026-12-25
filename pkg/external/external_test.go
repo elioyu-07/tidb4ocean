@@ -222,6 +222,23 @@ func TestParallelReaderPrefersTerminalEOFOverReleasedContext(t *testing.T) {
 	require.NoError(t, reader.Close())
 }
 
+func TestColumnarBatchMaterializesOnceAndReleases(t *testing.T) {
+	batch := external.ExternalBatch{Columnar: &external.ColumnarBatch{
+		RowCount: 2,
+		Columns:  [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(2)}, {types.NewStringDatum("a"), types.NewStringDatum("b")}},
+	}}
+	rows, err := batch.MaterializeRows()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), rows[0][0].GetInt64())
+	require.Equal(t, "b", rows[1][1].GetString())
+	again, err := batch.MaterializeRows()
+	require.NoError(t, err)
+	require.Same(t, &rows[0][0], &again[0][0])
+	batch.Release()
+	_, err = batch.MaterializeRows()
+	require.Error(t, err)
+}
+
 func TestParallelReaderCloseAfterEarlyConsumerStopIsNotAnError(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })

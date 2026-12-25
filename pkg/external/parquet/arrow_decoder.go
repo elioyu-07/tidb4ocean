@@ -26,9 +26,15 @@ import (
 // connector. It keeps the object-store boundary range based: Arrow asks for
 // byte ranges through remoteReaderAtSeeker instead of requiring a local file.
 type ArrowDecoder struct {
-	Store     ObjectStore
-	BatchSize int64
-	Retries   int
+	Store       ObjectStore
+	BatchSize   int64
+	Retries     int
+	ReadOptions ReadOptions
+	ReadStats   *external.ScanMetrics
+	// Columnar keeps decoder output in a source-neutral columnar payload until
+	// a row-oriented consumer explicitly materializes it. It is opt-in so the
+	// existing Rows contract remains the default.
+	Columnar bool
 }
 
 func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, projection []int) ([]external.ExternalBatch, error) {
@@ -67,7 +73,28 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 		return nil, fmt.Errorf("decode Parquet metadata for %s: %w", key, err)
 	}
 	metadataValue.SetSourceFileSize(size)
-	source := &remoteReaderAtSeeker{ctx: ctx, store: d.Store, key: key, size: size, retries: d.Retries}
+	var manager *PageManager
+	if d.ReadOptions.Enabled {
+		manager, err = NewPageManager(ctx, d.Store, key, size, d.Retries, d.ReadOptions)
+		if err != nil {
+			return nil, err
+		}
+		defer func() {
+			manager.Close()
+			if d.ReadStats != nil {
+				metrics := manager.Metrics()
+				*d.ReadStats = external.ScanMetrics{
+					RemoteRequests: metrics.RemoteRequests,
+					RemoteBytes:    metrics.RemoteBytes,
+					Prefetches:     metrics.Prefetches,
+					CacheHits:      metrics.CacheHits,
+					CacheMisses:    metrics.CacheMisses,
+					CacheEvictions: metrics.CacheEvictions,
+				}
+			}
+		}()
+	}
+	source := &remoteReaderAtSeeker{ctx: ctx, store: d.Store, key: key, size: size, retries: d.Retries, manager: manager}
 	fileReader, err := file.NewParquetReader(source, file.WithMetadata(metadataValue))
 	if err != nil {
 		return nil, fmt.Errorf("open Parquet file %s: %w", key, err)
@@ -94,12 +121,18 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 		}
 		record := records.Record()
 		started := time.Now()
-		batch, err := recordBatchToExternal(record)
+		batch, err := recordBatchToExternal(record, d.Columnar)
 		external.RecordScanPhase(ctx, external.ScanPhaseConvert, time.Since(started))
 		if err != nil {
 			return nil, fmt.Errorf("convert Parquet batch for %s: %w", key, err)
 		}
 		if limit > 0 {
+			// LIMIT trimming needs a row view for the final batch. The normal
+			// columnar path stays lazy when no decoder-side limit is requested.
+			if _, materializeErr := batch.MaterializeRows(); materializeErr != nil {
+				return nil, fmt.Errorf("materialize limited Parquet batch for %s: %w", key, materializeErr)
+			}
+			batch.Columnar = nil
 			remaining := limit - decodedRows
 			if remaining <= 0 {
 				break
@@ -109,7 +142,11 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 			}
 		}
 		batches = append(batches, batch)
-		decodedRows += int64(len(batch.Rows))
+		rowCount := int64(len(batch.Rows))
+		if batch.Columnar != nil && batch.Columnar.RowCount > 0 {
+			rowCount = int64(batch.Columnar.RowCount)
+		}
+		decodedRows += rowCount
 		if limit > 0 && decodedRows >= limit {
 			break
 		}
@@ -120,9 +157,39 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 	return batches, nil
 }
 
-func recordBatchToExternal(record arrow.Record) (external.ExternalBatch, error) {
+// ScanMetrics implements the optional external metrics provider. ReadStats is
+// a caller-owned pointer so an ArrowDecoder value can still publish metrics
+// after its statement-scoped page manager closes.
+func (d ArrowDecoder) ScanMetrics() external.ScanMetrics {
+	if d.ReadStats == nil {
+		return external.ScanMetrics{}
+	}
+	return *d.ReadStats
+}
+
+func recordBatchToExternal(record arrow.Record, columnar bool) (external.ExternalBatch, error) {
 	rowCount := int(record.NumRows())
 	columnCount := int(record.NumCols())
+	if columnar {
+		columns := make([][]types.Datum, columnCount)
+		var bytes int64
+		for col := 0; col < columnCount; col++ {
+			values := make([]types.Datum, rowCount)
+			for row := 0; row < rowCount; row++ {
+				value, err := arrowDatum(record.Column(col), row)
+				if err != nil {
+					return external.ExternalBatch{}, fmt.Errorf("column %d row %d: %w", col, row, err)
+				}
+				values[row] = value
+				bytes += value.EstimatedMemUsage()
+			}
+			columns[col] = values
+		}
+		return external.ExternalBatch{
+			Columnar: &external.ColumnarBatch{RowCount: rowCount, Columns: columns, Bytes: bytes},
+			Bytes:    bytes,
+		}, nil
+	}
 	// Keep all Datum values in one backing array. A per-row allocation is
 	// disproportionately expensive for wide scans (100k rows creates 100k
 	// small heap objects) and provides no ownership benefit because the batch
@@ -197,6 +264,7 @@ type remoteReaderAtSeeker struct {
 	mu      sync.Mutex
 	pos     int64
 	retries int
+	manager *PageManager
 }
 
 func (r *remoteReaderAtSeeker) Read(p []byte) (int, error) {
@@ -222,6 +290,11 @@ func (r *remoteReaderAtSeeker) ReadAt(p []byte, offset int64) (int, error) {
 		length = remaining
 	}
 	started := time.Now()
+	if r.manager != nil {
+		n, err := r.manager.ReadAt(r.ctx, p, offset)
+		external.RecordScanPhase(r.ctx, external.ScanPhaseRead, time.Since(started))
+		return n, err
+	}
 	data, err := retry(r.ctx, r.retries, func() ([]byte, error) {
 		return r.store.ReadRange(r.ctx, r.key, offset, length)
 	})

@@ -10,6 +10,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,6 +40,40 @@ func TestArrowDecoderHonorsLimit(t *testing.T) {
 		rows += len(batch.Rows)
 	}
 	require.Equal(t, 3, rows)
+}
+
+func TestArrowDecoderOptionalColumnarBatchMatchesRows(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := fixtureStore{data: data}
+	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
+	require.NoError(t, err)
+	columnar, err := (ArrowDecoder{Store: store, BatchSize: 64, Columnar: true}).Decode(context.Background(), "test.parquet", foot, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, columnar)
+	require.Nil(t, columnar[0].Rows)
+	require.NotNil(t, columnar[0].Columnar)
+	rows, err := columnar[0].MaterializeRows()
+	require.NoError(t, err)
+	require.Len(t, rows, columnar[0].Columnar.RowCount)
+	require.NotEmpty(t, rows)
+}
+
+func TestArrowDecoderReadOptionsUseBoundedPageManager(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &countingPageStore{data: data, version: "v1"}
+	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
+	require.NoError(t, err)
+	stats := external.ScanMetrics{}
+	decoder := ArrowDecoder{Store: store, BatchSize: 64, ReadOptions: ReadOptions{
+		Enabled: true, PageSize: 64, MaxCoalesceBytes: 128, MaxPrefetchPages: 1,
+	}, ReadStats: &stats}
+	batches, err := decoder.Decode(context.Background(), "test.parquet", foot, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, batches)
+	require.Greater(t, stats.RemoteRequests, int64(0))
+	require.Greater(t, stats.RemoteBytes, int64(0))
 }
 
 type fixtureStore struct{ data []byte }
