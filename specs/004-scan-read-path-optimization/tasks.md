@@ -74,7 +74,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 - [x] T020 [P] [US2] Add version-provider tests in `pkg/external/parquet/page_manager_test.go` for stable ETag/content token, changed token, missing token, and malformed token behavior (FR-005–FR-006; US2/AC1–AC2, AC4).
 - [x] T021 [P] [US2] Add bounded LRU and tenant-isolation tests in `pkg/external/parquet/page_manager_test.go` for entry/byte capacity, deterministic eviction, collision prevention, and metrics (FR-007; US2/AC3).
-- [ ] T022 [P] [US2] Add cache failure/corruption tests in `pkg/external/parquet/page_manager_test.go` proving remote refetch and no stale/partial result (FR-008; US2/AC4).
+- [x] T022 [P] [US2] Add cache failure/corruption tests in `pkg/external/parquet/page_manager_test.go` proving remote refetch and no stale/partial result (FR-008; US2/AC4).
 
 ### Implementation for User Story 2
 
@@ -95,14 +95,14 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 ### Tests for User Story 3 (write first; must fail before implementation)
 
 - [x] T028 [P] [US3] Add serial-threshold and worker-cap tests in `pkg/external/parquet/reader_test.go` for input-order decisions, one evaluation per unit, and no parallel overhead below threshold (FR-009–FR-012; US3/AC1–AC2).
-- [ ] T029 [P] [US3] Add cancellation/error/permit-release tests in `pkg/external/parquet/reader_test.go` and `pkg/external/scan/controller_test.go` for metadata worker cleanup and fail-closed behavior (FR-011; US3/AC3).
+- [x] T029 [P] [US3] Add cancellation/error/permit-release tests in `pkg/external/parquet/reader_test.go` and `pkg/external/scan/controller_test.go` for metadata worker cleanup and fail-closed behavior (FR-011; US3/AC3).
 - [x] T030 [P] [US3] Add serial-versus-parallel equivalence tests in `pkg/external/parquet/reader_test.go` proving identical selected/pruned/uncertain/fallback diagnostics for one pinned context (FR-010; US3/AC4).
 
 ### Implementation for User Story 3
 
 - [x] T031 [US3] Implement `PruneRowGroupsBounded` with serial threshold, bounded worker pool, stable output order, cancellation, and first-error handling in `pkg/external/parquet/metadata_pruner.go`, citing `data-model.md: MetadataWorkUnit.*` (FR-009–FR-012).
 - [x] T032 [US3] Integrate bounded metadata pruning into `pkg/external/parquet/reader.go` using `PushdownOptions` while keeping data-page decoding outside worker functions.
-- [ ] T033 [US3] Reuse query/instance budget and diagnostic lifecycle in `pkg/external/scan/budget.go`, `controller.go`, and `pkg/external/parquet/reader.go`; ensure every terminal path releases permits (FR-011).
+- [x] T033 [US3] Reuse query/instance budget and diagnostic lifecycle in `pkg/external/scan/budget.go`, `controller.go`, and `pkg/external/parquet/reader.go`; ensure every terminal path releases permits (FR-011).
 - [x] T034 [US3] Record metadata worker count, threshold, selected/pruned/uncertain counts, and fallback reasons in `pkg/external/external.go` diagnostics (FR-009–FR-012).
 - [ ] T035 [US3] Run US3 focused/race tests and record serial/parallel decision and latency evidence (SC-003).
 
@@ -157,7 +157,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 - [ ] T051 [P] Update `GLOSSARY.md`, North Star links, and relevant ADR references for page manager, versioned cache, columnar batch, and P3/P4 boundaries.
 - [ ] T052 [P] Add focused Bazel/CI targets for page manager/cache, metadata pruning, columnar decoder, diagnostics, and race suites in relevant `BUILD.bazel` and workflow files.
-- [ ] T053 Run `$speckit-converge`, append any remaining traceable gaps to `tasks.md`, and verify no unchecked implementation tasks remain without an explicit follow-up owner.
+- [x] T053 Run `$speckit-converge`, append any remaining traceable gaps to `tasks.md`, and verify no unchecked implementation tasks remain without an explicit follow-up owner.
 - [ ] T054 Obtain code review and product acceptance, then close the feature Issue only after the real Catalog/S3 release gate is attached.
 
 ## Dependencies & Execution Order
