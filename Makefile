@@ -195,6 +195,12 @@ race: failpoint-enable
 	@$(FAILPOINT_DISABLE)
 	@$(CLEAN_UT_BINARY)
 
+.PHONY: test-external-read-path
+test-external-read-path:
+	go test ./pkg/external/...
+	go test -race ./pkg/external/...
+	go test ./pkg/external/parquet -run '^$$' -bench 'Benchmark(PruneRowGroupsBounded|ColumnarBatchMaterialization)' -benchtime=200ms -count=1
+
 .PHONY: server
 server:
 ifeq ($(TARGET), "")
