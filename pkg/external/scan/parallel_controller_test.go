@@ -298,6 +298,36 @@ func TestParallelControllerDoesNotRetryAfterDelivery(t *testing.T) {
 	}
 }
 
+func TestParallelControllerEnforcesBatchBytesBudget(t *testing.T) {
+	split := testSplit("bytes")
+	consumer := &collectingConsumer{}
+	reader := &fakeSplitReader{batches: []ExternalBatch{{
+		SplitID: split.SplitID, SnapshotID: split.SnapshotID, Rows: "row", Bytes: 3,
+	}}}
+	cfg := testControllerConfig([]ScanSplit{split}, fakeFactory{readers: map[string]*fakeSplitReader{split.SplitID: reader}}, consumer)
+	cfg.Budget = NewBudgetPair(
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 2, RemoteRequests: 1},
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 2, RemoteRequests: 1},
+	)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err == nil {
+		t.Fatal("batch larger than bytes budget must fail")
+	}
+	if len(consumer.ids) != 0 {
+		t.Fatalf("consumer received %v after bytes admission failure", consumer.ids)
+	}
+	if got := cfg.Diagnostic.Snapshot().ResourceLimitEvents; got != 1 {
+		t.Fatalf("resource limit events = %d, want 1", got)
+	}
+	if got := cfg.Budget.Used(ResourceBytes); got != 0 {
+		t.Fatalf("query bytes still held: %d", got)
+	}
+}
+
 type postDeliveryFailureFactory struct {
 	split   ScanSplit
 	created int

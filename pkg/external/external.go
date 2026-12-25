@@ -53,7 +53,10 @@ func LakeCapabilityEnabled() bool {
 // them to chunks and future connectors can provide a columnar representation
 // without exposing executor internals.
 type ExternalBatch struct {
-	Rows [][]types.Datum
+	SplitID    string
+	SnapshotID string
+	Rows       [][]types.Datum
+	Bytes      int64
 }
 
 // BatchReader reads one external scan. Implementations must return io.EOF only
@@ -558,7 +561,7 @@ func (c parallelBatchConsumer) Consume(ctx context.Context, batch externalscan.E
 		return fmt.Errorf("parallel external batch has unsupported rows type %T", batch.Rows)
 	}
 	select {
-	case c.results <- ExternalBatch{Rows: rows}:
+	case c.results <- ExternalBatch{SplitID: batch.SplitID, SnapshotID: batch.SnapshotID, Rows: rows, Bytes: batch.Bytes}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

@@ -224,7 +224,16 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 	}
 	attempt.State = AttemptReading
 	for {
+		releaseRemote, remoteErr := p.config.Budget.Acquire(ctx, ResourceRemoteRequests, 1)
+		if remoteErr != nil {
+			if p.config.Diagnostic != nil && errors.Is(ClassifyError(remoteErr), ErrResourceLimit) {
+				p.config.Diagnostic.AddResourceLimit()
+			}
+			attempt.State = AttemptFailed
+			return remoteErr
+		}
 		batch, nextErr := reader.Next(ctx)
+		releaseRemote()
 		if nextErr == io.EOF {
 			attempt.State = AttemptSucceeded
 			return nil
@@ -245,14 +254,32 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 		}
 		releaseQueue, acquireErr := p.config.Budget.Acquire(ctx, ResourceQueuedBatches, 1)
 		if acquireErr != nil {
+			if p.config.Diagnostic != nil && errors.Is(ClassifyError(acquireErr), ErrResourceLimit) {
+				p.config.Diagnostic.AddResourceLimit()
+			}
 			attempt.State = AttemptFailed
 			return acquireErr
+		}
+		var releaseBytes func()
+		if batch.Bytes > 0 {
+			releaseBytes, acquireErr = p.config.Budget.Acquire(ctx, ResourceBytes, batch.Bytes)
+			if acquireErr != nil {
+				releaseQueue()
+				if p.config.Diagnostic != nil && errors.Is(ClassifyError(acquireErr), ErrResourceLimit) {
+					p.config.Diagnostic.AddResourceLimit()
+				}
+				attempt.State = AttemptFailed
+				return acquireErr
+			}
 		}
 		// Mark ownership before invoking the consumer. A consumer error after
 		// this point must fail closed rather than replaying the split.
 		attempt.FirstBatchDelivered = true
 		attempt.State = AttemptDelivered
 		consumeErr := p.config.Consumer.Consume(ctx, batch)
+		if releaseBytes != nil {
+			releaseBytes()
+		}
 		releaseQueue()
 		if consumeErr != nil {
 			attempt.State = AttemptFailed

@@ -22,7 +22,7 @@ func ClassifyError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("%w: %v", ErrCancelled, err)
-	case errors.Is(err, ErrTransient), errors.Is(err, ErrPermanent), errors.Is(err, ErrAuthorization),
+	case errors.Is(err, ErrTransient), errors.Is(err, ErrPermanent), errors.Is(err, ErrAuthorization), errors.Is(err, ErrResourceLimit),
 		errors.Is(err, ErrSnapshotMismatch), errors.Is(err, ErrSchemaMismatch), errors.Is(err, ErrIdentityMismatch):
 		return err
 	default:
