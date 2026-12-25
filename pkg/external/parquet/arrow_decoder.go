@@ -121,18 +121,28 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 }
 
 func recordBatchToExternal(record arrow.Record) (external.ExternalBatch, error) {
-	rows := make([][]types.Datum, int(record.NumRows()))
+	rowCount := int(record.NumRows())
+	columnCount := int(record.NumCols())
+	// Keep all Datum values in one backing array. A per-row allocation is
+	// disproportionately expensive for wide scans (100k rows creates 100k
+	// small heap objects) and provides no ownership benefit because the batch
+	// already owns the converted values.
+	values := make([]types.Datum, rowCount*columnCount)
+	rows := make([][]types.Datum, rowCount)
+	var bytes int64
 	for row := range rows {
-		rows[row] = make([]types.Datum, int(record.NumCols()))
-		for col := 0; col < int(record.NumCols()); col++ {
+		start := row * columnCount
+		rows[row] = values[start : start+columnCount]
+		for col := 0; col < columnCount; col++ {
 			value, err := arrowDatum(record.Column(col), row)
 			if err != nil {
 				return external.ExternalBatch{}, fmt.Errorf("column %d row %d: %w", col, row, err)
 			}
 			rows[row][col] = value
+			bytes += value.EstimatedMemUsage()
 		}
 	}
-	return external.ExternalBatch{Rows: rows}, nil
+	return external.ExternalBatch{Rows: rows, Bytes: bytes}, nil
 }
 
 func arrowDatum(values arrow.Array, row int) (types.Datum, error) {

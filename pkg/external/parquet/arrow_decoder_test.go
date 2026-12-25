@@ -23,6 +23,7 @@ func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, batches)
 	require.NotEmpty(t, batches[0].Rows)
+	require.Greater(t, batches[0].Bytes, int64(0))
 }
 
 func TestArrowDecoderHonorsLimit(t *testing.T) {

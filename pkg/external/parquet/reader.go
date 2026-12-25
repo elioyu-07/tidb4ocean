@@ -676,6 +676,10 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 			r.metrics.ReadFiles++
 			for _, batch := range batches {
 				r.metrics.Rows += int64(len(batch.Rows))
+				if batch.Bytes > 0 {
+					r.metrics.Bytes += batch.Bytes
+					continue
+				}
 				for _, row := range batch.Rows {
 					for _, datum := range row {
 						r.metrics.Bytes += datum.EstimatedMemUsage()
