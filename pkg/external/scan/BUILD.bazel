@@ -18,6 +18,7 @@ go_test(
         "budget_test.go",
         "errors_test.go",
         "model_test.go",
+        "parallel_controller_test.go",
     ],
     embed = [":scan"],
 )

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -109,4 +110,60 @@ func TestConnectorExplainDisplayName(t *testing.T) {
 	require.Equal(t, "IcebergTableFullScan", external.ExplainExternalTableFullScanName("iceberg-rest"))
 	require.Equal(t, "External", external.ExplainSourceName("unknown-provider"))
 	require.Equal(t, "ExternalTableFullScan", external.ExplainExternalTableFullScanName("unknown-provider"))
+}
+
+type parallelTestProvider struct{}
+
+func (parallelTestProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return nil, errors.New("legacy reader should not be selected")
+}
+
+func (parallelTestProvider) PlanParallelScan(context.Context, external.ExternalObjectContext) (scan.PinnedSnapshotContext, []scan.ScanSplit, scan.SplitReaderFactory, error) {
+	split := scan.ScanSplit{ContractVersion: scan.CurrentContractVersion, SplitID: "split-1",
+		SourceIdentity:  scan.SourceIdentity{CatalogUUID: "catalog-1", Namespace: []string{"analytics"}, Table: "events"},
+		VirtualObjectID: 7, SchemaFingerprint: "schema-1", SnapshotID: "101", ManifestList: "manifest-101",
+		Range: scan.FileRange{Path: "file.parquet"}, AuthorizationRef: "cred-lake", ResultOwner: "split-1"}
+	return scan.PinnedSnapshotContext{SourceIdentity: split.SourceIdentity, VirtualObjectID: 7, SchemaFingerprint: "schema-1", SnapshotID: "101", ManifestList: "manifest-101"}, []scan.ScanSplit{split}, parallelTestFactory{}, nil
+}
+
+type parallelTestFactory struct{}
+
+func (parallelTestFactory) NewSplitReader(context.Context, scan.ScanSplit) (scan.SplitReader, error) {
+	return &parallelTestReader{}, nil
+}
+
+type parallelTestReader struct{ done bool }
+
+func (r *parallelTestReader) Open(context.Context, scan.ScanSplit) error { return nil }
+func (r *parallelTestReader) Next(context.Context) (scan.ExternalBatch, error) {
+	if r.done {
+		return scan.ExternalBatch{}, io.EOF
+	}
+	r.done = true
+	return scan.ExternalBatch{SplitID: "split-1", SnapshotID: "101", Rows: [][]types.Datum{{types.NewIntDatum(11)}}}, nil
+}
+func (r *parallelTestReader) Close() error { return nil }
+
+func TestParallelReaderUsesSplitProviderAndReturnsBatches(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(45)
+	external.RegisterProvider(tableID, parallelTestProvider{})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "events")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "test", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	reader, err := external.NewParallelReaderWithObjectContext(context.Background(), &model.TableInfo{ID: tableID, ExternalConnector: "test"}, objectContext, 1, nil)
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(11), batch.Rows[0][0].GetInt64())
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, reader.Close())
 }

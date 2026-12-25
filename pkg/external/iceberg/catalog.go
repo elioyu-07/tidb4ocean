@@ -9,6 +9,7 @@ package iceberg
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/external"
 	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	pmodel "github.com/pingcap/tidb/pkg/parser/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -506,6 +508,115 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 	return p.newReader(ctx, metadata)
 }
 
+// PlanParallelScan creates one connector-neutral file split per selected data
+// file from the immutable statement context. It does not reload the Catalog.
+func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.ExternalObjectContext) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {
+	if err := objectContext.Validate(); err != nil {
+		return externalscan.PinnedSnapshotContext{}, nil, nil, err
+	}
+	if p.Namespace != "" && !namespaceMatches(p.Namespace, objectContext.Identity.Namespace) {
+		return externalscan.PinnedSnapshotContext{}, nil, nil, fmt.Errorf("%w: namespace %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Namespace)
+	}
+	if p.Table != "" && p.Table != objectContext.Identity.Table {
+		return externalscan.PinnedSnapshotContext{}, nil, nil, fmt.Errorf("%w: table %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Table)
+	}
+	metadata := TableMetadata{MetadataLocation: objectContext.MetadataLocation, CurrentSnapshot: objectContext.SnapshotID,
+		ManifestLists: map[int64]string{objectContext.SnapshotID: objectContext.ManifestList}}
+	tasks, _, _, err := p.planTasks(ctx, metadata)
+	if err != nil {
+		return externalscan.PinnedSnapshotContext{}, nil, nil, err
+	}
+	virtualObjectID := stableVirtualObjectID(objectContext.VirtualObjectID)
+	identity := externalscan.SourceIdentity{CatalogUUID: objectContext.Identity.CatalogUUID,
+		Namespace: append([]string(nil), objectContext.Identity.Namespace...), Table: objectContext.Identity.Table}
+	snapshot := externalscan.PinnedSnapshotContext{SourceIdentity: identity, VirtualObjectID: virtualObjectID,
+		SchemaFingerprint: objectContext.SchemaFingerprint, SnapshotID: strconv.FormatInt(objectContext.SnapshotID, 10),
+		ManifestList: objectContext.ManifestList}
+	files := make(map[string]string)
+	var splits []externalscan.ScanSplit
+	fileIndex := 0
+	for _, task := range tasks {
+		for _, path := range task.DataFiles {
+			splitID := stableSplitID(objectContext.SnapshotID, task.Manifest, path, fileIndex)
+			files[splitID] = path
+			splits = append(splits, externalscan.ScanSplit{ContractVersion: externalscan.CurrentContractVersion,
+				SplitID: splitID, SourceIdentity: identity, VirtualObjectID: virtualObjectID,
+				SchemaFingerprint: objectContext.SchemaFingerprint, SnapshotID: snapshot.SnapshotID,
+				ManifestList: objectContext.ManifestList, Range: externalscan.FileRange{Path: path},
+				AuthorizationRef: nonEmptyAuthorizationRef(objectContext), ResultOwner: splitID})
+			fileIndex++
+		}
+	}
+	return snapshot, splits, icebergSplitReaderFactory{provider: p, files: files}, nil
+}
+
+func nonEmptyAuthorizationRef(objectContext external.ExternalObjectContext) string {
+	if objectContext.CredentialProfile != "" {
+		return objectContext.CredentialProfile
+	}
+	return "catalog-context"
+}
+
+func stableVirtualObjectID(value string) int64 {
+	digest := sha256.Sum256([]byte("virtual-object-v1|" + value))
+	result := int64(binary.BigEndian.Uint64(digest[:8]) &^ (uint64(1) << 63))
+	if result == 0 {
+		return 1
+	}
+	return result
+}
+
+func stableSplitID(snapshot int64, manifest, path string, index int) string {
+	digest := sha256.Sum256([]byte(fmt.Sprintf("iceberg-file-split-v1|%d|%s|%s|%d", snapshot, manifest, path, index)))
+	return "file-v1-" + hex.EncodeToString(digest[:12])
+}
+
+type icebergSplitReaderFactory struct {
+	provider *Provider
+	files    map[string]string
+}
+
+func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
+	fileRange, ok := split.Range.(externalscan.FileRange)
+	if !ok {
+		return nil, fmt.Errorf("%w: expected file range for split %s", externalscan.ErrUnsupportedRange, split.SplitID)
+	}
+	path := f.files[split.SplitID]
+	if path == "" {
+		path = fileRange.Path
+	}
+	if path != fileRange.Path {
+		return nil, fmt.Errorf("%w: split file path mismatch", externalscan.ErrIdentityMismatch)
+	}
+	if f.provider.Store == nil || f.provider.Decoder == nil {
+		return nil, errors.New("Iceberg split reader requires object store and decoder")
+	}
+	reader := externalparquet.NewReader(f.provider.Store, []string{path}, nil, f.provider.Decoder, f.provider.Retries)
+	return parquetSplitReader{reader: reader, split: split}, nil
+}
+
+type parquetSplitReader struct {
+	reader external.BatchReader
+	split  externalscan.ScanSplit
+}
+
+func (r parquetSplitReader) Open(ctx context.Context, split externalscan.ScanSplit) error {
+	if split.SplitID != r.split.SplitID || split.SnapshotID != r.split.SnapshotID {
+		return externalscan.ErrSnapshotMismatch
+	}
+	return r.reader.Open(ctx)
+}
+
+func (r parquetSplitReader) Next(ctx context.Context) (externalscan.ExternalBatch, error) {
+	batch, err := r.reader.Next(ctx)
+	if err != nil {
+		return externalscan.ExternalBatch{}, err
+	}
+	return externalscan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: batch.Rows}, nil
+}
+
+func (r parquetSplitReader) Close() error { return r.reader.Close() }
+
 func namespaceMatches(configured string, namespace []string) bool {
 	if len(namespace) == 1 {
 		return configured == namespace[0]
@@ -514,9 +625,28 @@ func namespaceMatches(configured string, namespace []string) bool {
 }
 
 func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (external.BatchReader, error) {
+	tasks, prunedFiles, pushedDown, err := p.planTasks(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	result := &reader{
+		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
+		pushedDown: pushedDown, residual: "sql-filter",
+	}
+	if p.Store != nil && p.Decoder != nil {
+		files := make([]string, 0, selectedFileCount(tasks))
+		for _, task := range tasks {
+			files = append(files, task.DataFiles...)
+		}
+		result.delegate = externalparquet.NewReader(p.Store, files, nil, p.Decoder, p.Retries)
+	}
+	return result, nil
+}
+
+func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]ScanTask, int64, string, error) {
 	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
 	if manifestPath == "" {
-		return nil, fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
+		return nil, 0, "", fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
 	}
 	started := time.Now()
 	var err error
@@ -526,7 +656,7 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
 		external.RecordScanPhase(ctx, external.ScanPhaseManifest, time.Since(started))
 		if err != nil {
-			return nil, err
+			return nil, 0, "", err
 		}
 	}
 	allTasks := tasks
@@ -544,18 +674,7 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 	if p.Prune != nil {
 		pushedDown = "partition-pruning"
 	}
-	result := &reader{
-		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
-		pushedDown: pushedDown, residual: "sql-filter",
-	}
-	if p.Store != nil && p.Decoder != nil {
-		files := make([]string, 0, selectedFileCount(tasks))
-		for _, task := range tasks {
-			files = append(files, task.DataFiles...)
-		}
-		result.delegate = externalparquet.NewReader(p.Store, files, nil, p.Decoder, p.Retries)
-	}
-	return result, nil
+	return tasks, prunedFiles, pushedDown, nil
 }
 
 func selectedFileCount(tasks []ScanTask) int {

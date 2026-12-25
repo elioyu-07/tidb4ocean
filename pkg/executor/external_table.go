@@ -7,6 +7,7 @@ package executor
 
 import (
 	"context"
+	stderrors "errors"
 	"io"
 	"strconv"
 	"strings"
@@ -160,7 +161,10 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			}
 			ctx = external.WithCatalogAuthorization(ctx, principal, e.authorization.Authorizer())
 		}
-		reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+		reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, nil)
+		if stderrors.Is(err, external.ErrPinnedProviderNotSupported) {
+			reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
+		}
 	} else {
 		reader, err = external.NewReader(ctx, e.tableInfo)
 	}
