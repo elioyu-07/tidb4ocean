@@ -17,10 +17,12 @@ import (
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
+	"github.com/pingcap/tidb/pkg/util/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -232,6 +234,12 @@ func TestExternalTableReaderExecNegotiatesPushdownFromPinnedPlan(t *testing.T) {
 	require.Equal(t, "id = 1", provider.request.AcceptedFilter)
 	require.Equal(t, "unsupported_fn(id)", provider.request.ResidualFilter)
 	require.NoError(t, exec.Close())
+
+	exec.SetPushdownFilter("unsupported_fn(id)")
+	require.NoError(t, exec.openReader(context.Background()))
+	require.Empty(t, provider.request.AcceptedFilter)
+	require.Equal(t, "unsupported_fn(id)", provider.request.ResidualFilter)
+	require.NoError(t, exec.Close())
 }
 
 type executorPushdownProvider struct{ request external.NegotiatedPushdown }
@@ -247,4 +255,19 @@ func (p *executorPushdownProvider) Capabilities(context.Context, external.Extern
 func (p *executorPushdownProvider) NewReaderWithPushdown(_ context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
 	p.request = request
 	return external.MockProvider{}.NewReader(context.Background(), nil)
+}
+
+func TestExternalTableReaderExecEvaluatesCompleteResidualWithNullSemantics(t *testing.T) {
+	sctx := mock.NewContext()
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	condition, err := expression.NewFunction(sctx.GetExprCtx(), ast.EQ, types.NewFieldType(mysql.TypeLonglong), column, &expression.Constant{
+		Value: types.NewIntDatum(1), RetType: types.NewFieldType(mysql.TypeLonglong),
+	})
+	require.NoError(t, err)
+	exec := newExternalTableReaderExec(sctx.GetSessionVars(), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	exec.SetEvalContext(sctx.GetExprCtx().GetEvalCtx())
+	exec.SetResidualConditions([]expression.Expression{condition})
+	rows, err := exec.applyResidualConditions(context.Background(), [][]types.Datum{{types.NewIntDatum(1)}, {types.NewIntDatum(2)}, {types.NewDatum(nil)}})
+	require.NoError(t, err)
+	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1)}}, rows)
 }

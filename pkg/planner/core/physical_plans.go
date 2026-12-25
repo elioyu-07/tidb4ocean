@@ -1062,6 +1062,16 @@ func (ts *PhysicalTableScan) ExternalPushdownFilter() string {
 	return expression.StringifyExpressionsWithCtx(ts.SCtx().GetExprCtx().GetEvalCtx(), ts.filterCondition)
 }
 
+// ExternalPushdownConditions returns the same predicates as expressions so the
+// executor can preserve TiDB three-valued residual semantics after a source
+// accepts only part of a request.
+func (ts *PhysicalTableScan) ExternalPushdownConditions() []expression.Expression {
+	if ts == nil {
+		return nil
+	}
+	return util.CloneExprs(ts.filterCondition)
+}
+
 // VectorIndexExtra is the extra information for vector index.
 type VectorIndexExtra struct {
 	// Note: Even if IndexInfo is not nil, it doesn't mean the VectorSearch push down

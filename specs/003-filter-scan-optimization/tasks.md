@@ -56,7 +56,7 @@ changing production behavior.
 ### Tests for User Story 1 (write first; must fail before implementation)
 
 - [x] T012 [P] [US1] Add capability negotiation tests in `pkg/external/capabilities_test.go` for simple comparisons, `IS NULL`/`IS NOT NULL`, conjunctions, projection, limit hints, unsupported functions/casts/collations/disjunctions, and complete `NegotiatedPushdown.residual_filter` (FR-001–FR-004; US1/AC1–AC2).
-- [ ] T013 [P] [US1] Add executor residual-correctness tests in `pkg/executor/external_table_test.go` for accepted, partial, and rejected predicates, including NULL and three-valued logic (FR-003/FR-004; US1/AC2).
+- [x] T013 [P] [US1] Add executor residual-correctness tests in `pkg/executor/external_table_test.go` for accepted, partial, and rejected predicates, including NULL and three-valued logic (FR-003/FR-004; US1/AC2).
 - [ ] T014 [P] [US1] Add Native-disabled compatibility tests in `pkg/executor/external_table_test.go` proving Native plans/results/resources are unchanged when Lake Capability is disabled (FR-011; US1/AC4).
 
 ### Implementation for User Story 1
@@ -64,7 +64,7 @@ changing production behavior.
 - [x] T015 [US1] Implement safe predicate decomposition and connector capability negotiation in `pkg/external/capabilities.go`, citing `data-model.md: PushdownRequest.*`, `CapabilitySet.*`, and `NegotiatedPushdown.*` (FR-001–FR-004).
 - [x] T016 [US1] Thread `PushdownRequest` and `NegotiatedPushdown` through `pkg/executor/builder.go` and `pkg/executor/external_table.go` using the immutable `PinnedSnapshotContext`, without reloading Catalog metadata (FR-002/FR-004).
 - [ ] T017 [US1] Apply accepted projection/filter/limit operations in `pkg/external/iceberg/catalog.go` and `pkg/external/parquet/reader.go`, retaining the complete residual predicate for TiDB evaluation when conversion is unsupported (FR-003–FR-006).
-- [ ] T018 [US1] Preserve SQL NULL/type/collation/order semantics in residual evaluation and early-close handling in `pkg/executor/external_table.go`, reusing V1 budgets and cancellation (FR-004/FR-010; US1/AC3).
+- [x] T018 [US1] Preserve SQL NULL/type/collation/order semantics in residual evaluation and early-close handling in `pkg/executor/external_table.go`, reusing V1 budgets and cancellation (FR-004/FR-010; US1/AC3).
 - [ ] T019 [US1] Run US1 focused, race, and Native regression tests; record supported/partial/unsupported result evidence and fallback classifications in the PR/Issue.
 
 **Checkpoint**: US1 is independently demonstrable with safe pushdown and exact residual correctness.

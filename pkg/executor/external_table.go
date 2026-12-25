@@ -36,6 +36,8 @@ type ExternalTableReaderExec struct {
 	tableInfo          *model.TableInfo
 	objectContext      *external.ExternalObjectContext
 	pushdownFilter     string
+	residualConditions expression.CNFExprs
+	evalContext        expression.EvalContext
 	negotiatedPushdown *external.NegotiatedPushdown
 	authorization      *external.CatalogAuthorizationBinding
 	reader             external.BatchReader
@@ -119,6 +121,18 @@ func newExternalTableReaderExecFromPlan(
 // predicate remains in TiDB's normal selection path as residual work.
 func (e *ExternalTableReaderExec) SetPushdownFilter(filter string) {
 	e.pushdownFilter = filter
+}
+
+// SetResidualConditions installs the complete TiDB predicate list. Source
+// pushdown is only an optimization; these conditions remain authoritative.
+func (e *ExternalTableReaderExec) SetResidualConditions(conditions []expression.Expression) {
+	e.residualConditions = append(e.residualConditions[:0], conditions...)
+}
+
+// SetEvalContext supplies the statement evaluation context for residual SQL
+// semantics (including NULL and collation behavior).
+func (e *ExternalTableReaderExec) SetEvalContext(evalContext expression.EvalContext) {
+	e.evalContext = evalContext
 }
 
 // SetObjectContext installs the immutable Catalog-native context selected at
@@ -280,6 +294,11 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			_ = e.Close()
 			return err
 		}
+		batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
+		if err != nil {
+			_ = e.Close()
+			return err
+		}
 		if len(batch.Rows) > 0 && !e.firstBatchSet {
 			e.runtime.RecordPhase(external.ScanPhaseFirstBatch, time.Since(e.firstBatchAt))
 			e.firstBatchSet = true
@@ -290,6 +309,30 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 	e.publishMetrics()
 	e.publishRuntimeStats()
 	return nil
+}
+
+func (e *ExternalTableReaderExec) applyResidualConditions(ctx context.Context, rows [][]types.Datum) ([][]types.Datum, error) {
+	if len(e.residualConditions) == 0 {
+		return rows, nil
+	}
+	filtered := make([][]types.Datum, 0, len(rows))
+	if e.evalContext == nil {
+		return nil, errors.New("external residual evaluation context is missing")
+	}
+	evalCtx := e.evalContext
+	for _, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		matched, _, err := expression.EvalBool(evalCtx, e.residualConditions, chunk.MutRowFromDatums(row).ToRow())
+		if err != nil {
+			return nil, err
+		}
+		if matched {
+			filtered = append(filtered, row)
+		}
+	}
+	return filtered, nil
 }
 
 func (e *ExternalTableReaderExec) sourceProjection() []int {

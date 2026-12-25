@@ -3885,6 +3885,8 @@ func (b *executorBuilder) buildTableReader(v *plannercore.PhysicalTableReader) e
 		)
 		if err == nil {
 			reader.SetPushdownFilter(ts.ExternalPushdownFilter())
+			reader.SetResidualConditions(ts.ExternalPushdownConditions())
+			reader.SetEvalContext(b.sctx.GetExprCtx().GetEvalCtx())
 		}
 		if err != nil {
 			b.err = err
