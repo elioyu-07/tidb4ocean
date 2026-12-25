@@ -9,6 +9,7 @@ import (
 	"context"
 	stderrors "errors"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,29 +33,31 @@ import (
 // behind external.TableProvider.
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
-	vars               *variable.SessionVars
-	tableInfo          *model.TableInfo
-	objectContext      *external.ExternalObjectContext
-	pushdownFilter     string
-	residualConditions expression.CNFExprs
-	evalContext        expression.EvalContext
-	negotiatedPushdown *external.NegotiatedPushdown
-	authorization      *external.CatalogAuthorizationBinding
-	reader             external.BatchReader
-	rows               [][]types.Datum
-	rowIdx             int
-	eof                bool
-	columnOffsets      []int
-	metrics            external.ScanMetrics
-	diagnostic         external.ScanDiagnostic
-	diagnosticSet      bool
-	scanStats          *execdetails.BasicRuntimeStats
-	scanPlanID         int
-	runtimeColl        *execdetails.RuntimeStatsColl
-	runtime            *externalScanRuntimeRecorder
-	runtimeGroup       *externalTaskRuntimeStats
-	firstBatchAt       time.Time
-	firstBatchSet      bool
+	vars                *variable.SessionVars
+	tableInfo           *model.TableInfo
+	objectContext       *external.ExternalObjectContext
+	pushdownFilter      string
+	residualConditions  expression.CNFExprs
+	evalContext         expression.EvalContext
+	negotiatedPushdown  *external.NegotiatedPushdown
+	requestedProjection []int
+	acceptedProjection  []int
+	authorization       *external.CatalogAuthorizationBinding
+	reader              external.BatchReader
+	rows                [][]types.Datum
+	rowIdx              int
+	eof                 bool
+	columnOffsets       []int
+	metrics             external.ScanMetrics
+	diagnostic          external.ScanDiagnostic
+	diagnosticSet       bool
+	scanStats           *execdetails.BasicRuntimeStats
+	scanPlanID          int
+	runtimeColl         *execdetails.RuntimeStatsColl
+	runtime             *externalScanRuntimeRecorder
+	runtimeGroup        *externalTaskRuntimeStats
+	firstBatchAt        time.Time
+	firstBatchSet       bool
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -195,8 +198,9 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			Bytes: e.vars.ExternalScanMaxBytes, RemoteRequests: e.vars.ExternalScanMaxRemoteRequests,
 		})
 		pinnedSnapshot := external.PinnedSnapshotContextForObject(*e.objectContext)
+		e.requestedProjection = e.sourceProjection()
 		request := external.PushdownRequest{
-			Projection:      e.sourceProjection(),
+			Projection:      e.requestedProjection,
 			Filter:          e.pushdownFilter,
 			SnapshotContext: &pinnedSnapshot,
 		}
@@ -205,6 +209,7 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 		reader, negotiated, err = external.NewReaderWithPushdown(ctx, e.tableInfo, *e.objectContext, request)
 		if err == nil {
 			e.negotiatedPushdown = &negotiated
+			e.acceptedProjection = append(e.acceptedProjection[:0], negotiated.AcceptedProjection...)
 			e.metrics.PushedDown = negotiated.AcceptedFilter
 			e.metrics.Residual = negotiated.ResidualFilter
 		} else if stderrors.Is(err, external.ErrPushdownProviderNotSupported) {
@@ -325,7 +330,8 @@ func (e *ExternalTableReaderExec) applyResidualConditions(ctx context.Context, r
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		matched, _, err := expression.EvalBool(evalCtx, e.residualConditions, chunk.MutRowFromDatums(row).ToRow())
+		residualRow := e.rowForResidual(row)
+		matched, _, err := expression.EvalBool(evalCtx, e.residualConditions, chunk.MutRowFromDatums(residualRow).ToRow())
 		if err != nil {
 			return nil, err
 		}
@@ -337,13 +343,45 @@ func (e *ExternalTableReaderExec) applyResidualConditions(ctx context.Context, r
 }
 
 func (e *ExternalTableReaderExec) sourceProjection() []int {
+	seen := make(map[int]struct{}, len(e.columnOffsets))
 	projection := make([]int, 0, len(e.columnOffsets))
-	for _, offset := range e.columnOffsets {
+	add := func(offset int) {
 		if offset >= 0 {
-			projection = append(projection, offset)
+			if _, ok := seen[offset]; !ok {
+				seen[offset] = struct{}{}
+				projection = append(projection, offset)
+			}
 		}
 	}
+	for _, offset := range e.columnOffsets {
+		add(offset)
+	}
+	for _, condition := range e.residualConditions {
+		for _, column := range expression.ExtractColumns(condition) {
+			add(column.Index)
+		}
+	}
+	slices.Sort(projection)
 	return projection
+}
+
+func (e *ExternalTableReaderExec) rowForResidual(row []types.Datum) []types.Datum {
+	if len(e.acceptedProjection) == 0 {
+		return row
+	}
+	maxOffset := -1
+	for _, offset := range e.acceptedProjection {
+		if offset > maxOffset {
+			maxOffset = offset
+		}
+	}
+	full := make([]types.Datum, maxOffset+1)
+	for i, offset := range e.acceptedProjection {
+		if i < len(row) && offset >= 0 {
+			full[offset] = row[i]
+		}
+	}
+	return full
 }
 
 func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, error) {
@@ -356,10 +394,20 @@ func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, 
 			projected[i] = types.NewIntDatum(0)
 			continue
 		}
-		if offset < 0 || offset >= len(row) {
-			return nil, errors.Errorf("external batch row has %d columns, requested column offset %d", len(row), offset)
+		rowOffset := offset
+		if len(e.acceptedProjection) > 0 {
+			rowOffset = -1
+			for projectedOffset, sourceOffset := range e.acceptedProjection {
+				if sourceOffset == offset {
+					rowOffset = projectedOffset
+					break
+				}
+			}
 		}
-		projected[i] = row[offset]
+		if rowOffset < 0 || rowOffset >= len(row) {
+			return nil, errors.Errorf("external batch row has %d columns, requested source column offset %d", len(row), offset)
+		}
+		projected[i] = row[rowOffset]
 	}
 	return projected, nil
 }
