@@ -531,7 +531,12 @@ func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext)
 // PlanParallelScanWithPushdown preserves bounded split execution while passing
 // the negotiated projection to each Parquet split reader.
 func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectContext external.ExternalObjectContext, negotiated external.NegotiatedPushdown) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {
-	snapshot, splits, factory, err := p.PlanParallelScan(ctx, objectContext)
+	// Convert only the connector-approved simple conjuncts into metadata
+	// predicates. Unsupported/partial expressions remain TiDB residual work;
+	// no Catalog lookup is performed while creating this statement-local clone.
+	optimizedProvider := *p
+	optimizedProvider.PartitionPredicates = parsePartitionPredicates(negotiated.AcceptedFilter)
+	snapshot, splits, factory, err := optimizedProvider.PlanParallelScan(ctx, objectContext)
 	if err != nil {
 		return externalscan.PinnedSnapshotContext{}, nil, nil, err
 	}
@@ -541,6 +546,53 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	}
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
 	return snapshot, splits, baseFactory, nil
+}
+
+func parsePartitionPredicates(filter string) []PartitionPredicate {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		return nil
+	}
+	parts := strings.Split(filter, " AND ")
+	predicates := make([]PartitionPredicate, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		upper := strings.ToUpper(part)
+		operation := ""
+		var column, raw string
+		for _, candidate := range []struct{ token, op string }{{" IS NOT NULL", "is_not_null"}, {" IS NULL", "is_null"}, {">=", "greater_equal"}, {"<=", "less_equal"}, {"!=", "not_equal"}, {"<>", "not_equal"}, {"=", "equal"}, {">", "greater"}, {"<", "less"}} {
+			if index := strings.Index(upper, candidate.token); index >= 0 {
+				column, raw, operation = strings.TrimSpace(part[:index]), strings.TrimSpace(part[index+len(candidate.token):]), candidate.op
+				break
+			}
+		}
+		if column == "" || operation == "" {
+			continue
+		}
+		value := parsePartitionLiteral(raw)
+		predicates = append(predicates, PartitionPredicate{Column: strings.Trim(column, "`"), Operation: operation, Value: value})
+	}
+	return predicates
+}
+
+func parsePartitionLiteral(value string) any {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if strings.EqualFold(value, "NULL") {
+		return nil
+	}
+	if len(value) >= 2 && ((value[0] == '\'' && value[len(value)-1] == '\'') || (value[0] == '"' && value[len(value)-1] == '"')) {
+		return value[1 : len(value)-1]
+	}
+	if parsed, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return parsed
+	}
+	if parsed, err := strconv.ParseFloat(value, 64); err == nil {
+		return parsed
+	}
+	return value
 }
 
 // PlanParallelScan creates one connector-neutral file split per selected data

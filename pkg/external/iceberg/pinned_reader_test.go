@@ -119,3 +119,11 @@ func TestProviderPlansStableFileSplitsFromPinnedContext(t *testing.T) {
 	require.Equal(t, splits[0].SnapshotID, splits[1].SnapshotID)
 	require.Equal(t, "file", splits[0].Range.Kind())
 }
+
+func TestParsePartitionPredicatesFromNegotiatedFilter(t *testing.T) {
+	predicates := parsePartitionPredicates("region = 'us' AND id >= 100 AND deleted_at IS NULL")
+	require.Len(t, predicates, 3)
+	require.Equal(t, PartitionPredicate{Column: "region", Operation: "equal", Value: "us"}, predicates[0])
+	require.Equal(t, PartitionPredicate{Column: "id", Operation: "greater_equal", Value: int64(100)}, predicates[1])
+	require.Equal(t, PartitionPredicate{Column: "deleted_at", Operation: "is_null", Value: nil}, predicates[2])
+}
