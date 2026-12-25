@@ -41,7 +41,7 @@ if (( query_rc == 0 )); then
   echo 'cancellation query completed instead of being interrupted' >&2
   exit 1
 fi
-if ! grep -Eiq 'interrupted|query execution was interrupted|1317' "$ERRORS"; then
+if ! grep -Eiq 'interrupted|query execution was interrupted|context canceled|context cancelled|1317' "$ERRORS"; then
   echo "cancellation returned an unexpected error: $(cat "$ERRORS")" >&2
   exit 1
 fi
