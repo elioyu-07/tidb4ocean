@@ -10,6 +10,38 @@
 project development method and defining the product path from Catalog-native
 Iceberg queries to distributed lake execution.
 
+## Clarifications
+
+### Session 2026-12-25
+
+- Q: 第一个可对外发布的版本，产品承诺应到哪一层？ → A: 第一版包含
+  Catalog-native、Hybrid Query 和单 TiDB 内并行扫描；分布式 MPP 后续交付。
+- Q: V1 的用户入口，是否以 External Catalog + SET CATALOG +
+  catalog.namespace.table 作为唯一主路径？ → A: 旧 per-table DDL 移除，V1
+  只保留 Catalog-native 主路径。
+- Q: V1 是否明确限定为只读 Iceberg 表、Parquet 文件和 Catalog 查询？ → A:
+  是。V1 只读 Iceberg + Parquet + Catalog-native 查询；写入、删除文件、time
+  travel 和跨存储事务分别作为后续 feature spec。
+- Q: V1 主要服务哪类 Lake Query 用户场景？ → A: 以生产交互式 Hybrid Query
+  为主，同时支持受控的中等规模批量查询；不承诺替代 Spark/Trino 的超大批处理。
+- Q: V1 是否继续采用 Lake 与 Native 分离部署的方式，以保护 Native 工作负载？
+  → A: 是，使用物理隔离的 TiDB 实例；单实例共享资源调度不作为 V1 隔离方案。
+
+**Version boundary**: The first release includes Catalog-native External Table
+semantics, read-only Hybrid Query, and bounded parallel External Scan within one
+TiDB instance. Cross-TiDB distributed External Scan, Exchange, and distributed
+Join/Aggregation are later releases; their contracts must remain compatible with
+the first release but are not first-release acceptance gates. The only V1
+registration and resolution path is External Catalog plus Catalog-qualified
+names; per-table external-table DDL is removed rather than retained as a
+compatibility entry. V1 is read-only Iceberg + Parquet + Catalog-native query;
+writes, delete files, time travel, and cross-storage transactions are later
+feature specifications. V1 prioritizes production interactive Hybrid Query and
+supports controlled medium-scale batch queries; it does not promise to replace
+Spark or Trino for very large batch processing.
+Lake and Native workloads use physically separate TiDB instances in V1; shared
+resource scheduling inside one instance is a later production feature.
+
 ## User Scenarios & Testing
 
 This document is the North Star product charter. It defines the intended
@@ -119,6 +151,10 @@ reading connector-specific internals.
 **Why this priority**: Production adoption requires explainability and safe
 operations, not only successful demo queries.
 
+V1 prioritizes production interactive Hybrid Query. Medium-scale batch queries
+are supported when they fit configured resource limits; replacing general
+purpose very-large-scale batch engines is outside the V1 promise.
+
 **Independent Test**: Run a representative query and inspect EXPLAIN,
 EXPLAIN ANALYZE, metrics, cancellation, and classified failure output.
 
@@ -158,15 +194,18 @@ resource usage, and measurable throughput improvement.
 ### User Story 7 - Scale External Scan across TiDB workers (Priority: P2)
 
 As an operator, I want external scan work to be distributed across multiple
-TiDB workers, so that Lake Query throughput scales beyond one TiDB instance
-without moving the source data into TiDB storage.
+TiDB workers, so that the product ultimately provides MPP-scale Lake Query
+throughput without moving the source data into TiDB storage.
 
-**Why this priority**: Distributed External Scan is the smallest MPP capability
+**Why this priority**: Distributed External Scan is the first MPP capability
 that materially expands the product's scale while preserving the no-copy value.
+It is a North Star destination and a later release, not a V1 release gate.
 
-**Independent Test**: Run a fixed large table query with one and multiple workers;
-verify result identity, split ownership, cancellation, worker failure behavior,
-and a documented throughput/efficiency curve.
+**Independent Test**: In the distributed release, run a fixed large table query
+with one and multiple workers; verify result identity, split ownership,
+cancellation, worker failure behavior, and a documented throughput/efficiency
+curve. V1 verifies the contracts needed to reach this test without changing
+single-node semantics.
 
 **Acceptance Scenarios**:
 
@@ -254,7 +293,8 @@ Catalog/object-storage release journey.
 - **FR-003**: The product MUST resolve one authoritative schema and one Pinned
   Snapshot for every statement that reads an External Table.
 - **FR-004**: The product MUST expose External Tables through ordinary SQL and
-  normal metadata/permission surfaces.
+  normal metadata/permission surfaces using the Catalog-native path; the V1
+  product MUST NOT expose per-table external-table registration DDL.
 - **FR-005**: The product MUST preserve correct results when projection, filter,
   LIMIT, partition pruning, or source-specific pushdown is unsupported.
 - **FR-006**: The product MUST support read-only Hybrid Queries that combine an
@@ -322,6 +362,14 @@ Catalog/object-storage release journey.
 - **SC-005**: Bounded parallel scan demonstrates a documented throughput gain on
   a multi-file dataset without violating result identity, memory limits, or
   remote bandwidth limits.
+- **SC-005a**: Representative production interactive Hybrid Queries complete
+  within the latency and resource targets defined by the V1 plan, while
+  medium-scale batch queries remain bounded by explicit admission and resource
+  limits.
+- **SC-005b**: A V1 release-gate deployment demonstrates that Lake and Native
+  workloads on physically separate TiDB instances do not share execution
+  resources, and Native regression behavior remains unchanged while Lake scans
+  run.
 - **SC-006**: Distributed External Scan demonstrates a documented scale curve
   across one and multiple workers, with split ownership, cancellation, worker
   failure, and retry behavior verified by automated tests.
@@ -335,8 +383,9 @@ Catalog/object-storage release journey.
 
 ## Assumptions
 
-- The first product path is read-only Iceberg through a configured Catalog with
-  Parquet data in object storage.
+- V1 is read-only Iceberg through a configured Catalog with Parquet data in
+  object storage. Writes, delete files, time travel, and cross-storage
+  transactions are separate future features.
 - The first Catalog and object-storage combinations are selected in the bounded
   feature specs; this North Star does not freeze provider-specific configuration.
 - The first phase supports the latest valid Snapshot at statement start. Time
@@ -344,6 +393,8 @@ Catalog/object-storage release journey.
   separate specifications.
 - Existing C1-C7 Catalog-native work is a baseline to be re-verified, not
   regenerated as new implementation work.
+- Lake and Native workloads are deployed on physically separate TiDB instances
+  for V1 isolation; shared resource scheduling within one instance is deferred.
 - Numeric throughput, latency, cost, and concurrency targets are established in
   each phase's plan from measured baseline data rather than guessed here.
 - Native TiDB behavior remains the compatibility baseline while Lake Capability
@@ -351,8 +402,10 @@ Catalog/object-storage release journey.
 
 ## North Star Boundaries
 
-This charter is not a direct implementation task list. After review, each phase
-must receive a bounded Spec Kit feature directory with its own clarification,
+This charter is not a direct implementation task list. MPP is an explicit North
+Star destination, while V1 is bounded to Catalog-native semantics, Hybrid Query,
+and single-node External Scan parallelism. After review, each phase must receive
+a bounded Spec Kit feature directory with its own clarification,
 plan, contracts, checklist, tasks, analysis, implementation, convergence, and
 release evidence. Product scope changes update this charter first; technical
 choices belong in the phase plan and ADRs.
@@ -366,6 +419,8 @@ choices belong in the phase plan and ADRs.
   evolution support in the first release.
 - Hudi, Delta Lake, Hive, or other connectors before the common contract is
   proven by the first Iceberg path.
+- Per-table external-table DDL as a compatibility, rollback, or alternate
+  registration path.
 - Treating object storage as a SQL execution engine.
 - Replacing TiDB's Native execution path or requiring Lake Capability for Native
   workloads.
