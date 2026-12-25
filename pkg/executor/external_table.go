@@ -42,6 +42,8 @@ type ExternalTableReaderExec struct {
 	eof           bool
 	columnOffsets []int
 	metrics       external.ScanMetrics
+	diagnostic    external.ScanDiagnostic
+	diagnosticSet bool
 	scanStats     *execdetails.BasicRuntimeStats
 	scanPlanID    int
 	runtimeColl   *execdetails.RuntimeStatsColl
@@ -135,6 +137,8 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
+	e.diagnostic = external.ScanDiagnostic{}
+	e.diagnosticSet = false
 	if e.objectContext != nil {
 		e.metrics.CatalogName = e.objectContext.CatalogName
 		e.metrics.SchemaID = e.objectContext.SchemaID
@@ -283,6 +287,7 @@ func (e *ExternalTableReaderExec) Close() error {
 		started := time.Now()
 		err = e.reader.Close()
 		e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(started))
+		e.captureDiagnostic()
 		e.reader = nil
 	}
 	e.publishRuntimeStats()
@@ -293,21 +298,24 @@ func (e *ExternalTableReaderExec) Close() error {
 }
 
 func (e *ExternalTableReaderExec) publishMetrics() {
-	if e.tableInfo == nil || e.reader == nil {
+	if e.tableInfo == nil {
 		return
 	}
 	metrics := e.metrics
-	if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
-		sourceMetrics := provider.ScanMetrics()
-		metrics.SnapshotID = sourceMetrics.SnapshotID
-		metrics.SelectedFiles = sourceMetrics.SelectedFiles
-		metrics.PrunedFiles = sourceMetrics.PrunedFiles
-		metrics.ReadFiles = sourceMetrics.ReadFiles
-		metrics.PushedDown = sourceMetrics.PushedDown
-		metrics.Residual = sourceMetrics.Residual
+	if e.reader != nil {
+		if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
+			sourceMetrics := provider.ScanMetrics()
+			metrics.SnapshotID = sourceMetrics.SnapshotID
+			metrics.SelectedFiles = sourceMetrics.SelectedFiles
+			metrics.PrunedFiles = sourceMetrics.PrunedFiles
+			metrics.ReadFiles = sourceMetrics.ReadFiles
+			metrics.PushedDown = sourceMetrics.PushedDown
+			metrics.Residual = sourceMetrics.Residual
+		}
+		e.captureDiagnostic()
 	}
-	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
-		external.SetScanDiagnostic(e.tableInfo.ID, diagnosticProvider.ScanDiagnostic())
+	if e.diagnosticSet {
+		external.SetScanDiagnostic(e.tableInfo.ID, e.diagnostic)
 	}
 	e.metrics = metrics
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
@@ -318,14 +326,13 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	stats := e.runtime.Snapshot()
-	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
-		diagnostic := diagnosticProvider.ScanDiagnostic()
-		stats.SplitCount = diagnostic.SplitCount
-		stats.Concurrency = diagnostic.Concurrency
-		stats.Cancellation = diagnostic.Cancellation
-		stats.BackpressureEvents = diagnostic.BackpressureEvents
-		stats.ResourceLimitEvents = diagnostic.ResourceLimitEvents
-		stats.FinalState = string(diagnostic.FinalState)
+	if e.diagnosticSet {
+		stats.SplitCount = e.diagnostic.SplitCount
+		stats.Concurrency = e.diagnostic.Concurrency
+		stats.Cancellation = e.diagnostic.Cancellation
+		stats.BackpressureEvents = e.diagnostic.BackpressureEvents
+		stats.ResourceLimitEvents = e.diagnostic.ResourceLimitEvents
+		stats.FinalState = string(e.diagnostic.FinalState)
 	}
 	stats.Rows = e.metrics.Rows
 	stats.Bytes = e.metrics.Bytes
@@ -341,6 +348,16 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	e.runtimeGroup.stats = stats
+}
+
+func (e *ExternalTableReaderExec) captureDiagnostic() {
+	if e.reader == nil {
+		return
+	}
+	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
+		e.diagnostic = diagnosticProvider.ScanDiagnostic()
+		e.diagnosticSet = true
+	}
 }
 
 type externalScanRuntimeRecorder struct {
