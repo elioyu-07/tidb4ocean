@@ -76,3 +76,114 @@ func BenchmarkP3SQLShapes(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkP3SQLShapesEquivalent compares pushdown with the same SQL work
+// performed above a plain reader.  The latter models the P3-pre path more
+// fairly than the diagnostic benchmark above: filter/limit CPU and output
+// cardinality are included on both sides.
+func BenchmarkP3SQLShapesEquivalent(b *testing.B) {
+	store, decoder := p3BenchFixture(10000)
+	type shape struct {
+		options     PushdownOptions
+		upperFilter func([]types.Datum) (bool, error)
+		upperLimit  int64
+	}
+	shapes := map[string]shape{
+		"full_scan":  {},
+		"projection": {options: PushdownOptions{Projection: []int{0}}},
+		"filter_equality": {
+			options: PushdownOptions{Filter: func(row []types.Datum) (bool, error) {
+				return row[0].GetInt64() == 4242, nil
+			}},
+			upperFilter: func(row []types.Datum) (bool, error) { return row[0].GetInt64() == 4242, nil },
+		},
+		"filter_range": {
+			options: PushdownOptions{Filter: func(row []types.Datum) (bool, error) {
+				return row[0].GetInt64() >= 5000, nil
+			}},
+			upperFilter: func(row []types.Datum) (bool, error) { return row[0].GetInt64() >= 5000, nil },
+		},
+		"limit": {
+			options:    PushdownOptions{Limit: 100},
+			upperLimit: 100,
+		},
+		"partial_residual": {
+			options: PushdownOptions{Filter: func(row []types.Datum) (bool, error) {
+				return row[0].GetInt64()%2 == 0, nil
+			}},
+			upperFilter: func(row []types.Datum) (bool, error) { return row[0].GetInt64()%2 == 0, nil },
+		},
+	}
+	for name, testShape := range shapes {
+		b.Run(name+"/p3_pushdown", func(b *testing.B) {
+			b.ReportAllocs()
+			rowsPerOp := int64(0)
+			for i := 0; i < b.N; i++ {
+				reader := NewReaderWithPushdown(store, []string{"bench.parquet"}, testShape.options, decoder, 0)
+				if err := reader.Open(context.Background()); err != nil {
+					b.Fatal(err)
+				}
+				for {
+					batch, err := reader.Next(context.Background())
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						b.Fatal(err)
+					}
+					rowsPerOp += int64(len(batch.Rows))
+				}
+				if err := reader.Close(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(rowsPerOp)/float64(b.N), "rows/op")
+		})
+
+		b.Run(name+"/pre_upper_filter", func(b *testing.B) {
+			b.ReportAllocs()
+			rowsPerOp := int64(0)
+			for i := 0; i < b.N; i++ {
+				reader := NewReader(store, []string{"bench.parquet"}, testShape.options.Projection, decoder, 0)
+				if err := reader.Open(context.Background()); err != nil {
+					b.Fatal(err)
+				}
+				accepted := int64(0)
+				stop := false
+				for {
+					batch, err := reader.Next(context.Background())
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						b.Fatal(err)
+					}
+					for _, row := range batch.Rows {
+						if testShape.upperLimit > 0 && accepted >= testShape.upperLimit {
+							stop = true
+							break
+						}
+						keep := true
+						if testShape.upperFilter != nil {
+							keep, err = testShape.upperFilter(row)
+							if err != nil {
+								b.Fatal(err)
+							}
+						}
+						if keep {
+							accepted++
+						}
+					}
+					if stop {
+						break
+					}
+				}
+				rowsPerOp += accepted
+				if err := reader.Close(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(rowsPerOp)/float64(b.N), "rows/op")
+		})
+	}
+}
