@@ -58,6 +58,7 @@ type ExternalTableReaderExec struct {
 	runtimeGroup        *externalTaskRuntimeStats
 	firstBatchAt        time.Time
 	firstBatchSet       bool
+	terminalError       error
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -162,6 +163,7 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
+	e.terminalError = nil
 	e.diagnostic = external.ScanDiagnostic{}
 	e.diagnosticSet = false
 	if e.objectContext != nil {
@@ -246,6 +248,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		}
 	}()
 	if err := ctx.Err(); err != nil {
+		e.terminalError = err
 		_ = e.Close()
 		return err
 	}
@@ -260,6 +263,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		return nil
 	}
 	if err := e.openReader(ctx); err != nil {
+		e.terminalError = err
 		return err
 	}
 	requiredRows := req.RequiredRows()
@@ -270,6 +274,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		for e.rowIdx < len(e.rows) && req.NumRows() < requiredRows {
 			row, err := e.projectRow(e.rows[e.rowIdx])
 			if err != nil {
+				e.terminalError = err
 				return err
 			}
 			req.AppendRow(chunk.MutRowFromDatums(row).ToRow())
@@ -291,17 +296,20 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(closeStarted))
 			e.publishRuntimeStats()
 			if closeErr != nil {
+				e.terminalError = closeErr
 				return closeErr
 			}
 			e.reader = nil
 			break
 		}
 		if err != nil {
+			e.terminalError = err
 			_ = e.Close()
 			return err
 		}
 		batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
 		if err != nil {
+			e.terminalError = err
 			_ = e.Close()
 			return err
 		}
@@ -419,6 +427,7 @@ func (e *ExternalTableReaderExec) Close() error {
 	if e.reader != nil {
 		started := time.Now()
 		err = e.reader.Close()
+		e.terminalError = err
 		e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(started))
 		e.captureDiagnostic()
 		e.reader = nil
@@ -456,6 +465,19 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		e.captureDiagnostic()
 	}
 	e.publishPushdownDiagnostic()
+	// A failed or cancelled scan must not publish partial rows/bytes as if they
+	// were a successful result. Selected/pruned facts remain useful for
+	// diagnosis, while delivered counters are fail-closed.
+	if e.diagnosticSet && (e.diagnostic.FinalState == externalscan.StateFailed || e.diagnostic.FinalState == externalscan.StateCancelled) {
+		metrics.Rows = 0
+		metrics.Bytes = 0
+		metrics.ReadFiles = 0
+	}
+	if e.terminalError != nil {
+		metrics.Rows = 0
+		metrics.Bytes = 0
+		metrics.ReadFiles = 0
+	}
 	if e.diagnosticSet {
 		external.SetScanDiagnostic(e.tableInfo.ID, e.diagnostic)
 	}

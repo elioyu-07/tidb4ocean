@@ -28,3 +28,11 @@ TiDB for Lake must expose Iceberg tables without requiring one local registratio
 - The first vertical slice must add Catalog persistence, resolver/context plumbing, cache invalidation, and worker restoration before removing the old external-table DDL.
 - The REST provider must follow Iceberg REST config/prefix, multi-level namespace, pagination, empty-table, and error semantics; the current minimal load-table client is not sufficient by itself.
 - P0 remains read-only latest-snapshot Iceberg. Time travel, richer discovery surfaces, and cross-Catalog JOIN optimization remain later slices while reusing the same pinned-snapshot contract.
+
+## P3 scan-optimization follow-up
+
+The P3 feature reuses this ADR's pinned schema/metadata/snapshot context. It may
+prune Iceberg files or Parquet row groups only when metadata is validated against
+that context; uncertain metadata is retained for residual evaluation. P3 remains
+single-TiDB and does not assign splits to workers. Distributed assignment and
+reassignment are explicitly deferred to the P4 contract.

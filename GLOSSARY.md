@@ -129,3 +129,16 @@ remote requests, and scan time. Effective admission uses the smaller available c
 Redacted plan/runtime facts for an External Scan: Catalog identity, Snapshot, files,
 rows, bytes, concurrency, retries, cancellation, resource events, phase timings, and
 terminal state. Credentials, signed URLs, and authorization headers are excluded.
+
+## Pruning Decision
+
+A statement-scoped, redacted decision for one file or Parquet row group. It records
+whether the unit was selected, pruned, or retained as uncertain, the metadata source
+used as proof, and the pinned Snapshot/schema binding. Uncertain metadata never
+excludes rows.
+
+## Retained Uncertain
+
+A metadata-pruning outcome meaning that the available partition, statistics,
+dictionary, Bloom, or page-index evidence could not safely prove exclusion. The unit
+remains eligible for normal reading and residual SQL evaluation.

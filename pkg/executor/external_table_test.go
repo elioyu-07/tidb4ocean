@@ -259,4 +259,8 @@ func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
 	// returning a partial chunk as a successful result.
 	require.Zero(t, req.NumRows())
 	require.NoError(t, rs.Close())
+	metrics, ok := external.LastScanMetrics(tableInfo.Meta().ID)
+	require.True(t, ok)
+	require.Zero(t, metrics.Rows)
+	require.Zero(t, metrics.Bytes)
 }

@@ -55,6 +55,21 @@ func TestNewReaderRequiresCapabilityAndProvider(t *testing.T) {
 	require.True(t, errors.Is(err, external.ErrProviderNotRegistered))
 }
 
+func TestScanMetricsCopiesFallbackCounters(t *testing.T) {
+	const tableID = int64(4242)
+	metrics := external.ScanMetrics{Fallbacks: map[string]int64{"metadata_corrupt": 1}}
+	external.SetScanMetrics(tableID, metrics)
+	t.Cleanup(func() { external.ResetScanMetrics(tableID) })
+	metrics.Fallbacks["metadata_corrupt"] = 99
+	got, ok := external.LastScanMetrics(tableID)
+	require.True(t, ok)
+	require.Equal(t, int64(1), got.Fallbacks["metadata_corrupt"])
+	got.Fallbacks["metadata_corrupt"] = 77
+	again, ok := external.LastScanMetrics(tableID)
+	require.True(t, ok)
+	require.Equal(t, int64(1), again.Fallbacks["metadata_corrupt"])
+}
+
 func TestNewReaderFallsBackToServerConnectorFactory(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })

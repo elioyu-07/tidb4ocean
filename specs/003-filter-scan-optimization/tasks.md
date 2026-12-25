@@ -100,16 +100,16 @@ changing production behavior.
 
 ### Tests for User Story 3 (write first; must fail before implementation)
 
-- [ ] T029 [P] [US3] Add EXPLAIN ANALYZE/runtime-stat tests in `pkg/executor/external_table_test.go` for requested/accepted/residual operations, selected/pruned/read units, fallback events, timings, and final state (FR-009; US3/AC1–AC3).
-- [ ] T030 [P] [US3] Add redaction tests in `pkg/external/external_test.go` and `pkg/external/scan/diagnostics_test.go` proving credentials, signed URLs, authorization headers, and raw provider payloads never appear (contracts/diagnostics.md; SC-006).
-- [ ] T031 [P] [US3] Add cancellation, metadata-error, residual-error, and partial-result tests in `pkg/executor/external_table_test.go` proving fail-closed metrics and cleanup (FR-008/FR-010; SC-004/SC-005).
+- [x] T029 [P] [US3] Add EXPLAIN ANALYZE/runtime-stat tests in `pkg/executor/external_table_test.go` for requested/accepted/residual operations, selected/pruned/read units, fallback events, timings, and final state (FR-009; US3/AC1–AC3).
+- [x] T030 [P] [US3] Add redaction tests in `pkg/external/external_test.go` and `pkg/external/scan/diagnostics_test.go` proving credentials, signed URLs, authorization headers, and raw provider payloads never appear (contracts/diagnostics.md; SC-006).
+- [x] T031 [P] [US3] Add cancellation, metadata-error, residual-error, and partial-result tests in `pkg/executor/external_table_test.go` proving fail-closed metrics and cleanup (FR-008/FR-010; SC-004/SC-005).
 
 ### Implementation for User Story 3
 
-- [ ] T032 [US3] Extend `ScanDiagnostic` aggregation in `pkg/external/scan/diagnostics.go` and `pkg/external/external.go` with `PushdownDiagnostic.*` fields from `data-model.md`, preserving terminal diagnostics after Close (FR-009).
-- [ ] T033 [US3] Render truthful pushdown/residual/pruning/fallback facts in EXPLAIN/InfoSchema surfaces in `pkg/executor/infoschema_reader.go` and `pkg/executor/external_table.go` (FR-009; SC-006).
-- [ ] T034 [US3] Ensure metrics and runtime stats distinguish requested, accepted, actual read, pruned, and retained-uncertain units; suppress successful partial metrics on failure/cancellation (contracts/diagnostics.md; FR-008/FR-009).
-- [ ] T035 [US3] Run US3 focused/race tests and verify all diagnostics/redaction/cleanup evidence against quickstart journeys.
+- [x] T032 [US3] Extend `ScanDiagnostic` aggregation in `pkg/external/scan/diagnostics.go` and `pkg/external/external.go` with `PushdownDiagnostic.*` fields from `data-model.md`, preserving terminal diagnostics after Close (FR-009).
+- [x] T033 [US3] Render truthful pushdown/residual/pruning/fallback facts in EXPLAIN/InfoSchema surfaces in `pkg/executor/infoschema_reader.go` and `pkg/executor/external_table.go` (FR-009; SC-006).
+- [x] T034 [US3] Ensure metrics and runtime stats distinguish requested, accepted, actual read, pruned, and retained-uncertain units; suppress successful partial metrics on failure/cancellation (contracts/diagnostics.md; FR-008/FR-009).
+- [x] T035 [US3] Run US3 focused/race tests and verify all diagnostics/redaction/cleanup evidence against quickstart journeys.
 
 **Checkpoint**: US3 is independently operable and measurable with no false pushdown claims or secret leakage.
 
@@ -117,7 +117,7 @@ changing production behavior.
 
 **Purpose**: Release evidence, documentation, CI, and traceability after all stories are green.
 
-- [ ] T036 [P] Update `specs/003-filter-scan-optimization/quickstart.md`, `GLOSSARY.md`, North Star links, and architecture ADR references for the P3/P4 boundary (FR-012/FR-013).
+- [x] T036 [P] Update `specs/003-filter-scan-optimization/quickstart.md`, `GLOSSARY.md`, North Star links, and architecture ADR references for the P3/P4 boundary (FR-012/FR-013).
 - [ ] T037 [P] Add focused CI/Bazel targets for capability, pruning, Parquet metadata, executor, diagnostics, and race suites in relevant `BUILD.bazel` and workflow files.
 - [ ] T038 Run the deterministic acceptance matrix, Native regression, focused/race suites, and real Catalog/S3 journey; record baseline/optimized medians, work reduction, resource ceilings, and redaction evidence on the Issue/PR (SC-001, SC-002, SC-003, SC-004, SC-005, SC-006, SC-007, SC-008).
 - [ ] T039 Run `$speckit-analyze` after task generation, resolve every finding in the owning artifact, and record the read-only analysis report.

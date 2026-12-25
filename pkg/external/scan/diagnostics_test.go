@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,5 +71,22 @@ func TestPushdownDiagnosticRedactsAndTracksTruthfulOperations(t *testing.T) {
 	}
 	if _, leaked := redacted["authorization_header"]; leaked {
 		t.Fatal("diagnostic must not expose credentials")
+	}
+}
+
+func TestPushdownDiagnosticNeverIncludesProviderPayloadsOrCredentials(t *testing.T) {
+	diagnostic := PushdownDiagnostic{
+		ResidualFilter: "authorization='Bearer super-secret' AND url='https://signed.example/x?sig=secret'",
+		Fallbacks:      map[string]int64{"metadata_corrupt": 1},
+	}
+	redacted := diagnostic.Redacted()
+	value, ok := redacted["residual_filter"].(string)
+	if !ok || value == diagnostic.ResidualFilter || value == "" {
+		t.Fatalf("residual filter was not hashed: %#v", redacted)
+	}
+	for _, secret := range []string{"super-secret", "signed.example", "Bearer", "sig=secret"} {
+		if strings.Contains(value, secret) {
+			t.Fatalf("secret %q leaked in diagnostic %q", secret, value)
+		}
 	}
 }

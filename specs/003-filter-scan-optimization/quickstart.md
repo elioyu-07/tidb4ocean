@@ -65,3 +65,15 @@ Acceptance requires:
 
 A fixed latency percentage is not required. Record repetitions, baseline,
 optimized median, work reduction, and resource ceilings in the Issue/PR.
+
+## 5. Current implementation boundary
+
+The implementation in this feature directory is the P3 single-TiDB slice of
+the North Star roadmap (`specs/001-tidb-for-lake-north-star/spec.md`). It owns
+predicate negotiation, residual evaluation, Iceberg partition/file pruning,
+Parquet row-group metadata, and redacted scan evidence. Worker assignment,
+Exchange, distributed joins/aggregations, and cross-worker reassignment remain
+P4/P5 work and must not be added to this feature.
+
+The local acceptance evidence is recorded in
+`specs/003-filter-scan-optimization/evidence/us1-us2.md`.
