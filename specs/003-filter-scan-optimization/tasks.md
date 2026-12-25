@@ -33,17 +33,17 @@ changing production behavior.
 
 ### Contract tests first
 
-- [ ] T004 [P] Add `PushdownRequest`, `CapabilitySet`, and `NegotiatedPushdown` contract tests in `pkg/external/capabilities_test.go` covering `PushdownRequest.projection`, `PushdownRequest.filter`, `PushdownRequest.limit`, `PushdownRequest.snapshot_context`, `CapabilitySet.projection`, `CapabilitySet.filter`, `CapabilitySet.limit`, `CapabilitySet.metadata_pruning`, and `NegotiatedPushdown.residual_filter` per `data-model.md` and FR-001–FR-004.
-- [ ] T005 [P] Add pruning contract tests in `pkg/external/iceberg/pruning_test.go` for `PruningDecision.unit_id`, `PruningDecision.decision`, `PruningDecision.metadata_source`, `PruningDecision.predicate_fingerprint`, and `PruningDecision.reason` per `data-model.md` and FR-005–FR-008.
-- [ ] T006 [P] Add diagnostic redaction/truthfulness tests in `pkg/external/scan/diagnostics_test.go` for `PushdownDiagnostic.requested_operations`, `accepted_operations`, `residual_filter`, `selected_units`, `pruned_units`, `retained_uncertain_units`, `rows`, `bytes`, `fallbacks`, and `phase_timings` per `data-model.md`, `contracts/diagnostics.md`, and FR-009.
+- [x] T004 [P] Add `PushdownRequest`, `CapabilitySet`, and `NegotiatedPushdown` contract tests in `pkg/external/capabilities_test.go` covering `PushdownRequest.projection`, `PushdownRequest.filter`, `PushdownRequest.limit`, `PushdownRequest.snapshot_context`, `CapabilitySet.projection`, `CapabilitySet.filter`, `CapabilitySet.limit`, `CapabilitySet.metadata_pruning`, and `NegotiatedPushdown.residual_filter` per `data-model.md` and FR-001–FR-004.
+- [x] T005 [P] Add pruning contract tests in `pkg/external/iceberg/pruning_test.go` for `PruningDecision.unit_id`, `PruningDecision.decision`, `PruningDecision.metadata_source`, `PruningDecision.predicate_fingerprint`, and `PruningDecision.reason` per `data-model.md` and FR-005–FR-008.
+- [x] T006 [P] Add diagnostic redaction/truthfulness tests in `pkg/external/scan/diagnostics_test.go` for `PushdownDiagnostic.requested_operations`, `accepted_operations`, `residual_filter`, `selected_units`, `pruned_units`, `retained_uncertain_units`, `rows`, `bytes`, `fallbacks`, and `phase_timings` per `data-model.md`, `contracts/diagnostics.md`, and FR-009.
 - [ ] T007 [P] Add failure/cancellation/resource tests in `pkg/external/scan/controller_test.go` for metadata planning, pruning, residual evaluation, early close, and permit release per `contracts/pushdown.md`, `contracts/pruning.md`, and FR-010.
 
 ### Foundational implementation
 
-- [ ] T008 Implement connector-neutral predicate operation metadata and safe negotiation in `pkg/external/capabilities.go`, preserving `CapabilitySet` and `NegotiatedPushdown` field semantics from `data-model.md` and FR-001–FR-003.
-- [ ] T009 Implement redacted `PruningDecision` and `PushdownDiagnostic` models/validation in `pkg/external/scan/diagnostics.go` and `pkg/external/iceberg/pruning.go`, citing `data-model.md: PruningDecision.*` and `PushdownDiagnostic.*` for every constrained field.
-- [ ] T010 Extend classified errors in `pkg/external/scan/errors.go` for unsupported conversion, stale metadata, schema mismatch, residual evaluation failure, and metadata corruption per `contracts/pushdown.md` and FR-008.
-- [ ] T011 Expose a connector-neutral scan optimization adapter seam in `pkg/external/external.go` that accepts one `PushdownRequest` and pinned context without a second Catalog lookup, preserving existing `BatchReader` and Native compatibility per FR-004/FR-011.
+- [x] T008 Implement connector-neutral predicate operation metadata and safe negotiation in `pkg/external/capabilities.go`, preserving `CapabilitySet` and `NegotiatedPushdown` field semantics from `data-model.md` and FR-001–FR-003.
+- [x] T009 Implement redacted `PruningDecision` and `PushdownDiagnostic` models/validation in `pkg/external/scan/diagnostics.go` and `pkg/external/iceberg/pruning.go`, citing `data-model.md: PruningDecision.*` and `PushdownDiagnostic.*` for every constrained field.
+- [x] T010 Extend classified errors in `pkg/external/scan/errors.go` for unsupported conversion, stale metadata, schema mismatch, residual evaluation failure, and metadata corruption per `contracts/pushdown.md` and FR-008.
+- [x] T011 Expose a connector-neutral scan optimization adapter seam in `pkg/external/external.go` that accepts one `PushdownRequest` and pinned context without a second Catalog lookup, preserving existing `BatchReader` and Native compatibility per FR-004/FR-011.
 
 **Checkpoint**: Requests, capability negotiation, pruning decisions, diagnostics, and failure semantics are stable and contract-tested.
 

@@ -1,16 +1,65 @@
 package scan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
 	"sync"
 	"time"
 )
+
+// PushdownDiagnostic contains truthful, redacted facts about source-side
+// operations and the residual work still evaluated by TiDB.
+type PushdownDiagnostic struct {
+	RequestedOperations    []string
+	AcceptedOperations     []string
+	ResidualFilter         string
+	SelectedUnits          int64
+	PrunedUnits            int64
+	RetainedUncertainUnits int64
+	Rows                   int64
+	Bytes                  int64
+	Fallbacks              map[string]int64
+	PhaseTimings           map[string]time.Duration
+}
+
+func (d PushdownDiagnostic) Redacted() map[string]any {
+	return map[string]any{
+		"requested_operations":     append([]string(nil), d.RequestedOperations...),
+		"accepted_operations":      append([]string(nil), d.AcceptedOperations...),
+		"residual_filter":          redactFilter(d.ResidualFilter),
+		"selected_units":           d.SelectedUnits,
+		"pruned_units":             d.PrunedUnits,
+		"retained_uncertain_units": d.RetainedUncertainUnits,
+		"rows":                     d.Rows,
+		"bytes":                    d.Bytes,
+		"fallbacks":                cloneCounters(d.Fallbacks),
+		"phase_timings":            cloneDurations(d.PhaseTimings),
+	}
+}
+
+func redactFilter(filter string) string {
+	if filter == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(filter))
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+func cloneCounters(source map[string]int64) map[string]int64 {
+	copy := make(map[string]int64, len(source))
+	for key, value := range source {
+		copy[key] = value
+	}
+	return copy
+}
 
 // ScanDiagnostic is a redacted, connector-neutral runtime summary. It contains
 // facts needed by EXPLAIN/runtime surfaces, never credential material.
 type ScanDiagnostic struct {
 	SourceIdentity      SourceIdentity
 	SnapshotID          string
+	Pushdown            PushdownDiagnostic
 	SelectedFiles       int64
 	PrunedFiles         int64
 	ReadFiles           int64
@@ -38,6 +87,7 @@ func (d ScanDiagnostic) Redacted() map[string]any {
 		"namespace":             append([]string(nil), d.SourceIdentity.Namespace...),
 		"table":                 d.SourceIdentity.Table,
 		"snapshot_id":           d.SnapshotID,
+		"pushdown":              d.Pushdown.Redacted(),
 		"selected_files":        d.SelectedFiles,
 		"pruned_files":          d.PrunedFiles,
 		"read_files":            d.ReadFiles,
@@ -73,6 +123,23 @@ type DiagnosticRecorder struct {
 func NewDiagnosticRecorder(identity SourceIdentity, snapshotID string) *DiagnosticRecorder {
 	return &DiagnosticRecorder{d: ScanDiagnostic{SourceIdentity: identity, SnapshotID: snapshotID, PhaseTimings: make(map[string]time.Duration)}, sensitive: make(map[string]string)}
 }
+func (r *DiagnosticRecorder) SetPushdownDiagnostic(diagnostic PushdownDiagnostic) {
+	r.mu.Lock()
+	r.d.Pushdown = PushdownDiagnostic{
+		RequestedOperations:    append([]string(nil), diagnostic.RequestedOperations...),
+		AcceptedOperations:     append([]string(nil), diagnostic.AcceptedOperations...),
+		ResidualFilter:         diagnostic.ResidualFilter,
+		SelectedUnits:          diagnostic.SelectedUnits,
+		PrunedUnits:            diagnostic.PrunedUnits,
+		RetainedUncertainUnits: diagnostic.RetainedUncertainUnits,
+		Rows:                   diagnostic.Rows,
+		Bytes:                  diagnostic.Bytes,
+		Fallbacks:              cloneCounters(diagnostic.Fallbacks),
+		PhaseTimings:           cloneDurations(diagnostic.PhaseTimings),
+	}
+	r.mu.Unlock()
+}
+
 func (r *DiagnosticRecorder) SetSplitCount(count int64) {
 	r.mu.Lock()
 	r.d.SplitCount = count
@@ -165,5 +232,9 @@ func (r *DiagnosticRecorder) Snapshot() ScanDiagnostic {
 	defer r.mu.Unlock()
 	copy := r.d
 	copy.PhaseTimings = cloneDurations(r.d.PhaseTimings)
+	copy.Pushdown.RequestedOperations = append([]string(nil), r.d.Pushdown.RequestedOperations...)
+	copy.Pushdown.AcceptedOperations = append([]string(nil), r.d.Pushdown.AcceptedOperations...)
+	copy.Pushdown.Fallbacks = cloneCounters(r.d.Pushdown.Fallbacks)
+	copy.Pushdown.PhaseTimings = cloneDurations(r.d.Pushdown.PhaseTimings)
 	return copy
 }

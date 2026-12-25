@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
@@ -130,4 +131,49 @@ func (pinnedTestProvider) NewReader(context.Context, *model.TableInfo) (external
 
 func (pinnedTestProvider) NewReaderWithContext(_ context.Context, objectContext external.ExternalObjectContext) (external.BatchReader, error) {
 	return external.MockProvider{Batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(objectContext.SnapshotID)}}}}}.NewReader(context.Background(), nil)
+}
+
+func TestNewReaderWithPushdownUsesOnePinnedContextAndResidual(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	provider := &pushdownTestProvider{}
+	external.RegisterConnector("pushdown-test", func(context.Context, *model.TableInfo) (external.TableProvider, error) {
+		return provider, nil
+	})
+	t.Cleanup(func() { external.UnregisterConnector("pushdown-test") })
+
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "pushdown-test",
+	})
+	require.NoError(t, err)
+	pinned := &externalscan.PinnedSnapshotContext{
+		SourceIdentity:  externalscan.SourceIdentity{CatalogUUID: identity.CatalogUUID, Namespace: identity.Namespace, Table: identity.Table},
+		VirtualObjectID: 1, SchemaFingerprint: "schema-v1", SnapshotID: "101", ManifestList: "manifest-101",
+	}
+	reader, negotiated, err := external.NewReaderWithPushdown(context.Background(), &model.TableInfo{ID: 48, ExternalConnector: "pushdown-test"}, objectContext, external.PushdownRequest{
+		Projection: []int{1}, Filter: "id = 1 AND unsupported_fn(v)", SnapshotContext: pinned,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "id = 1", negotiated.AcceptedFilter)
+	require.Equal(t, "unsupported_fn(v)", negotiated.ResidualFilter)
+	require.Same(t, pinned, provider.request.SnapshotContext)
+	require.NoError(t, reader.Close())
+}
+
+type pushdownTestProvider struct{ request external.NegotiatedPushdown }
+
+func (p *pushdownTestProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return external.MockProvider{}.NewReader(context.Background(), nil)
+}
+
+func (p *pushdownTestProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter, FilterOperations: []external.FilterOperation{external.FilterEqual}}, nil
+}
+
+func (p *pushdownTestProvider) NewReaderWithPushdown(_ context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
+	p.request = request
+	return external.MockProvider{}.NewReader(context.Background(), nil)
 }

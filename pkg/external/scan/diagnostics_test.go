@@ -50,3 +50,25 @@ func TestScanDiagnosticTracksCancellationAndLimits(t *testing.T) {
 		t.Fatalf("unexpected terminal counters: %#v", snapshot)
 	}
 }
+
+func TestPushdownDiagnosticRedactsAndTracksTruthfulOperations(t *testing.T) {
+	diagnostic := PushdownDiagnostic{
+		RequestedOperations:    []string{"projection", "filter"},
+		AcceptedOperations:     []string{"projection"},
+		ResidualFilter:         "id = 12345 AND token = 'secret'",
+		SelectedUnits:          2,
+		PrunedUnits:            3,
+		RetainedUncertainUnits: 1,
+		Rows:                   10,
+		Bytes:                  2048,
+		Fallbacks:              map[string]int64{"filter_unsupported": 1},
+		PhaseTimings:           map[string]time.Duration{"prune": time.Millisecond},
+	}
+	redacted := diagnostic.Redacted()
+	if redacted["requested_operations"].([]string)[1] != "filter" || redacted["accepted_operations"].([]string)[0] != "projection" || redacted["residual_filter"] == "id = 12345 AND token = 'secret'" || redacted["selected_units"] != int64(2) || redacted["pruned_units"] != int64(3) || redacted["retained_uncertain_units"] != int64(1) || redacted["rows"] != int64(10) || redacted["bytes"] != int64(2048) {
+		t.Fatalf("unexpected pushdown diagnostic: %#v", redacted)
+	}
+	if _, leaked := redacted["authorization_header"]; leaked {
+		t.Fatal("diagnostic must not expose credentials")
+	}
+}

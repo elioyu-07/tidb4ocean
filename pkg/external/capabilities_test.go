@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,4 +22,71 @@ func TestCapabilityNegotiationLeavesUnsupportedFilterResidual(t *testing.T) {
 	require.Equal(t, int64(10), negotiated.Limit)
 	require.Equal(t, "", negotiated.Filter)
 	require.Equal(t, "id = 1", negotiated.ResidualFilter)
+}
+
+func TestCapabilityNegotiationPreservesPinnedSnapshotContext(t *testing.T) {
+	context := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	negotiated := external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter},
+		external.PushdownRequest{Projection: []int{1}, Filter: "id = 1", SnapshotContext: context},
+	)
+	require.Same(t, context, negotiated.SnapshotContext)
+	require.Equal(t, "id = 1", negotiated.AcceptedFilter)
+	require.Empty(t, negotiated.ResidualFilter)
+}
+
+func TestCapabilityNegotiationRetainsUnsupportedConjunctAsResidual(t *testing.T) {
+	negotiated := external.Negotiate(
+		external.CapabilitySet{
+			Bits:             external.CapabilityFilter,
+			FilterOperations: []external.FilterOperation{external.FilterEqual},
+		},
+		external.PushdownRequest{Filter: "id = 1 AND score > 10"},
+	)
+	require.Equal(t, "id = 1", negotiated.AcceptedFilter)
+	require.Equal(t, "score > 10", negotiated.ResidualFilter)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackPartialFilter)
+}
+
+func TestCapabilityNegotiationRejectsUnsupportedDisjunctionAsCompleteResidual(t *testing.T) {
+	negotiated := external.Negotiate(
+		external.CapabilitySet{
+			Bits:             external.CapabilityFilter,
+			FilterOperations: []external.FilterOperation{external.FilterEqual},
+		},
+		external.PushdownRequest{Filter: "id = 1 OR id = 2"},
+	)
+	require.Empty(t, negotiated.AcceptedFilter)
+	require.Equal(t, "id = 1 OR id = 2", negotiated.ResidualFilter)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackUnsupportedFilter)
+}
+
+func TestCapabilitySetMetadataPruningOperationsAreExplicit(t *testing.T) {
+	capabilities := external.CapabilitySet{
+		Bits:            external.CapabilityMetadataPruning,
+		MetadataPruning: []external.MetadataOperation{external.MetadataPartition, external.MetadataMinMax},
+	}
+	require.True(t, capabilities.SupportsMetadataOperation(external.MetadataPartition))
+	require.True(t, capabilities.SupportsMetadataOperation(external.MetadataMinMax))
+	require.False(t, capabilities.SupportsMetadataOperation(external.MetadataBloom))
+}
+
+func TestCapabilityNegotiationKeepsUnsafePredicateFormsResidual(t *testing.T) {
+	capabilities := external.CapabilitySet{
+		Bits:             external.CapabilityFilter,
+		FilterOperations: []external.FilterOperation{external.FilterEqual, external.FilterIsNull},
+	}
+	for _, filter := range []string{"CAST(id AS CHAR) = '1'", "name COLLATE utf8mb4_bin = 'a'", "unsupported_fn(id) = 1"} {
+		negotiated := external.Negotiate(capabilities, external.PushdownRequest{Filter: filter})
+		require.Empty(t, negotiated.AcceptedFilter, filter)
+		require.Equal(t, filter, negotiated.ResidualFilter)
+	}
+	negotiated := external.Negotiate(capabilities, external.PushdownRequest{Filter: "deleted_at IS NULL"})
+	require.Equal(t, "deleted_at IS NULL", negotiated.AcceptedFilter)
 }

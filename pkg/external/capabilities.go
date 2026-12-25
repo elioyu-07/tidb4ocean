@@ -5,6 +5,14 @@
 
 package external
 
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
+)
+
 // Capability identifies an operation a Connector can execute correctly.
 type Capability uint32
 
@@ -12,42 +20,362 @@ const (
 	CapabilityProjection Capability = 1 << iota
 	CapabilityFilter
 	CapabilityLimit
+	CapabilityMetadataPruning
+)
+
+// FilterOperation is a connector-declared, SQL-semantics-preserving predicate
+// form. The list is deliberately small; unknown expressions remain residual
+// TiDB work instead of being guessed safe.
+type FilterOperation string
+
+type MetadataOperation string
+
+const (
+	MetadataPartition  MetadataOperation = "partition"
+	MetadataMinMax     MetadataOperation = "minmax"
+	MetadataRowGroup   MetadataOperation = "row_group"
+	MetadataDictionary MetadataOperation = "dictionary"
+	MetadataBloom      MetadataOperation = "bloom"
+	MetadataPageIndex  MetadataOperation = "page_index"
+)
+
+const (
+	FilterEqual        FilterOperation = "equal"
+	FilterNotEqual     FilterOperation = "not_equal"
+	FilterLess         FilterOperation = "less"
+	FilterLessEqual    FilterOperation = "less_equal"
+	FilterGreater      FilterOperation = "greater"
+	FilterGreaterEqual FilterOperation = "greater_equal"
+	FilterIsNull       FilterOperation = "is_null"
+	FilterIsNotNull    FilterOperation = "is_not_null"
+)
+
+// FallbackReason classifies why a requested operation was not accepted. Values
+// are safe for EXPLAIN and metrics; they never contain SQL text or credentials.
+type FallbackReason string
+
+const (
+	FallbackProjectionUnsupported FallbackReason = "projection_unsupported"
+	FallbackFilterUnsupported     FallbackReason = "filter_unsupported"
+	// FallbackUnsupportedFilter is kept as a readable alias for callers.
+	FallbackUnsupportedFilter FallbackReason = FallbackFilterUnsupported
+	FallbackPartialFilter     FallbackReason = "filter_partial"
+	FallbackLimitUnsupported  FallbackReason = "limit_unsupported"
+	FallbackSnapshotInvalid   FallbackReason = "snapshot_invalid"
 )
 
 // CapabilitySet is published by a Connector and consumed during planning.
-type CapabilitySet struct{ Bits Capability }
+type CapabilitySet struct {
+	Bits Capability
 
-func (s CapabilitySet) Supports(capability Capability) bool { return s.Bits&capability == capability }
+	// FilterOperations narrows CapabilityFilter to an explicit safe subset. A
+	// nil/empty list with CapabilityFilter set preserves the original V1
+	// behavior: the connector claims the complete requested filter is safe.
+	FilterOperations []FilterOperation
+	MetadataPruning  []MetadataOperation
+}
 
-// PushdownRequest describes operations requested by the planner.
+func (s CapabilitySet) Supports(capability Capability) bool {
+	return s.Bits&capability == capability
+}
+
+func (s CapabilitySet) SupportsMetadataOperation(operation MetadataOperation) bool {
+	if !s.Supports(CapabilityMetadataPruning) && len(s.MetadataPruning) == 0 {
+		return false
+	}
+	for _, supported := range s.MetadataPruning {
+		if supported == operation {
+			return true
+		}
+	}
+	return false
+}
+
+func (s CapabilitySet) SupportsFilterOperation(operation FilterOperation) bool {
+	if !s.Supports(CapabilityFilter) {
+		return false
+	}
+	if len(s.FilterOperations) == 0 {
+		return true
+	}
+	for _, supported := range s.FilterOperations {
+		if supported == operation {
+			return true
+		}
+	}
+	return false
+}
+
+// PushdownRequest describes operations requested by the planner. The pinned
+// context is immutable statement metadata shared by Catalog resolution and the
+// scan; connectors must not replace it with a fresh lookup.
 type PushdownRequest struct {
-	Projection []int
-	Filter     string
-	Limit      int64
+	Projection      []int
+	Filter          string
+	Limit           int64
+	SnapshotContext *externalscan.PinnedSnapshotContext
 }
 
 // NegotiatedPushdown records accepted operations and residual work that TiDB
 // must execute after the External Source scan.
 type NegotiatedPushdown struct {
-	Projection     []int
-	Filter         string
-	Limit          int64
-	ResidualFilter string
+	// Projection/Filter/Limit retain the V1 names for compatibility and mirror
+	// the accepted operation fields below.
+	Projection []int
+	Filter     string
+	Limit      int64
+
+	AcceptedProjection []int
+	AcceptedFilter     string
+	AcceptedLimit      int64
+	LimitAccepted      bool
+	ResidualFilter     string
+	FallbackReason     FallbackReason
+	FallbackReasons    []FallbackReason
+	SnapshotContext    *externalscan.PinnedSnapshotContext
 }
 
-// Negotiate accepts only operations declared by the Connector.
+// Negotiate accepts only operations declared by the Connector. Rejected or
+// partially accepted predicates remain available as a complete residual filter.
 func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPushdown {
-	result := NegotiatedPushdown{}
-	if capabilities.Supports(CapabilityProjection) {
-		result.Projection = append([]int(nil), request.Projection...)
+	result := NegotiatedPushdown{SnapshotContext: request.SnapshotContext}
+	if request.SnapshotContext != nil {
+		if err := request.SnapshotContext.Validate(); err != nil {
+			result.addFallback(FallbackSnapshotInvalid)
+		}
 	}
-	if capabilities.Supports(CapabilityFilter) {
-		result.Filter = request.Filter
-	} else {
-		result.ResidualFilter = request.Filter
+
+	if len(request.Projection) > 0 {
+		if capabilities.Supports(CapabilityProjection) {
+			result.AcceptedProjection = append([]int(nil), request.Projection...)
+			result.Projection = append([]int(nil), request.Projection...)
+		} else {
+			result.addFallback(FallbackProjectionUnsupported)
+		}
 	}
-	if capabilities.Supports(CapabilityLimit) {
-		result.Limit = request.Limit
+
+	accepted, residual, filterReason := negotiateFilter(capabilities, request.Filter)
+	result.AcceptedFilter = accepted
+	result.Filter = accepted
+	result.ResidualFilter = residual
+	if filterReason != "" {
+		result.addFallback(filterReason)
+	}
+
+	if request.Limit > 0 {
+		if capabilities.Supports(CapabilityLimit) {
+			result.AcceptedLimit = request.Limit
+			result.Limit = request.Limit
+			result.LimitAccepted = true
+		} else {
+			result.addFallback(FallbackLimitUnsupported)
+		}
 	}
 	return result
+}
+
+// NegotiateValidated is the error-returning form used by execution seams that
+// require a valid pinned context before opening a source reader.
+func NegotiateValidated(capabilities CapabilitySet, request PushdownRequest) (NegotiatedPushdown, error) {
+	if request.SnapshotContext == nil {
+		return NegotiatedPushdown{}, fmt.Errorf("%w: missing pinned snapshot context", externalscan.ErrInvalidSplit)
+	}
+	if err := request.SnapshotContext.Validate(); err != nil {
+		return NegotiatedPushdown{}, err
+	}
+	return Negotiate(capabilities, request), nil
+}
+
+func (n *NegotiatedPushdown) addFallback(reason FallbackReason) {
+	if reason == "" {
+		return
+	}
+	for _, existing := range n.FallbackReasons {
+		if existing == reason {
+			return
+		}
+	}
+	n.FallbackReasons = append(n.FallbackReasons, reason)
+	if n.FallbackReason == "" {
+		n.FallbackReason = reason
+	}
+}
+
+func negotiateFilter(capabilities CapabilitySet, filter string) (accepted, residual string, reason FallbackReason) {
+	filter = strings.TrimSpace(filter)
+	if filter == "" {
+		return "", "", ""
+	}
+	if !capabilities.Supports(CapabilityFilter) {
+		return "", filter, FallbackFilterUnsupported
+	}
+	// A connector that advertises CapabilityFilter without narrowing its
+	// operation list retains the original V1 all-or-nothing behavior.
+	if len(capabilities.FilterOperations) == 0 {
+		return filter, "", ""
+	}
+	if containsTopLevelKeyword(filter, "OR") {
+		return "", filter, FallbackFilterUnsupported
+	}
+	conjuncts := splitTopLevelConjunction(filter)
+	if len(conjuncts) == 0 {
+		return "", filter, FallbackFilterUnsupported
+	}
+	acceptedParts := make([]string, 0, len(conjuncts))
+	residualParts := make([]string, 0, len(conjuncts))
+	for _, conjunct := range conjuncts {
+		operation, ok := classifyFilterOperation(conjunct)
+		if ok && capabilities.SupportsFilterOperation(operation) {
+			acceptedParts = append(acceptedParts, strings.TrimSpace(conjunct))
+		} else {
+			residualParts = append(residualParts, strings.TrimSpace(conjunct))
+		}
+	}
+	accepted = strings.Join(acceptedParts, " AND ")
+	residual = strings.Join(residualParts, " AND ")
+	switch {
+	case accepted != "" && residual != "":
+		reason = FallbackPartialFilter
+	case accepted == "" && residual != "":
+		reason = FallbackFilterUnsupported
+	}
+	return accepted, residual, reason
+}
+
+func classifyFilterOperation(expression string) (FilterOperation, bool) {
+	expression = strings.TrimSpace(expression)
+	for hasWrappingParentheses(expression) {
+		expression = strings.TrimSpace(expression[1 : len(expression)-1])
+	}
+	upper := strings.ToUpper(expression)
+	// Function calls, casts, collations, and other grammar forms are not part
+	// of the initial safe subset. Keeping them residual avoids semantic drift.
+	for _, unsupported := range []string{"(", ")", " COLLATE ", " CAST ", "CONVERT(", " LIKE ", " BETWEEN ", " IN ", " REGEXP "} {
+		if strings.Contains(upper, unsupported) {
+			return "", false
+		}
+	}
+	switch {
+	case strings.HasSuffix(upper, " IS NOT NULL"):
+		return FilterIsNotNull, true
+	case strings.HasSuffix(upper, " IS NULL"):
+		return FilterIsNull, true
+	}
+	operators := []struct {
+		token string
+		op    FilterOperation
+	}{
+		{"<=", FilterLessEqual}, {">=", FilterGreaterEqual}, {"!=", FilterNotEqual}, {"<>", FilterNotEqual},
+		{"=", FilterEqual}, {"<", FilterLess}, {">", FilterGreater},
+	}
+	for _, candidate := range operators {
+		if strings.Contains(expression, candidate.token) {
+			return candidate.op, true
+		}
+	}
+	return "", false
+}
+
+func splitTopLevelConjunction(expression string) []string {
+	parts := make([]string, 0, 2)
+	start, depth := 0, 0
+	quote := rune(0)
+	for i, r := range expression {
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if depth == 0 && keywordAt(expression, i, "AND") {
+			parts = append(parts, strings.TrimSpace(expression[start:i]))
+			start = i + len("AND")
+		}
+	}
+	if start == 0 {
+		return []string{strings.TrimSpace(expression)}
+	}
+	parts = append(parts, strings.TrimSpace(expression[start:]))
+	return parts
+}
+
+func containsTopLevelKeyword(expression, keyword string) bool {
+	depth := 0
+	quote := rune(0)
+	for i, r := range expression {
+		if quote != 0 {
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if depth == 0 && keywordAt(expression, i, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func keywordAt(expression string, index int, keyword string) bool {
+	if index+len(keyword) > len(expression) || !strings.EqualFold(expression[index:index+len(keyword)], keyword) {
+		return false
+	}
+	if index > 0 && (unicode.IsLetter(rune(expression[index-1])) || unicode.IsDigit(rune(expression[index-1])) || expression[index-1] == '_') {
+		return false
+	}
+	if index+len(keyword) < len(expression) && (unicode.IsLetter(rune(expression[index+len(keyword)])) || unicode.IsDigit(rune(expression[index+len(keyword)])) || expression[index+len(keyword)] == '_') {
+		return false
+	}
+	return true
+}
+
+func hasWrappingParentheses(expression string) bool {
+	if len(expression) < 2 || expression[0] != '(' || expression[len(expression)-1] != ')' {
+		return false
+	}
+	depth := 0
+	quote := byte(0)
+	for i := 0; i < len(expression); i++ {
+		c := expression[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(expression)-1 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }

@@ -80,6 +80,25 @@ type PinnedTableProvider interface {
 	NewReaderWithContext(context.Context, ExternalObjectContext) (BatchReader, error)
 }
 
+// ErrPushdownProviderNotSupported indicates that a connector has not opted
+// into the P3 request/negotiation seam. Callers must not silently reload a
+// different Catalog snapshot to emulate pushdown.
+var ErrPushdownProviderNotSupported = errors.New("external provider does not support filter pushdown")
+
+// CapabilityProvider publishes statement-scoped connector capabilities using
+// the already pinned object context. It must not perform a second Catalog
+// lookup for a newer Snapshot.
+type CapabilityProvider interface {
+	Capabilities(context.Context, ExternalObjectContext) (CapabilitySet, error)
+}
+
+// PushdownTableProvider consumes one negotiated request and the immutable
+// object context. The provider owns source-side operations; TiDB retains the
+// complete residual filter in NegotiatedPushdown.
+type PushdownTableProvider interface {
+	NewReaderWithPushdown(context.Context, ExternalObjectContext, NegotiatedPushdown) (BatchReader, error)
+}
+
 // ScanSplit aliases the connector-neutral split contract for executor callers.
 type ScanSplit = externalscan.ScanSplit
 
@@ -475,6 +494,50 @@ func NewReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo,
 		return nil, fmt.Errorf("%w: connector %s", ErrPinnedProviderNotSupported, tableInfo.ExternalConnector)
 	}
 	return pinnedProvider.NewReaderWithContext(ctx, objectContext)
+}
+
+// NewReaderWithPushdown negotiates source operations once and passes the
+// immutable object context to a connector without reloading Catalog metadata.
+func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext, request PushdownRequest) (BatchReader, NegotiatedPushdown, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, NegotiatedPushdown{}, err
+	}
+	if err := objectContext.Validate(); err != nil {
+		return nil, NegotiatedPushdown{}, err
+	}
+	if err := authorizeExternalObjectContext(ctx, objectContext); err != nil {
+		return nil, NegotiatedPushdown{}, err
+	}
+	if request.SnapshotContext == nil {
+		return nil, NegotiatedPushdown{}, fmt.Errorf("%w: missing pinned snapshot context", ErrExternalObjectContextInvalid)
+	}
+	if err := request.SnapshotContext.Validate(); err != nil {
+		return nil, NegotiatedPushdown{}, err
+	}
+	if request.SnapshotContext.SourceIdentity.CatalogUUID != objectContext.Identity.CatalogUUID || request.SnapshotContext.SourceIdentity.Table != objectContext.Identity.Table || request.SnapshotContext.SnapshotID != strconv.FormatInt(objectContext.SnapshotID, 10) {
+		return nil, NegotiatedPushdown{}, fmt.Errorf("%w: pushdown request does not match pinned object context", ErrExternalObjectContextMismatch)
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, NegotiatedPushdown{}, err
+	}
+	pushdownProvider, ok := provider.(PushdownTableProvider)
+	if !ok {
+		return nil, NegotiatedPushdown{}, fmt.Errorf("%w: connector %s", ErrPushdownProviderNotSupported, tableInfo.ExternalConnector)
+	}
+	capabilities := CapabilitySet{}
+	if capabilityProvider, ok := provider.(CapabilityProvider); ok {
+		capabilities, err = capabilityProvider.Capabilities(ctx, objectContext)
+		if err != nil {
+			return nil, NegotiatedPushdown{}, err
+		}
+	}
+	negotiated := Negotiate(capabilities, request)
+	reader, err := pushdownProvider.NewReaderWithPushdown(ctx, objectContext, negotiated)
+	if err != nil {
+		return nil, negotiated, err
+	}
+	return reader, negotiated, nil
 }
 
 // NewParallelReaderWithObjectContext uses the optional bounded split seam. It
