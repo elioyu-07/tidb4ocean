@@ -298,6 +298,10 @@ func (e *ExternalTableReaderExec) Close() error {
 		e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(started))
 		e.captureDiagnostic()
 		e.reader = nil
+		// Close may be the terminal path for an upper LIMIT that intentionally
+		// stops remaining splits. Publish the post-close diagnostic so metrics and
+		// runtime surfaces retain the controller's final state/counters.
+		e.publishMetrics()
 	}
 	e.publishRuntimeStats()
 	e.rows = nil
