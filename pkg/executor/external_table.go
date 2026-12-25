@@ -527,12 +527,18 @@ func (e *ExternalTableReaderExec) publishPushdownDiagnostic() {
 	for _, reason := range e.negotiatedPushdown.FallbackReasons {
 		fallbacks[string(reason)]++
 	}
-	e.diagnostic.Pushdown = external.PushdownDiagnostic{
-		RequestedOperations: requested,
-		AcceptedOperations:  accepted,
-		ResidualFilter:      e.negotiatedPushdown.ResidualFilter,
-		Fallbacks:           fallbacks,
+	pushdown := e.diagnostic.Pushdown
+	pushdown.RequestedOperations = requested
+	pushdown.AcceptedOperations = accepted
+	pushdown.ResidualFilter = e.negotiatedPushdown.ResidualFilter
+	if len(pushdown.Fallbacks) == 0 {
+		pushdown.Fallbacks = fallbacks
+	} else {
+		for reason, count := range fallbacks {
+			pushdown.Fallbacks[reason] += count
+		}
 	}
+	e.diagnostic.Pushdown = pushdown
 }
 
 func (e *ExternalTableReaderExec) captureDiagnostic() {
