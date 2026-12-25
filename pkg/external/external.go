@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -658,6 +659,23 @@ func (r *parallelBatchReader) Close() error {
 
 func (r *parallelBatchReader) ScanDiagnostic() externalscan.ScanDiagnostic {
 	return r.diagnostic.Snapshot()
+}
+
+// ScanMetrics adapts controller diagnostics to the executor's common metrics
+// surface. Parallel readers do not have a connector-specific file metrics
+// provider, but their redacted diagnostic counters are authoritative for the
+// selected/read split counts and row/byte totals.
+func (r *parallelBatchReader) ScanMetrics() ScanMetrics {
+	diagnostic := r.diagnostic.Snapshot()
+	snapshotID, _ := strconv.ParseInt(diagnostic.SnapshotID, 10, 64)
+	return ScanMetrics{
+		SnapshotID:    snapshotID,
+		SelectedFiles: diagnostic.SelectedFiles,
+		PrunedFiles:   diagnostic.PrunedFiles,
+		ReadFiles:     diagnostic.ReadFiles,
+		Rows:          diagnostic.Rows,
+		Bytes:         diagnostic.Bytes,
+	}
 }
 
 var _ BatchReader = (*parallelBatchReader)(nil)

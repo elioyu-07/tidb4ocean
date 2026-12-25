@@ -173,6 +173,12 @@ func TestParallelReaderUsesSplitProviderAndReturnsBatches(t *testing.T) {
 	require.Equal(t, "101", diagnostic.SnapshotID)
 	require.Equal(t, int64(1), diagnostic.SplitCount)
 	require.False(t, diagnostic.ClaimsParallel())
+	metricsProvider, ok := reader.(external.ScanMetricsProvider)
+	require.True(t, ok)
+	metrics := metricsProvider.ScanMetrics()
+	require.Equal(t, int64(1), metrics.SelectedFiles)
+	require.Equal(t, int64(1), metrics.ReadFiles)
+	require.Equal(t, int64(1), metrics.Rows)
 }
 
 func TestParallelReaderPrefersTerminalEOFOverReleasedContext(t *testing.T) {
