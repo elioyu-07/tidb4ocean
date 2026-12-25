@@ -30,11 +30,12 @@ type BatchConsumer interface {
 
 // ControllerConfig contains immutable inputs for a query-local controller.
 type ControllerConfig struct {
-	Snapshot PinnedSnapshotContext
-	Splits   []ScanSplit
-	Budget   *BudgetPair
-	Factory  SplitReaderFactory
-	Consumer BatchConsumer
+	Snapshot   PinnedSnapshotContext
+	Splits     []ScanSplit
+	Budget     *BudgetPair
+	Factory    SplitReaderFactory
+	Consumer   BatchConsumer
+	Diagnostic *DiagnosticRecorder
 }
 
 // ParallelController executes validated file-level splits with bounded local
@@ -50,6 +51,10 @@ func NewParallelController(config ControllerConfig, maxWorkers int) (*ParallelCo
 		return nil, fmt.Errorf("%w: max workers must be positive", ErrInvalidSplit)
 	}
 	controller := &ParallelController{Controller: NewController(nil), config: config, maxWorkers: maxWorkers}
+	if controller.config.Diagnostic != nil {
+		controller.config.Diagnostic.SetSplitCount(int64(len(config.Splits)))
+		controller.config.Diagnostic.SetConcurrency(int64(maxWorkers))
+	}
 	if len(config.Splits) == 0 {
 		return controller, nil
 	}
@@ -83,10 +88,16 @@ func (p *ParallelController) Run(parent context.Context) error {
 		return err
 	}
 	if err := parent.Err(); err != nil {
+		if p.config.Diagnostic != nil {
+			p.config.Diagnostic.MarkCancelled()
+		}
 		_ = p.Cancel(err)
 		return err
 	}
 	if len(p.config.Splits) == 0 {
+		if p.config.Diagnostic != nil {
+			p.config.Diagnostic.SetFinalState(StateSucceeded)
+		}
 		return p.Succeed()
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -134,15 +145,27 @@ produce:
 	workers.Wait()
 	if firstErr != nil {
 		if errors.Is(firstErr, context.Canceled) || errors.Is(firstErr, context.DeadlineExceeded) || errors.Is(firstErr, ErrCancelled) {
+			if p.config.Diagnostic != nil {
+				p.config.Diagnostic.MarkCancelled()
+			}
 			_ = p.Cancel(firstErr)
 		} else {
+			if p.config.Diagnostic != nil {
+				p.config.Diagnostic.SetFinalState(StateFailed)
+			}
 			_ = p.Fail(firstErr)
 		}
 		return firstErr
 	}
 	if err := parent.Err(); err != nil {
+		if p.config.Diagnostic != nil {
+			p.config.Diagnostic.MarkCancelled()
+		}
 		_ = p.Cancel(err)
 		return err
+	}
+	if p.config.Diagnostic != nil {
+		p.config.Diagnostic.SetFinalState(StateSucceeded)
 	}
 	return p.Succeed()
 }

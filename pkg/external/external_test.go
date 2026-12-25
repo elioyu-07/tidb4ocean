@@ -166,4 +166,10 @@ func TestParallelReaderUsesSplitProviderAndReturnsBatches(t *testing.T) {
 	_, err = reader.Next(context.Background())
 	require.ErrorIs(t, err, io.EOF)
 	require.NoError(t, reader.Close())
+	diagnosticProvider, ok := reader.(external.ScanDiagnosticProvider)
+	require.True(t, ok)
+	diagnostic := diagnosticProvider.ScanDiagnostic()
+	require.Equal(t, "101", diagnostic.SnapshotID)
+	require.Equal(t, int64(1), diagnostic.SplitCount)
+	require.False(t, diagnostic.ClaimsParallel())
 }

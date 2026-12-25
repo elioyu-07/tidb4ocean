@@ -85,6 +85,12 @@ type ScanSplitReader = externalscan.SplitReader
 // ScanSplitReaderFactory creates one reader for a validated split.
 type ScanSplitReaderFactory = externalscan.SplitReaderFactory
 
+// ScanDiagnosticProvider exposes a redacted runtime summary for EXPLAIN and
+// InfoSchema surfaces.
+type ScanDiagnosticProvider interface {
+	ScanDiagnostic() externalscan.ScanDiagnostic
+}
+
 // ParallelScanPlanProvider exposes a bounded, connector-neutral split plan for
 // a pinned Catalog context. Provider-specific metadata and file readers stay
 // behind this seam.
@@ -96,6 +102,36 @@ type ParallelScanPlanProvider interface {
 // runtime. Session/executor callers provide only query-local overrides.
 func NewQueryBudget(limits externalscan.Limits) *externalscan.BudgetPair {
 	return externalscan.DefaultRuntime().NewQueryBudgetWithLimits(limits)
+}
+
+type ScanDiagnostic = externalscan.ScanDiagnostic
+
+var scanDiagnostics sync.Map // map[int64]ScanDiagnostic
+
+func SetScanDiagnostic(tableID int64, diagnostic ScanDiagnostic) {
+	scanDiagnostics.Store(tableID, diagnostic)
+}
+func LastScanDiagnostic(tableID int64) (ScanDiagnostic, bool) {
+	value, ok := scanDiagnostics.Load(tableID)
+	if !ok {
+		return ScanDiagnostic{}, false
+	}
+	return value.(ScanDiagnostic), true
+}
+func SnapshotScanDiagnostics() map[int64]ScanDiagnostic {
+	result := make(map[int64]ScanDiagnostic)
+	scanDiagnostics.Range(func(key, value any) bool {
+		id, ok := key.(int64)
+		if !ok {
+			return true
+		}
+		entry, ok := value.(ScanDiagnostic)
+		if ok {
+			result[id] = entry
+		}
+		return true
+	})
+	return result
 }
 
 // ConnectorFactory creates a provider from server-side connector/profile
@@ -162,22 +198,28 @@ const (
 // scan. The executor owns the end-to-end BasicRuntimeStats; these fields are
 // rendered as the native-style external_task runtime group.
 type ScanRuntimeStats struct {
-	Catalog       time.Duration
-	Manifest      time.Duration
-	Prune         time.Duration
-	Footer        time.Duration
-	RowGroupPrune time.Duration
-	Read          time.Duration
-	Decode        time.Duration
-	Convert       time.Duration
-	FirstBatch    time.Duration
-	Close         time.Duration
-	Rows          int64
-	Bytes         int64
-	SelectedFiles int64
-	PrunedFiles   int64
-	ReadFiles     int64
-	Retries       int64
+	Catalog             time.Duration
+	Manifest            time.Duration
+	Prune               time.Duration
+	Footer              time.Duration
+	RowGroupPrune       time.Duration
+	Read                time.Duration
+	Decode              time.Duration
+	Convert             time.Duration
+	FirstBatch          time.Duration
+	Close               time.Duration
+	Rows                int64
+	Bytes               int64
+	SelectedFiles       int64
+	PrunedFiles         int64
+	ReadFiles           int64
+	Retries             int64
+	SplitCount          int64
+	Concurrency         int64
+	Cancellation        bool
+	BackpressureEvents  int64
+	ResourceLimitEvents int64
+	FinalState          string
 }
 
 // ScanRuntimeRecorder is an optional instrumentation sink passed through the
@@ -469,10 +511,12 @@ type parallelBatchReader struct {
 	cancel     context.CancelFunc
 	err        error
 	opened     bool
+	diagnostic *externalscan.DiagnosticRecorder
 }
 
 func newParallelBatchReader(snapshot externalscan.PinnedSnapshotContext, splits []externalscan.ScanSplit, factory externalscan.SplitReaderFactory, maxWorkers int, budget *externalscan.BudgetPair) *parallelBatchReader {
-	return &parallelBatchReader{snapshot: snapshot, splits: splits, factory: factory, maxWorkers: maxWorkers, budget: budget}
+	diagnostic := externalscan.NewDiagnosticRecorder(snapshot.SourceIdentity, snapshot.SnapshotID)
+	return &parallelBatchReader{snapshot: snapshot, splits: splits, factory: factory, maxWorkers: maxWorkers, budget: budget, diagnostic: diagnostic}
 }
 
 func (r *parallelBatchReader) Open(ctx context.Context) error {
@@ -491,7 +535,7 @@ func (r *parallelBatchReader) Open(ctx context.Context) error {
 	runCtx, r.cancel = context.WithCancel(ctx)
 	consumer := parallelBatchConsumer{results: r.results}
 	controller, err := externalscan.NewParallelController(externalscan.ControllerConfig{
-		Snapshot: r.snapshot, Splits: r.splits, Budget: r.budget, Factory: r.factory, Consumer: consumer,
+		Snapshot: r.snapshot, Splits: r.splits, Budget: r.budget, Factory: r.factory, Consumer: consumer, Diagnostic: r.diagnostic,
 	}, r.maxWorkers)
 	if err != nil {
 		r.cancel()
@@ -550,6 +594,10 @@ func (r *parallelBatchReader) Close() error {
 	<-r.done
 	r.opened = false
 	return r.err
+}
+
+func (r *parallelBatchReader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	return r.diagnostic.Snapshot()
 }
 
 var _ BatchReader = (*parallelBatchReader)(nil)

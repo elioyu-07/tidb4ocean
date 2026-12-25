@@ -306,6 +306,9 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 		metrics.PushedDown = sourceMetrics.PushedDown
 		metrics.Residual = sourceMetrics.Residual
 	}
+	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
+		external.SetScanDiagnostic(e.tableInfo.ID, diagnosticProvider.ScanDiagnostic())
+	}
 	e.metrics = metrics
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
 }
@@ -315,6 +318,15 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	stats := e.runtime.Snapshot()
+	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
+		diagnostic := diagnosticProvider.ScanDiagnostic()
+		stats.SplitCount = diagnostic.SplitCount
+		stats.Concurrency = diagnostic.Concurrency
+		stats.Cancellation = diagnostic.Cancellation
+		stats.BackpressureEvents = diagnostic.BackpressureEvents
+		stats.ResourceLimitEvents = diagnostic.ResourceLimitEvents
+		stats.FinalState = string(diagnostic.FinalState)
+	}
 	stats.Rows = e.metrics.Rows
 	stats.Bytes = e.metrics.Bytes
 	stats.SelectedFiles = e.metrics.SelectedFiles
@@ -413,6 +425,12 @@ func (s *externalTaskRuntimeStats) String() string {
 		"pruned_files:"+strconv.FormatInt(s.stats.PrunedFiles, 10),
 		"read_files:"+strconv.FormatInt(s.stats.ReadFiles, 10),
 		"retries:"+strconv.FormatInt(s.stats.Retries, 10),
+		"splits:"+strconv.FormatInt(s.stats.SplitCount, 10),
+		"concurrency:"+strconv.FormatInt(s.stats.Concurrency, 10),
+		"cancelled:"+strconv.FormatBool(s.stats.Cancellation),
+		"backpressure:"+strconv.FormatInt(s.stats.BackpressureEvents, 10),
+		"resource_limits:"+strconv.FormatInt(s.stats.ResourceLimitEvents, 10),
+		"state:"+s.stats.FinalState,
 	)
 	return "external_task:{" + strings.Join(fields, ", ") + "}"
 }
@@ -440,6 +458,16 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 	s.stats.PrunedFiles += tmp.stats.PrunedFiles
 	s.stats.ReadFiles += tmp.stats.ReadFiles
 	s.stats.Retries += tmp.stats.Retries
+	s.stats.SplitCount += tmp.stats.SplitCount
+	if tmp.stats.Concurrency > s.stats.Concurrency {
+		s.stats.Concurrency = tmp.stats.Concurrency
+	}
+	s.stats.Cancellation = s.stats.Cancellation || tmp.stats.Cancellation
+	s.stats.BackpressureEvents += tmp.stats.BackpressureEvents
+	s.stats.ResourceLimitEvents += tmp.stats.ResourceLimitEvents
+	if tmp.stats.FinalState != "" {
+		s.stats.FinalState = tmp.stats.FinalState
+	}
 }
 
 func (s *externalTaskRuntimeStats) Clone() execdetails.RuntimeStats {
