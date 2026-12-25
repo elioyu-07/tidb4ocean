@@ -270,9 +270,13 @@ cancellation, and limit/backpressure events.
 - **SC-001**: A representative interactive Hybrid Query over a multi-file table
   returns identical results with bounded parallel scan and a single-reader
   reference execution.
-- **SC-002**: Parallel scan demonstrates a documented throughput or latency gain
-  on the V1 benchmark dataset without exceeding configured reader, memory,
-  queue, or remote-request limits.
+- **SC-002**: On the same documented V1 benchmark dataset and configuration,
+  repeated parallel-scan runs MUST show an observable positive change in at least
+  one core metric (throughput or latency) versus the single-reader reference,
+  while never exceeding configured reader, memory, queue, or remote-request
+  limits. V1 does not require a fixed percentage because object-store and network
+  variance are environment-dependent; the baseline, repetitions and measured
+  delta MUST be recorded as release evidence.
 - **SC-003**: Snapshot-change, retry, cancellation, permanent-failure, and
   mismatch tests produce no silent partial results and release all scan
   resources.

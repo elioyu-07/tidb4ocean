@@ -115,7 +115,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 - [ ] T036 [US3] Integrate `ResourceBudget.query` and `ResourceBudget.instance` acquisition/release with controller admission and worker lifecycle in `pkg/external/scan/budget.go` and `pkg/external/scan/controller.go`.
 - [ ] T037 [US3] Add queue byte accounting and downstream backpressure in `pkg/external/scan/controller.go`, releasing `ExternalBatch` permits exactly once after consume or terminal cleanup.
-- [ ] T038 [US3] Add safe defaults/configuration plumbing in `pkg/sessionctx/variable` or the existing Lake configuration seam, documenting query and instance cap names in `specs/002-external-scan-parallel/quickstart.md`.
+- [ ] T038 [US3] Implement canonical scan configuration and safe defaults in `pkg/external/scan/config.go`; wire query-level overrides from `SessionVars` through `pkg/executor/external_table.go` and inject the Lake-instance hard cap from the Lake process configuration, documenting the exact cap names in `specs/002-external-scan-parallel/quickstart.md` (no alternate configuration seam).
 - [ ] T039 [US3] Ensure object-store request permits and Parquet range reads in `pkg/external/parquet/reader.go` honor controller cancellation and resource limits.
 - [ ] T040 [US3] Run US3 tests under blocked-consumer, slow-reader and concurrent-query scenarios; record peak reader, queue, memory and request counts.
 
@@ -179,7 +179,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 - [ ] T058 [P] Add focused Bazel targets and CI commands for `pkg/external/scan`, Iceberg, Parquet and executor contract tests in the relevant `BUILD.bazel` and workflow files.
 - [ ] T059 [P] Add real-environment setup and redacted evidence commands to `specs/002-external-scan-parallel/quickstart.md` and GitHub Issue #21.
 - [ ] T060 Run `$speckit-analyze` after tasks generation, resolve every finding in the owning artifact, and record the read-only analysis report in the PR.
-- [ ] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; record exact commands, dataset, limits, peak resource usage and results in PR #25.
+- [ ] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; repeat the same V1 benchmark configuration against the single-reader reference, record throughput/latency deltas and exact limits/peak usage, and attach results to PR #25.
 - [ ] T062 Run `$speckit-converge` after implementation to append any remaining spec/plan/task gaps, then obtain code review and product acceptance before closing the feature.
 
 **Checkpoint**: All requirements, implementation evidence, review and real-environment release gates are complete; only then may the feature be declared done.

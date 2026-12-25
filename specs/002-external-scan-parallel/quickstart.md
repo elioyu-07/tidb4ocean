@@ -68,6 +68,9 @@ Validate:
 7. Run concurrent Lake queries and verify aggregate limits; run Native workload in the
    separate instance and verify its plan/result/resource behavior is unchanged.
 
-Record exact commands, configuration identifiers (not secrets), benchmark dataset,
-latency/throughput, peak readers, queued batches, memory, remote requests, retries,
-errors and cleanup evidence on GitHub Issue #21 / PR #25 before release review.
+Repeat the parallel run and single-reader reference with the same configuration and
+dataset. Record the repetitions and the observed throughput/latency delta (at least
+one core metric must improve; no fixed percentage is required), plus configuration
+identifiers (not secrets), peak readers, queued batches, memory, remote requests,
+retries, errors and cleanup evidence on GitHub Issue #21 / PR #25 before release
+review.

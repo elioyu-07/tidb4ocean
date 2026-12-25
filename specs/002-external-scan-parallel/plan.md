@@ -36,11 +36,12 @@ this feature. Native instances remain outside the Lake scan budget.
 
 **Project Type**: Database engine / Go library and executor integration.
 
-**Performance Goals**: Demonstrate concurrent file scans with measurable latency or
-throughput improvement over the single-reader reference on the V1 benchmark dataset;
-never exceed configured query or Lake-instance limits for readers, queued batches,
-memory, remote requests, or scan time. Exact benchmark thresholds are set from the
-measured fixture during implementation, not guessed in this plan.
+**Performance Goals**: On the same V1 benchmark dataset and configuration, repeated
+runs MUST show an observable positive change in at least one core metric (throughput
+or latency) over the single-reader reference, while never exceeding configured query
+or Lake-instance limits for readers, queued batches, memory, remote requests, or scan
+time. No fixed percentage is imposed; the baseline, repetitions and measured delta
+are release evidence because object-store/network variance is environment-dependent.
 
 **Constraints**: V1 is read-only Iceberg + Parquet, Catalog-native only, file-level
 splits, no cross-TiDB workers, no Exchange, no distributed Join/Agg, no write/delete
@@ -112,6 +113,10 @@ unbounded parallelism or Spark/Trino-scale batch processing.
   and expose source metrics without secrets.
 - `pkg/external/external.go`: add connector-neutral split/controller interfaces and
   common error/diagnostic vocabulary while keeping `BatchReader` compatibility.
+- `pkg/external/scan/config.go`: own the canonical scan configuration. The executor
+  passes query overrides from `SessionVars`; the Lake process injects instance hard
+  caps through this same configuration owner. No alternate configuration seam is
+  permitted.
 - `pkg/executor/external_table.go`: replace direct single-reader pull with controller
   integration, propagate context cancellation, consume unordered batches, apply
   residual filters, and publish aggregate metrics. The legacy path remains unchanged
