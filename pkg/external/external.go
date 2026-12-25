@@ -201,6 +201,10 @@ const (
 // scan. The executor owns the end-to-end BasicRuntimeStats; these fields are
 // rendered as the native-style external_task runtime group.
 type ScanRuntimeStats struct {
+	SourceCatalogUUID   string
+	SourceNamespace     string
+	SourceTable         string
+	SnapshotID          string
 	Catalog             time.Duration
 	Manifest            time.Duration
 	Prune               time.Duration

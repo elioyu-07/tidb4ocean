@@ -327,6 +327,10 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 	}
 	stats := e.runtime.Snapshot()
 	if e.diagnosticSet {
+		stats.SourceCatalogUUID = e.diagnostic.SourceIdentity.CatalogUUID
+		stats.SourceNamespace = strings.Join(e.diagnostic.SourceIdentity.Namespace, ".")
+		stats.SourceTable = e.diagnostic.SourceIdentity.Table
+		stats.SnapshotID = e.diagnostic.SnapshotID
 		stats.SplitCount = e.diagnostic.SplitCount
 		stats.Concurrency = e.diagnostic.Concurrency
 		stats.Cancellation = e.diagnostic.Cancellation
@@ -420,6 +424,18 @@ type externalTaskRuntimeStats struct {
 
 func (s *externalTaskRuntimeStats) String() string {
 	fields := make([]string, 0, 16)
+	if s.stats.SourceCatalogUUID != "" {
+		fields = append(fields, "catalog_uuid:"+s.stats.SourceCatalogUUID)
+	}
+	if s.stats.SourceNamespace != "" {
+		fields = append(fields, "namespace:"+s.stats.SourceNamespace)
+	}
+	if s.stats.SourceTable != "" {
+		fields = append(fields, "table:"+s.stats.SourceTable)
+	}
+	if s.stats.SnapshotID != "" {
+		fields = append(fields, "snapshot:"+s.stats.SnapshotID)
+	}
 	appendDuration := func(name string, value time.Duration) {
 		if value > 0 {
 			fields = append(fields, name+":"+execdetails.FormatDuration(value))
@@ -458,6 +474,18 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 		return
 	}
 	s.stats.Catalog += tmp.stats.Catalog
+	if tmp.stats.SourceCatalogUUID != "" {
+		s.stats.SourceCatalogUUID = tmp.stats.SourceCatalogUUID
+	}
+	if tmp.stats.SourceNamespace != "" {
+		s.stats.SourceNamespace = tmp.stats.SourceNamespace
+	}
+	if tmp.stats.SourceTable != "" {
+		s.stats.SourceTable = tmp.stats.SourceTable
+	}
+	if tmp.stats.SnapshotID != "" {
+		s.stats.SnapshotID = tmp.stats.SnapshotID
+	}
 	s.stats.Manifest += tmp.stats.Manifest
 	s.stats.Prune += tmp.stats.Prune
 	s.stats.Footer += tmp.stats.Footer

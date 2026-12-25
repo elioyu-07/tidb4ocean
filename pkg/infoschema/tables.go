@@ -1293,6 +1293,19 @@ var tableTiDBExternalScanMetricsCols = []columnInfo{
 	{name: "BYTES", tp: mysql.TypeLonglong, size: 21},
 	{name: "PUSHED_DOWN", tp: mysql.TypeVarchar, size: 256},
 	{name: "RESIDUAL", tp: mysql.TypeVarchar, size: 256},
+	{name: "SOURCE_CATALOG_UUID", tp: mysql.TypeVarchar, size: 256},
+	{name: "SOURCE_NAMESPACE", tp: mysql.TypeVarchar, size: 512},
+	{name: "SOURCE_TABLE", tp: mysql.TypeVarchar, size: 256},
+	{name: "PINNED_SNAPSHOT", tp: mysql.TypeVarchar, size: 128},
+	{name: "SPLIT_COUNT", tp: mysql.TypeLonglong, size: 21},
+	{name: "ACTIVE_WORK", tp: mysql.TypeLonglong, size: 21},
+	{name: "QUEUED_WORK", tp: mysql.TypeLonglong, size: 21},
+	{name: "CONCURRENCY", tp: mysql.TypeLonglong, size: 21},
+	{name: "RETRIES", tp: mysql.TypeLonglong, size: 21},
+	{name: "CANCELLATION", tp: mysql.TypeTiny, size: 1},
+	{name: "BACKPRESSURE_EVENTS", tp: mysql.TypeLonglong, size: 21},
+	{name: "RESOURCE_LIMIT_EVENTS", tp: mysql.TypeLonglong, size: 21},
+	{name: "FINAL_STATE", tp: mysql.TypeVarchar, size: 32},
 }
 
 var tableDDLJobsCols = []columnInfo{
