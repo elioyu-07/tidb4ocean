@@ -42,3 +42,9 @@ Record exact command lines, commit, fixture/object version, and any fallback rea
 - Focused Arrow/page-manager/metadata/columnar tests: PASS.
 - `python3 evidence/validate.py`: PASS (14 template rows, 17 required columns).
 - Real release stack: **BLOCKED** for this run because the existing compose deployment had no running MinIO service/fixture and the changed checkout image was not rebuilt. No production latency claim is made from this run.
+
+### Deterministic page/cache checks
+
+- Stable version `v1` repeated page read: second read served from cache (`CacheHits >= 1`, no additional object range).
+- Version token change `v1 -> v2`: old page was not reused; one fresh range was issued and returned current bytes.
+- Truncated cache entry: entry was discarded and refetched before delivery.

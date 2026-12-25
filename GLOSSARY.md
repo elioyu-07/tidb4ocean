@@ -119,6 +119,24 @@ memory permits, backpressure, retry/cancellation, and the final fail-closed scan
 A bounded batch emitted by one ScanSplit with split/Snapshot identity and explicit
 memory ownership. Delivery transfers ownership exactly once to the consumer.
 
+## Columnar Batch
+
+An optional External Batch representation that keeps projected values in typed
+columns until a row-oriented consumer requests materialization. It has explicit
+ownership and release semantics and must remain equivalent to the row view.
+
+## Range/Page Manager
+
+A statement-scoped data-plane component that preserves exact remote byte-range
+semantics while combining adjacent ranges and issuing bounded read-ahead. It is
+not a whole-object downloader and stops work on cancellation or early close.
+
+## Versioned Page Cache
+
+A bounded local cache of remote pages keyed by object identity/version, aligned
+range, page size, and isolation scope. Missing or weak version identity bypasses
+reuse; stale or cross-tenant pages must never be returned.
+
 ## Resource Budget
 
 The query-local and Lake-instance limits for readers, queued batches, bytes in flight,

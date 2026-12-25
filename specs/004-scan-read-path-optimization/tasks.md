@@ -82,7 +82,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T024 [US2] Add a trusted object-version seam and S3 `ETag`/version lookup adapter in `pkg/external/parquet/s3_store.go`, bypassing reuse when identity is unavailable.
 - [x] T025 [US2] Integrate cache lookup/insert/invalidation into `pkg/external/parquet/page_manager.go` with scope/page-size/version keys and corruption-safe fallback (FR-005–FR-008).
 - [x] T026 [US2] Expose cache metrics through `pkg/external/external.go` and preserve redaction/isolation in diagnostics (FR-007–FR-008).
-- [ ] T027 [US2] Run US2 focused/race tests and record stable-version hit and changed-version miss evidence in `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` (SC-002).
+- [x] T027 [US2] Run US2 focused/race tests and record stable-version hit and changed-version miss evidence in `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` (SC-002).
 
 **Checkpoint**: US2 is independently demonstrable with bounded cache reuse and no stale/cross-tenant data.
 
