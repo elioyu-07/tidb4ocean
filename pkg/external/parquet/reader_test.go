@@ -159,3 +159,25 @@ func (s *memoryStore) observeRemote(ctx context.Context) {
 		s.maxRemote = budget.Used(externalscan.ResourceRemoteRequests)
 	}
 }
+
+func TestReaderAppliesApprovedFilterAndLimit(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	decoder := fakeDecoder{batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(1)}, {types.NewIntDatum(2)}, {types.NewIntDatum(3)}}}}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
+		Projection: []int{0},
+		Filter:     func(row []types.Datum) (bool, error) { return row[0].GetInt64() >= 2, nil },
+		Limit:      1,
+	}, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(2), batch.Rows[0][0].GetInt64())
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	require.Equal(t, int64(1), reader.ScanMetrics().Rows)
+}

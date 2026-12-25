@@ -18,6 +18,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
+	"github.com/pingcap/tidb/pkg/types"
 )
 
 var (
@@ -111,6 +112,12 @@ type Decoder interface {
 }
 
 // Reader reads selected objects and presents common ExternalBatch lifecycle.
+type PushdownOptions struct {
+	Projection []int
+	Filter     func([]types.Datum) (bool, error)
+	Limit      int64
+}
+
 type Reader struct {
 	store      ObjectStore
 	files      []string
@@ -121,12 +128,22 @@ type Reader struct {
 	idx        int
 	opened     bool
 	metrics    external.ScanMetrics
+	filter     func([]types.Datum) (bool, error)
+	limit      int64
+	delivered  int64
 	fileIdx    int
 	mu         sync.Mutex
 }
 
 func NewReader(store ObjectStore, files []string, projection []int, decoder Decoder, retries int) *Reader {
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), projection...), decoder: decoder, retries: retries}
+	return NewReaderWithPushdown(store, files, PushdownOptions{Projection: projection}, decoder, retries)
+}
+
+// NewReaderWithPushdown applies connector-approved projection/filter/limit
+// operations at the Parquet batch seam. The filter callback is deliberately
+// connector-owned; TiDB residual evaluation remains separate and authoritative.
+func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOptions, decoder Decoder, retries int) *Reader {
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit}
 }
 
 func (r *Reader) Open(ctx context.Context) error {
@@ -138,6 +155,7 @@ func (r *Reader) Open(ctx context.Context) error {
 	r.batches = nil
 	r.idx = 0
 	r.fileIdx = 0
+	r.delivered = 0
 	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files))}
 	r.opened = true
 	return nil
@@ -170,10 +188,43 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
-		r.batches = batches
-		r.idx = 0
-		r.metrics.ReadFiles++
+		filtered := make([]external.ExternalBatch, 0, len(batches))
+		acceptedRows := r.delivered
+		limitReached := false
 		for _, batch := range batches {
+			rows := make([][]types.Datum, 0, len(batch.Rows))
+			for _, row := range batch.Rows {
+				if r.limit > 0 && acceptedRows >= r.limit {
+					limitReached = true
+					break
+				}
+				keep := true
+				if r.filter != nil {
+					keep, err = r.filter(row)
+					if err != nil {
+						return external.ExternalBatch{}, err
+					}
+				}
+				if keep {
+					rows = append(rows, row)
+					acceptedRows++
+				}
+			}
+			if len(rows) > 0 {
+				batch.Rows = rows
+				filtered = append(filtered, batch)
+			}
+			if limitReached {
+				break
+			}
+		}
+		r.batches = filtered
+		r.idx = 0
+		if limitReached {
+			r.fileIdx = len(r.files)
+		}
+		r.metrics.ReadFiles++
+		for _, batch := range filtered {
 			r.metrics.Rows += int64(len(batch.Rows))
 			for _, row := range batch.Rows {
 				for _, datum := range row {
@@ -184,6 +235,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	}
 	batch := r.batches[r.idx]
 	r.idx++
+	r.delivered += int64(len(batch.Rows))
 	return batch, nil
 }
 
