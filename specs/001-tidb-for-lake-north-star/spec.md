@@ -191,7 +191,37 @@ resource usage, and measurable throughput improvement.
 3. **Given** one split fails transiently, **When** retry policy permits, **Then**
    that split is retried without mixing Snapshots or returning duplicate rows.
 
-### User Story 7 - Scale External Scan across TiDB workers (Priority: P2)
+### User Story 7 - Optimize External Scan filtering (Priority: P3)
+
+As a SQL user, I want supported predicates and projections to reduce Lake scan
+work before rows reach TiDB operators, so that interactive queries spend less
+time and bandwidth reading remote data while preserving complete SQL semantics.
+
+**Why this priority**: V1 already provides basic partition pruning and
+projection. The next bounded increment should make scan-level filtering
+explicit and measurable before introducing worker-to-worker coordination.
+
+**Independent Test**: Run the same single-TiDB query with supported and
+unsupported predicates against a deterministic multi-file table; verify that
+supported predicates reduce files, row groups, rows, or bytes read, while the
+complete residual predicate produces identical results when pushdown is absent
+or partial.
+
+**Acceptance Scenarios**:
+
+1. **Given** a predicate and projection supported by the connector, **When** a
+   query runs, **Then** the planner records the accepted pushdown and the scan
+   reads no more data than the negotiated scope requires.
+2. **Given** a predicate that is unsupported or only partially supported,
+   **When** the query runs, **Then** TiDB evaluates the complete residual
+   predicate and returns the same rows as the reference query.
+3. **Given** Parquet row-group statistics, dictionary, Bloom, or page-index
+   metadata, **When** the connector can use it safely, **Then** eligible work is
+   pruned and EXPLAIN/metrics report the decision without exposing credentials.
+4. **Given** Lake Capability is disabled, **When** a Native Table query runs,
+   **Then** its plan, result, and resource behavior remain unchanged.
+
+### User Story 8 - Scale External Scan across TiDB workers (Priority: P4)
 
 As an operator, I want external scan work to be distributed across multiple
 TiDB workers, so that the product ultimately provides MPP-scale Lake Query
@@ -219,7 +249,7 @@ single-node semantics.
    **Then** all worker reads and channels are cancelled and resources are
    released.
 
-### User Story 8 - Execute distributed Hybrid Join and Aggregation (Priority: P3)
+### User Story 9 - Execute distributed Hybrid Join and Aggregation (Priority: P5)
 
 As an operator, I want Hybrid Query joins and aggregations to scale across
 workers, so that distributed External Scan is not limited to returning all rows
@@ -243,7 +273,7 @@ behavior, resource limits, and failure handling.
    **Then** the query fails closed with diagnostics identifying the failed
    fragment or channel.
 
-### User Story 9 - Govern and evolve the Lake capability (Priority: P3)
+### User Story 10 - Govern and evolve the Lake capability (Priority: P6)
 
 As a platform owner, I want explicit capability rollout, resource governance,
 compatibility rules, and release gates, so that Lake features can evolve without
@@ -411,6 +441,30 @@ a bounded Spec Kit feature directory with its own clarification,
 plan, contracts, checklist, tasks, analysis, implementation, convergence, and
 release evidence. Product scope changes update this charter first; technical
 choices belong in the phase plan and ADRs.
+
+### Roadmap sequencing
+
+The post-V1 roadmap deliberately separates scan efficiency from distributed
+coordination. Filter pushdown is a single-TiDB scan concern and must be made
+correct, observable, and measurable before its contract is reused by workers.
+
+- **P0** — Product semantics, domain model, and North Star approval.
+- **P1** — Catalog-native Iceberg baseline and read-only Hybrid Query (complete).
+- **P2** — Bounded parallel External Scan within one physically isolated TiDB
+  instance (complete).
+- **P3** — External Scan filter/scan optimization: predicate negotiation,
+  residual filtering, partition and row-group pruning, Parquet statistics,
+  dictionary/Bloom/page-index use, and scan-level evidence.
+- **P4** — Distributed External Scan across TiDB workers: coordinator/worker
+  assignment, split ownership, safe reassignment, cancellation, failure
+  handling, and cross-worker resource governance.
+- **P5** — Exchange plus distributed Hybrid Join and Aggregation.
+- **P6** — Production governance, recovery, performance tuning, and release
+  gates.
+
+Each roadmap stage remains a separate bounded Spec Kit feature. P3 must not be
+folded into P4, and P5 must not be treated as part of the first distributed
+scan slice.
 
 ## Out of Scope
 
