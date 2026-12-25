@@ -710,9 +710,12 @@ func selectedFileCount(tasks []ScanTask) int {
 
 // ScanTask is deterministic work derived from one fixed snapshot.
 type ScanTask struct {
-	SnapshotID string   `json:"snapshot_id"`
-	Manifest   string   `json:"manifest"`
-	DataFiles  []string `json:"data_files"`
+	SnapshotID      string         `json:"snapshot_id"`
+	Manifest        string         `json:"manifest"`
+	DataFiles       []string       `json:"data_files"`
+	PartitionValues map[string]any `json:"partition_values,omitempty"`
+	LowerBounds     map[string]any `json:"lower_bounds,omitempty"`
+	UpperBounds     map[string]any `json:"upper_bounds,omitempty"`
 }
 
 // ManifestLoader plans manifest-backed scan tasks. A production implementation
