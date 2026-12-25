@@ -59,7 +59,6 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 		if err != nil {
 			return nil, fmt.Errorf("decode Iceberg manifest %s: %w", manifestPath, err)
 		}
-		files := make([]string, 0, len(manifestRecords))
 		for _, entry := range manifestRecords {
 			status, err := optionalInt(entry["status"])
 			if err != nil {
@@ -76,13 +75,51 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 			if !ok || filePath == "" {
 				return nil, fmt.Errorf("manifest %s has no data_file.file_path", manifestPath)
 			}
-			files = append(files, filePath)
-		}
-		if len(files) > 0 {
-			tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifestPath, DataFiles: files})
+			partitionValues := make(map[string]any)
+			lowerBounds := make(map[string]any)
+			upperBounds := make(map[string]any)
+			// Iceberg manifests encode partition and bounds by field ID. The
+			// planner may provide a name-resolved adapter; for generic Avro
+			// manifests we preserve string keys and never infer unsafe names.
+			mergeMetadataMap(partitionValues, dataFile["partition"])
+			mergeMetadataMap(lowerBounds, dataFile["lower_bounds"])
+			mergeMetadataMap(upperBounds, dataFile["upper_bounds"])
+			if len(partitionValues) == 0 {
+				partitionValues = nil
+			}
+			if len(lowerBounds) == 0 {
+				lowerBounds = nil
+			}
+			if len(upperBounds) == 0 {
+				upperBounds = nil
+			}
+			tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifestPath, DataFiles: []string{filePath},
+				PartitionValues: partitionValues, LowerBounds: lowerBounds, UpperBounds: upperBounds})
 		}
 	}
 	return tasks, nil
+}
+
+func mergeMetadataMap(target map[string]any, value any) {
+	values, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	for key, item := range values {
+		if !metadataScalar(item) {
+			continue
+		}
+		target[key] = item
+	}
+}
+
+func metadataScalar(value any) bool {
+	switch value.(type) {
+	case nil, bool, string, []byte, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return true
+	default:
+		return false
+	}
 }
 
 func decodeManifestOCF(data []byte) ([]map[string]any, error) {

@@ -86,6 +86,13 @@ func TestReaderCancellationAndPermanentFailure(t *testing.T) {
 	cancel()
 	_, err = ReadFooter(ctx, store, "bad", 1)
 	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, ErrInvalidFooter, externalscan.ErrMetadataCorrupt)
+}
+
+func TestInspectRowGroupsRejectsCorruptMetadata(t *testing.T) {
+	_, err := InspectRowGroups(context.Background(), Footer{Metadata: []byte("corrupt")})
+	require.Error(t, err)
+	require.ErrorIs(t, err, externalscan.ErrMetadataCorrupt)
 }
 
 func TestReadFooterClassifiesTransientRetryExhaustion(t *testing.T) {
@@ -180,4 +187,49 @@ func TestReaderAppliesApprovedFilterAndLimit(t *testing.T) {
 	_, err = reader.Next(context.Background())
 	require.ErrorIs(t, err, io.EOF)
 	require.Equal(t, int64(1), reader.ScanMetrics().Rows)
+}
+
+type testBloom map[any]bool
+
+func (b testBloom) MayContain(value any) bool { return b[value] }
+
+func TestPruneRowGroupsUsesMinMaxDictionaryBloomAndRetainsUncertain(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+			0: {HasMinMax: true, Min: int64(1), Max: int64(20), HasNulls: true, NullCount: 0},
+		}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+			0: {HasMinMax: true, Min: int64(20), Max: int64(29), Dictionary: []any{int64(20), int64(29)}, Bloom: testBloom{int64(20): true}},
+		}},
+		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+			0: {Pages: []PageMetadata{{HasMinMax: true, Min: int64(30), Max: int64(39)}}},
+		}},
+		{Index: 3, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{}},
+	}
+	selected, decisions := PruneRowGroups(groups, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(15)}})
+	require.Equal(t, []int{0, 3}, selected)
+	require.Equal(t, rowGroupPruned, decisions[1].Decision)
+	require.Equal(t, "dictionary", decisions[1].Source)
+	require.Equal(t, rowGroupRetainedUncertain, decisions[3].Decision)
+}
+
+func TestPruneRowGroupsHonorsNullSemanticsAndPageIndex(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 5, Columns: map[int]RowGroupColumnMetadata{
+			0: {HasNulls: true, NullCount: 0},
+		}},
+		{Index: 1, NumRows: 5, Columns: map[int]RowGroupColumnMetadata{
+			0: {HasNulls: true, NullCount: 5},
+		}},
+		{Index: 2, NumRows: 5, Columns: map[int]RowGroupColumnMetadata{
+			0: {Pages: []PageMetadata{{HasMinMax: true, Min: int64(1), Max: int64(3)}, {HasMinMax: true, Min: int64(8), Max: int64(9)}}},
+		}},
+	}
+	selected, decisions := PruneRowGroups(groups, []MetadataPredicate{{Column: 0, Operation: PredicateIsNull}})
+	require.Equal(t, []int{1, 2}, selected)
+	require.Equal(t, rowGroupPruned, decisions[0].Decision)
+
+	selected, decisions = PruneRowGroups(groups[2:], []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}})
+	require.Empty(t, selected)
+	require.Equal(t, rowGroupPruned, decisions[0].Decision)
 }

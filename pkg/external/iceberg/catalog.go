@@ -300,9 +300,13 @@ type Provider struct {
 	Table     string
 	Manifests ManifestLoader
 	Prune     func(ScanTask) bool
-	Store     externalparquet.ObjectStore
-	Decoder   externalparquet.Decoder
-	Retries   int
+	// PartitionPredicates are optional, statement-scoped metadata predicates
+	// supplied by the planner. Missing/stale metadata retains the file.
+	PartitionPredicates []PartitionPredicate
+	CatalogUUID         string
+	Store               externalparquet.ObjectStore
+	Decoder             externalparquet.Decoder
+	Retries             int
 }
 
 // ResolveContextInput loads one authoritative table metadata record and
@@ -685,6 +689,24 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 	allTasks := tasks
 	started = time.Now()
 	tasks = PruneTasks(tasks, p.Prune)
+	if len(p.PartitionPredicates) > 0 {
+		identity := externalscan.SourceIdentity{CatalogUUID: p.CatalogUUID, Namespace: strings.Split(p.Namespace, "."), Table: p.Table}
+		if identity.CatalogUUID == "" {
+			identity.CatalogUUID = "iceberg"
+		}
+		if len(identity.Namespace) == 0 || identity.Namespace[0] == "" {
+			identity.Namespace = []string{"default"}
+		}
+		schemaHash, hashErr := schemaFingerprint(metadata)
+		if hashErr != nil {
+			return nil, 0, "", hashErr
+		}
+		optimized, _, pruneErr := EvaluateTaskPruning(tasks, p.PartitionPredicates, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
+		if pruneErr != nil {
+			return nil, 0, "", pruneErr
+		}
+		tasks = optimized
+	}
 	external.RecordScanPhase(ctx, external.ScanPhasePrune, time.Since(started))
 	prunedFiles := int64(0)
 	for _, task := range allTasks {
@@ -804,6 +826,9 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 		delegateMetrics.PrunedFiles = r.prunedFiles
 		delegateMetrics.PushedDown = r.pushedDown
 		delegateMetrics.Residual = r.residual
+		if delegateMetrics.Fallbacks == nil {
+			delegateMetrics.Fallbacks = make(map[string]int64)
+		}
 		metrics = delegateMetrics
 	}
 	return metrics

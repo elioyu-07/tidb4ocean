@@ -446,6 +446,10 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 			metrics.SelectedFiles = sourceMetrics.SelectedFiles
 			metrics.PrunedFiles = sourceMetrics.PrunedFiles
 			metrics.ReadFiles = sourceMetrics.ReadFiles
+			metrics.SelectedRowGroups = sourceMetrics.SelectedRowGroups
+			metrics.PrunedRowGroups = sourceMetrics.PrunedRowGroups
+			metrics.RetainedUncertainRowGroups = sourceMetrics.RetainedUncertainRowGroups
+			metrics.Fallbacks = sourceMetrics.Fallbacks
 			metrics.PushedDown = sourceMetrics.PushedDown
 			metrics.Residual = sourceMetrics.Residual
 		}
@@ -481,6 +485,9 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 	stats.SelectedFiles = e.metrics.SelectedFiles
 	stats.PrunedFiles = e.metrics.PrunedFiles
 	stats.ReadFiles = e.metrics.ReadFiles
+	stats.SelectedRowGroups = e.metrics.SelectedRowGroups
+	stats.PrunedRowGroups = e.metrics.PrunedRowGroups
+	stats.RetainedUncertainRowGroups = e.metrics.RetainedUncertainRowGroups
 	if stats == (external.ScanRuntimeStats{}) {
 		return
 	}

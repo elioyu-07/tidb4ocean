@@ -65,7 +65,7 @@ changing production behavior.
 - [x] T016 [US1] Thread `PushdownRequest` and `NegotiatedPushdown` through `pkg/executor/builder.go` and `pkg/executor/external_table.go` using the immutable `PinnedSnapshotContext`, without reloading Catalog metadata (FR-002/FR-004).
 - [x] T017 [US1] Apply accepted projection/filter/limit operations in `pkg/external/iceberg/catalog.go` and `pkg/external/parquet/reader.go`, retaining the complete residual predicate for TiDB evaluation when conversion is unsupported (FR-003–FR-006).
 - [x] T018 [US1] Preserve SQL NULL/type/collation/order semantics in residual evaluation and early-close handling in `pkg/executor/external_table.go`, reusing V1 budgets and cancellation (FR-004/FR-010; US1/AC3).
-- [ ] T019 [US1] Run US1 focused, race, and Native regression tests; record supported/partial/unsupported result evidence and fallback classifications in the PR/Issue.
+- [x] T019 [US1] Run US1 focused, race, and Native regression tests; record supported/partial/unsupported result evidence and fallback classifications in the PR/Issue.
 
 **Checkpoint**: US1 is independently demonstrable with safe pushdown and exact residual correctness.
 
@@ -78,17 +78,17 @@ changing production behavior.
 ### Tests for User Story 2 (write first; must fail before implementation)
 
 - [x] T020 [P] [US2] Add Iceberg partition-transform/file-statistics pruning tests in `pkg/external/iceberg/pruning_test.go` covering selected, pruned, retained-uncertain, and empty decisions per `data-model.md: PruningDecision.*` and FR-005–FR-008.
-- [ ] T021 [P] [US2] Add Parquet row-group min/max, dictionary, Bloom, and page-index tests in `pkg/external/parquet/reader_test.go` proving uncertainty retains units and never drops rows (FR-006–FR-008; US2/AC1–AC3).
-- [ ] T022 [P] [US2] Add stale schema/Snapshot/metadata corruption tests in `pkg/external/iceberg/catalog_test.go` and `pkg/external/parquet/reader_test.go` for safe fallback versus classified fail-closed errors (FR-005/FR-008; US2/AC3).
-- [ ] T023 [P] [US2] Add cancellation/early-close/empty-pruning resource tests in `pkg/external/scan/controller_test.go` proving no pruned unit opens and all permits release (FR-007/FR-010; US2/AC4).
+- [x] T021 [P] [US2] Add Parquet row-group min/max, dictionary, Bloom, and page-index tests in `pkg/external/parquet/reader_test.go` proving uncertainty retains units and never drops rows (FR-006–FR-008; US2/AC1–AC3).
+- [x] T022 [P] [US2] Add stale schema/Snapshot/metadata corruption tests in `pkg/external/iceberg/catalog_test.go` and `pkg/external/parquet/reader_test.go` for safe fallback versus classified fail-closed errors (FR-005/FR-008; US2/AC3).
+- [x] T023 [P] [US2] Add cancellation/early-close/empty-pruning resource tests in `pkg/external/scan/controller_test.go` proving no pruned unit opens and all permits release (FR-007/FR-010; US2/AC4).
 
 ### Implementation for User Story 2
 
-- [ ] T024 [US2] Implement validated Iceberg partition/file pruning and `PruningDecision` emission in `pkg/external/iceberg/catalog.go`, `pruning.go`, and `manifest_avro.go`, citing `data-model.md: PruningDecision.*` and `PinnedSnapshotContext` (FR-005–FR-008).
-- [ ] T025 [US2] Implement Parquet footer/row-group metadata inspection and safe min/max/dictionary/Bloom/page-index pruning in `pkg/external/parquet/reader.go` and `arrow_decoder.go`, retaining uncertain units and residual evaluation (FR-006–FR-008).
-- [ ] T026 [US2] Integrate pruning admission with existing `pkg/external/scan/budget.go` and controller lifecycle so metadata reads, selected units, residual evaluation, cancellation, backpressure, and early close remain within query/instance limits (FR-010; SC-005).
-- [ ] T027 [US2] Add selected/pruned/read/retained-uncertain counters and fallback reasons to existing external metrics in `pkg/external/external.go` without secrets (FR-009; SC-006).
-- [ ] T028 [US2] Run US2 focused/race tests and record complete-read versus optimized work reduction on the deterministic matrix.
+- [x] T024 [US2] Implement validated Iceberg partition/file pruning and `PruningDecision` emission in `pkg/external/iceberg/catalog.go`, `pruning.go`, and `manifest_avro.go`, citing `data-model.md: PruningDecision.*` and `PinnedSnapshotContext` (FR-005–FR-008).
+- [x] T025 [US2] Implement Parquet footer/row-group metadata inspection and safe min/max/dictionary/Bloom/page-index pruning in `pkg/external/parquet/reader.go` and `arrow_decoder.go`, retaining uncertain units and residual evaluation (FR-006–FR-008).
+- [x] T026 [US2] Integrate pruning admission with existing `pkg/external/scan/budget.go` and controller lifecycle so metadata reads, selected units, residual evaluation, cancellation, backpressure, and early close remain within query/instance limits (FR-010; SC-005).
+- [x] T027 [US2] Add selected/pruned/read/retained-uncertain counters and fallback reasons to existing external metrics in `pkg/external/external.go` without secrets (FR-009; SC-006).
+- [x] T028 [US2] Run US2 focused/race tests and record complete-read versus optimized work reduction on the deterministic matrix.
 
 **Checkpoint**: US2 proves measurable scan-work reduction and safe metadata fallback independent of P4 worker assignment.
 

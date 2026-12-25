@@ -259,6 +259,22 @@ func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	}
 }
 
+func TestParallelControllerEmptyPruningDoesNotOpenUnits(t *testing.T) {
+	identity := validSplit().SourceIdentity
+	diagnostic := NewDiagnosticRecorder(identity, "101")
+	controller, err := NewParallelController(ControllerConfig{
+		Snapshot:   PinnedSnapshotContext{SourceIdentity: identity, VirtualObjectID: 42, SchemaFingerprint: "schema-abc", SnapshotID: "101", ManifestList: "manifest-101"},
+		Diagnostic: diagnostic,
+	}, 2)
+	require.NoError(t, err)
+	require.NoError(t, controller.Run(context.Background()))
+	snapshot := diagnostic.Snapshot()
+	require.Equal(t, StateSucceeded, snapshot.FinalState)
+	require.Equal(t, int64(0), snapshot.ReadFiles)
+	require.Equal(t, int64(0), snapshot.ActiveWork)
+	require.Equal(t, int64(0), snapshot.QueuedWork)
+}
+
 func TestParallelControllerDoesNotCreateWorkForZeroSplits(t *testing.T) {
 	consumer := &collectingConsumer{}
 	cfg := ControllerConfig{Snapshot: PinnedSnapshotContext{}, Splits: nil, Budget: NewBudgetPair(DefaultLimits(), DefaultLimits()), Factory: fakeFactory{readers: map[string]*fakeSplitReader{}}, Consumer: consumer}

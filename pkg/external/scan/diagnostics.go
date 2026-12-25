@@ -57,24 +57,27 @@ func cloneCounters(source map[string]int64) map[string]int64 {
 // ScanDiagnostic is a redacted, connector-neutral runtime summary. It contains
 // facts needed by EXPLAIN/runtime surfaces, never credential material.
 type ScanDiagnostic struct {
-	SourceIdentity      SourceIdentity
-	SnapshotID          string
-	Pushdown            PushdownDiagnostic
-	SelectedFiles       int64
-	PrunedFiles         int64
-	ReadFiles           int64
-	SplitCount          int64
-	ActiveWork          int64
-	QueuedWork          int64
-	Rows                int64
-	Bytes               int64
-	Concurrency         int64
-	Retries             int64
-	Cancellation        bool
-	BackpressureEvents  int64
-	ResourceLimitEvents int64
-	PhaseTimings        map[string]time.Duration
-	FinalState          State
+	SourceIdentity             SourceIdentity
+	SnapshotID                 string
+	Pushdown                   PushdownDiagnostic
+	SelectedFiles              int64
+	PrunedFiles                int64
+	ReadFiles                  int64
+	SelectedRowGroups          int64
+	PrunedRowGroups            int64
+	RetainedUncertainRowGroups int64
+	SplitCount                 int64
+	ActiveWork                 int64
+	QueuedWork                 int64
+	Rows                       int64
+	Bytes                      int64
+	Concurrency                int64
+	Retries                    int64
+	Cancellation               bool
+	BackpressureEvents         int64
+	ResourceLimitEvents        int64
+	PhaseTimings               map[string]time.Duration
+	FinalState                 State
 }
 
 func (d ScanDiagnostic) ClaimsParallel() bool {
@@ -83,26 +86,29 @@ func (d ScanDiagnostic) ClaimsParallel() bool {
 
 func (d ScanDiagnostic) Redacted() map[string]any {
 	return map[string]any{
-		"catalog_uuid":          d.SourceIdentity.CatalogUUID,
-		"namespace":             append([]string(nil), d.SourceIdentity.Namespace...),
-		"table":                 d.SourceIdentity.Table,
-		"snapshot_id":           d.SnapshotID,
-		"pushdown":              d.Pushdown.Redacted(),
-		"selected_files":        d.SelectedFiles,
-		"pruned_files":          d.PrunedFiles,
-		"read_files":            d.ReadFiles,
-		"split_count":           d.SplitCount,
-		"active_work":           d.ActiveWork,
-		"queued_work":           d.QueuedWork,
-		"rows":                  d.Rows,
-		"bytes":                 d.Bytes,
-		"concurrency":           d.Concurrency,
-		"retries":               d.Retries,
-		"cancellation":          d.Cancellation,
-		"backpressure_events":   d.BackpressureEvents,
-		"resource_limit_events": d.ResourceLimitEvents,
-		"phase_timings":         cloneDurations(d.PhaseTimings),
-		"final_state":           d.FinalState,
+		"catalog_uuid":                  d.SourceIdentity.CatalogUUID,
+		"namespace":                     append([]string(nil), d.SourceIdentity.Namespace...),
+		"table":                         d.SourceIdentity.Table,
+		"snapshot_id":                   d.SnapshotID,
+		"pushdown":                      d.Pushdown.Redacted(),
+		"selected_files":                d.SelectedFiles,
+		"pruned_files":                  d.PrunedFiles,
+		"read_files":                    d.ReadFiles,
+		"selected_row_groups":           d.SelectedRowGroups,
+		"pruned_row_groups":             d.PrunedRowGroups,
+		"retained_uncertain_row_groups": d.RetainedUncertainRowGroups,
+		"split_count":                   d.SplitCount,
+		"active_work":                   d.ActiveWork,
+		"queued_work":                   d.QueuedWork,
+		"rows":                          d.Rows,
+		"bytes":                         d.Bytes,
+		"concurrency":                   d.Concurrency,
+		"retries":                       d.Retries,
+		"cancellation":                  d.Cancellation,
+		"backpressure_events":           d.BackpressureEvents,
+		"resource_limit_events":         d.ResourceLimitEvents,
+		"phase_timings":                 cloneDurations(d.PhaseTimings),
+		"final_state":                   d.FinalState,
 	}
 }
 
@@ -176,6 +182,13 @@ func (r *DiagnosticRecorder) AddBatch(rows any, bytes int64) {
 func (r *DiagnosticRecorder) AddReadFile() {
 	r.mu.Lock()
 	r.d.ReadFiles++
+	r.mu.Unlock()
+}
+func (r *DiagnosticRecorder) AddRowGroups(selected, pruned, uncertain int64) {
+	r.mu.Lock()
+	r.d.SelectedRowGroups += selected
+	r.d.PrunedRowGroups += pruned
+	r.d.RetainedUncertainRowGroups += uncertain
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) AddActive(delta int64) {

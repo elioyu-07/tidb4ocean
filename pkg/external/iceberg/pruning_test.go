@@ -54,3 +54,19 @@ func TestEvaluatePruningEmitsSelectedPrunedUncertainAndEmpty(t *testing.T) {
 	require.Empty(t, empty)
 	require.Len(t, emptyDecisions, 3)
 }
+
+func TestEvaluateTaskPruningUsesPartitionAndFileBounds(t *testing.T) {
+	identity := externalscan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"analytics"}, Table: "orders"}
+	tasks := []ScanTask{{SnapshotID: "42", Manifest: "manifest", DataFiles: []string{"us.parquet"}, PartitionValues: map[string]any{"region": "us"}},
+		{SnapshotID: "42", Manifest: "manifest-unknown", DataFiles: []string{"unknown.parquet"}},
+		{SnapshotID: "42", Manifest: "manifest-2", DataFiles: []string{"bounded.parquet"}, LowerBounds: map[string]any{"region": "aa"}, UpperBounds: map[string]any{"region": "zz"}}}
+	selected, decisions, err := EvaluateTaskPruning(tasks, []PartitionPredicate{{Column: "region", Operation: "equal", Value: "eu"}}, identity, "42", "schema")
+	require.NoError(t, err)
+	// The first task's partition transform proves that file is outside the
+	// requested region; the second has no metadata and is retained uncertain.
+	require.Len(t, selected, 2)
+	require.Equal(t, "unknown.parquet", selected[0].DataFiles[0])
+	require.Len(t, decisions, 3)
+	require.Equal(t, DecisionPruned, decisions[0].Decision)
+	require.Equal(t, DecisionRetainedUncertain, decisions[1].Decision)
+}

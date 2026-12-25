@@ -32,6 +32,16 @@ type ArrowDecoder struct {
 }
 
 func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, projection []int) ([]external.ExternalBatch, error) {
+	return d.decode(ctx, key, footer, projection, nil)
+}
+
+// DecodeRowGroups is the metadata-pruning variant of Decode. The requested
+// row-group ordinals are validated by pqarrow before any data page is opened.
+func (d ArrowDecoder) DecodeRowGroups(ctx context.Context, key string, footer Footer, projection, rowGroups []int) ([]external.ExternalBatch, error) {
+	return d.decode(ctx, key, footer, projection, rowGroups)
+}
+
+func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, projection, rowGroups []int) ([]external.ExternalBatch, error) {
 	if d.Store == nil {
 		return nil, fmt.Errorf("Parquet decoder requires an object store")
 	}
@@ -55,7 +65,7 @@ func (d ArrowDecoder) Decode(ctx context.Context, key string, footer Footer, pro
 	if err != nil {
 		return nil, fmt.Errorf("create Parquet Arrow reader for %s: %w", key, err)
 	}
-	records, err := arrowReader.GetRecordReader(ctx, projection, nil)
+	records, err := arrowReader.GetRecordReader(ctx, projection, rowGroups)
 	if err != nil {
 		return nil, fmt.Errorf("select Parquet columns for %s: %w", key, err)
 	}

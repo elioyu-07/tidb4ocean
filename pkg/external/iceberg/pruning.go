@@ -6,7 +6,11 @@
 package iceberg
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"sort"
+	"strings"
 
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 )
@@ -110,6 +114,185 @@ const (
 	PruneExcluded
 	PruneUncertain
 )
+
+// PartitionPredicate is a connector-validated predicate over an Iceberg
+// partition transform or file-statistics column. Missing metadata is never a
+// proof of exclusion and is returned as PruneUncertain.
+type PartitionPredicate struct {
+	Column    string
+	Operation string
+	Value     any
+}
+
+// EvaluateTaskPruning applies partition values and lower/upper file bounds to
+// each data file. It returns one redacted decision per file and preserves all
+// uncertain units for residual evaluation.
+func EvaluateTaskPruning(tasks []ScanTask, predicates []PartitionPredicate, identity externalscan.SourceIdentity, snapshotID, schemaFingerprint string) ([]ScanTask, []PruningDecision, error) {
+	if len(predicates) == 0 {
+		return append([]ScanTask(nil), tasks...), nil, nil
+	}
+	predicateFingerprint := fingerprintPartitionPredicates(predicates)
+	return EvaluatePruning(tasks, func(task ScanTask) (PruneOutcome, MetadataSource, string) {
+		uncertainSource := MetadataPartition
+		uncertainReason := "metadata is uncertain"
+		for _, predicate := range predicates {
+			outcome, source, reason := evaluatePartitionPredicate(task, predicate)
+			if outcome == PruneExcluded {
+				return outcome, source, reason
+			}
+			if outcome == PruneUncertain {
+				uncertainSource, uncertainReason = source, reason
+			}
+		}
+		if uncertainReason != "metadata is uncertain" {
+			return PruneUncertain, uncertainSource, uncertainReason
+		}
+		return PruneSelected, MetadataPartition, "partition/file metadata may match"
+	}, identity, snapshotID, schemaFingerprint, predicateFingerprint)
+}
+
+func evaluatePartitionPredicate(task ScanTask, predicate PartitionPredicate) (PruneOutcome, MetadataSource, string) {
+	if predicate.Column == "" {
+		return PruneUncertain, MetadataPartition, "partition column is missing"
+	}
+	value, hasPartition := task.PartitionValues[predicate.Column]
+	lower, hasLower := task.LowerBounds[predicate.Column]
+	upper, hasUpper := task.UpperBounds[predicate.Column]
+	if hasPartition {
+		if !partitionValueMayMatch(value, predicate.Operation, predicate.Value) {
+			return PruneExcluded, MetadataPartition, "partition transform excludes predicate"
+		}
+		return PruneSelected, MetadataPartition, "partition transform may match"
+	}
+	if !hasLower || !hasUpper {
+		return PruneUncertain, MetadataMinMax, "partition and file bounds are unavailable"
+	}
+	if !fileBoundsMayMatch(lower, upper, predicate.Operation, predicate.Value) {
+		return PruneExcluded, MetadataMinMax, "file statistics exclude predicate"
+	}
+	return PruneSelected, MetadataMinMax, "file statistics may match"
+}
+
+func partitionValueMayMatch(value any, operation string, target any) bool {
+	cmp := comparePartitionValues(value, target)
+	if cmp == 2 {
+		return true
+	}
+	switch strings.ToLower(operation) {
+	case "equal", "=":
+		return cmp == 0
+	case "not_equal", "<>", "!=":
+		return cmp != 0
+	case "less", "<":
+		return cmp < 0
+	case "less_equal", "<=":
+		return cmp <= 0
+	case "greater", ">":
+		return cmp > 0
+	case "greater_equal", ">=":
+		return cmp >= 0
+	case "is_null":
+		return value == nil
+	case "is_not_null":
+		return value != nil
+	default:
+		return true
+	}
+}
+
+func fileBoundsMayMatch(lower, upper any, operation string, target any) bool {
+	lowerCmp := comparePartitionValues(target, lower)
+	upperCmp := comparePartitionValues(target, upper)
+	if lowerCmp == 2 || upperCmp == 2 {
+		return true
+	}
+	switch strings.ToLower(operation) {
+	case "equal", "=":
+		return lowerCmp >= 0 && upperCmp <= 0
+	case "less", "<":
+		return comparePartitionValues(lower, target) < 0
+	case "less_equal", "<=":
+		return comparePartitionValues(lower, target) <= 0
+	case "greater", ">":
+		return comparePartitionValues(upper, target) > 0
+	case "greater_equal", ">=":
+		return comparePartitionValues(upper, target) >= 0
+	default:
+		return true
+	}
+}
+
+func comparePartitionValues(left, right any) int {
+	if left == nil || right == nil {
+		return 2
+	}
+	if l, ok := numericPartitionValue(left); ok {
+		if r, ok := numericPartitionValue(right); ok {
+			switch {
+			case l < r:
+				return -1
+			case l > r:
+				return 1
+			default:
+				return 0
+			}
+		}
+	}
+	ls, lok := left.(string)
+	rs, rok := right.(string)
+	if lok && rok {
+		switch {
+		case ls < rs:
+			return -1
+		case ls > rs:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return 2
+}
+
+func numericPartitionValue(value any) (float64, bool) {
+	switch value := value.(type) {
+	case int:
+		return float64(value), true
+	case int8:
+		return float64(value), true
+	case int16:
+		return float64(value), true
+	case int32:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	case uint:
+		return float64(value), true
+	case uint8:
+		return float64(value), true
+	case uint16:
+		return float64(value), true
+	case uint32:
+		return float64(value), true
+	case uint64:
+		return float64(value), true
+	case float32:
+		return float64(value), true
+	case float64:
+		return value, true
+	default:
+		return 0, false
+	}
+}
+
+func fingerprintPartitionPredicates(predicates []PartitionPredicate) string {
+	canonical := make([]string, 0, len(predicates))
+	for _, predicate := range predicates {
+		canonical = append(canonical, predicate.Column+":"+strings.ToLower(predicate.Operation)+":"+fmt.Sprint(predicate.Value))
+	}
+	sort.Strings(canonical)
+	digest := sha256.Sum256([]byte(strings.Join(canonical, "|")))
+	return hex.EncodeToString(digest[:])
+}
 
 // EvaluatePruning applies a proof callback to each data file and emits a
 // redacted decision for every unit. It is intentionally independent of SQL

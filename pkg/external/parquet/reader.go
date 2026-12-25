@@ -13,16 +13,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"reflect"
+	"sort"
 	"sync"
 	"time"
 
+	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/types"
 )
 
 var (
-	ErrInvalidFooter = errors.New("invalid Parquet footer")
+	ErrInvalidFooter = fmt.Errorf("invalid Parquet footer: %w", externalscan.ErrMetadataCorrupt)
 	ErrObjectRead    = errors.New("Parquet object read failed")
 	ErrTransient     = errors.New("transient object-store failure")
 )
@@ -37,6 +41,336 @@ type ObjectStore interface {
 type Footer struct {
 	MetadataOffset int64
 	Metadata       []byte
+}
+
+// PredicateOperation is the small, connector-neutral comparison vocabulary
+// used by metadata pruning.  A predicate is only allowed to exclude a unit
+// when the metadata proves that no row can satisfy it; otherwise the unit is
+// retained and the normal residual evaluator remains authoritative.
+type PredicateOperation string
+
+const (
+	PredicateEqual        PredicateOperation = "equal"
+	PredicateNotEqual     PredicateOperation = "not_equal"
+	PredicateLess         PredicateOperation = "less"
+	PredicateLessEqual    PredicateOperation = "less_equal"
+	PredicateGreater      PredicateOperation = "greater"
+	PredicateGreaterEqual PredicateOperation = "greater_equal"
+	PredicateIsNull       PredicateOperation = "is_null"
+	PredicateIsNotNull    PredicateOperation = "is_not_null"
+)
+
+// MetadataPredicate is a single conjunct that can be checked against a
+// Parquet row-group's statistics. Column is the physical column ordinal.
+type MetadataPredicate struct {
+	Column    int
+	Operation PredicateOperation
+	Value     any
+}
+
+// RowGroupColumnMetadata is a normalized, diagnostics-safe view of one
+// column chunk. Values are decoded into Go scalars where possible. Missing or
+// malformed metadata is represented by HasMinMax=false and is never treated
+// as proof for exclusion.
+type RowGroupColumnMetadata struct {
+	HasMinMax  bool
+	Min        any
+	Max        any
+	NullCount  int64
+	HasNulls   bool
+	Dictionary []any
+	Bloom      BloomFilter
+	Pages      []PageMetadata
+}
+
+// PageMetadata contains optional page-index bounds. A page with no bounds is
+// uncertain and therefore keeps its row group eligible for reading.
+type PageMetadata struct {
+	HasMinMax bool
+	Min       any
+	Max       any
+	NullOnly  bool
+}
+
+// BloomFilter is deliberately tiny so connectors/tests can provide a
+// validated implementation without exposing Parquet internals.
+type BloomFilter interface {
+	MayContain(any) bool
+}
+
+// RowGroupMetadata is the normalized metadata used by PruneRowGroups.
+type RowGroupMetadata struct {
+	Index   int
+	NumRows int64
+	Columns map[int]RowGroupColumnMetadata
+}
+
+// RowGroupDecision records why a row group was selected, pruned, or retained
+// as uncertain. It is safe to publish in diagnostics and contains no paths or
+// source credentials.
+type RowGroupDecision struct {
+	RowGroup int
+	Decision string
+	Source   string
+	Reason   string
+}
+
+// RowGroupDecoder is an optional extension of Decoder. A decoder that
+// implements it can avoid opening data pages for row groups proven irrelevant.
+// Decoders that do not implement it receive all rows; pruning remains a safe
+// metadata/diagnostic hint rather than a correctness risk.
+type RowGroupDecoder interface {
+	DecodeRowGroups(context.Context, string, Footer, []int, []int) ([]external.ExternalBatch, error)
+}
+
+const (
+	RowGroupSelected          = "selected"
+	RowGroupPruned            = "pruned"
+	RowGroupRetainedUncertain = "retained_uncertain"
+	rowGroupSelected          = RowGroupSelected
+	rowGroupPruned            = RowGroupPruned
+	rowGroupRetainedUncertain = RowGroupRetainedUncertain
+)
+
+// PruneRowGroups evaluates all predicates as a conjunction. It returns the
+// row-group ordinals that may contain matches and one decision for every input
+// group. Missing statistics, unknown types, and unavailable optional indexes
+// are always retained_uncertain.
+func PruneRowGroups(groups []RowGroupMetadata, predicates []MetadataPredicate) ([]int, []RowGroupDecision) {
+	selected := make([]int, 0, len(groups))
+	decisions := make([]RowGroupDecision, 0, len(groups))
+	for _, group := range groups {
+		decision := RowGroupDecision{RowGroup: group.Index, Decision: rowGroupSelected, Source: "row_group", Reason: "metadata may match"}
+		for _, predicate := range predicates {
+			outcome, source, reason := evaluateMetadataPredicate(group, predicate)
+			if outcome == rowGroupPruned {
+				decision.Decision, decision.Source, decision.Reason = outcome, source, reason
+				break
+			}
+			if outcome == rowGroupRetainedUncertain && decision.Decision == rowGroupSelected {
+				decision.Decision, decision.Source, decision.Reason = outcome, source, reason
+			}
+		}
+		if decision.Decision != rowGroupPruned {
+			selected = append(selected, group.Index)
+		}
+		decisions = append(decisions, decision)
+	}
+	sort.Ints(selected)
+	return selected, decisions
+}
+
+func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredicate) (string, string, string) {
+	column, ok := group.Columns[predicate.Column]
+	if !ok {
+		return rowGroupRetainedUncertain, "row_group", "column metadata unavailable"
+	}
+	if predicate.Operation == PredicateIsNull {
+		if column.HasNulls && column.NullCount == 0 {
+			return rowGroupPruned, "minmax", "column has no NULL values"
+		}
+		return rowGroupRetainedUncertain, "minmax", "NULL count unavailable"
+	}
+	if predicate.Operation == PredicateIsNotNull {
+		if column.HasNulls && column.NullCount >= group.NumRows {
+			return rowGroupPruned, "minmax", "column contains only NULL values"
+		}
+		return rowGroupRetainedUncertain, "minmax", "NULL count unavailable"
+	}
+	// Equality can use dictionary and Bloom proofs before min/max. Both are
+	// negative-only proofs: a positive result never excludes a row group.
+	if predicate.Operation == PredicateEqual {
+		if len(column.Dictionary) > 0 {
+			found := false
+			for _, value := range column.Dictionary {
+				if compareMetadataValues(value, predicate.Value) == 0 {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return rowGroupPruned, "dictionary", "dictionary does not contain equality value"
+			}
+		}
+		if column.Bloom != nil && !column.Bloom.MayContain(predicate.Value) {
+			return rowGroupPruned, "bloom", "Bloom filter excludes equality value"
+		}
+	}
+	if column.HasMinMax {
+		minCmp := compareMetadataValues(predicate.Value, column.Min)
+		maxCmp := compareMetadataValues(predicate.Value, column.Max)
+		if minCmp == minCmpUnknown || maxCmp == minCmpUnknown {
+			return rowGroupRetainedUncertain, "minmax", "statistics type is incompatible"
+		}
+		switch predicate.Operation {
+		case PredicateEqual:
+			if minCmp < 0 || maxCmp > 0 {
+				return rowGroupPruned, "minmax", "equality value is outside row-group bounds"
+			}
+		case PredicateLess:
+			if compareMetadataValues(column.Min, predicate.Value) >= 0 {
+				return rowGroupPruned, "minmax", "row-group minimum is not less than predicate"
+			}
+		case PredicateLessEqual:
+			if compareMetadataValues(column.Min, predicate.Value) > 0 {
+				return rowGroupPruned, "minmax", "row-group minimum is greater than predicate"
+			}
+		case PredicateGreater:
+			if compareMetadataValues(column.Max, predicate.Value) <= 0 {
+				return rowGroupPruned, "minmax", "row-group maximum is not greater than predicate"
+			}
+		case PredicateGreaterEqual:
+			if compareMetadataValues(column.Max, predicate.Value) < 0 {
+				return rowGroupPruned, "minmax", "row-group maximum is below predicate"
+			}
+		case PredicateNotEqual:
+			// A not-equal predicate can only be proven impossible when the
+			// bounds collapse to the single compared value and there are no
+			// NULLs (SQL NULL semantics otherwise retain uncertainty).
+			if minCmp == 0 && maxCmp == 0 && (!column.HasNulls || column.NullCount == 0) {
+				return rowGroupPruned, "minmax", "all values equal excluded value"
+			}
+		}
+		return rowGroupSelected, "minmax", "bounds may match"
+	}
+	for _, page := range column.Pages {
+		if !page.HasMinMax && !page.NullOnly {
+			return rowGroupRetainedUncertain, "page_index", "page index is incomplete"
+		}
+		if page.NullOnly {
+			continue
+		}
+		if page.HasMinMax && pageMayMatch(page, predicate) {
+			return rowGroupSelected, "page_index", "page index may match"
+		}
+	}
+	if len(column.Pages) > 0 {
+		return rowGroupPruned, "page_index", "page index excludes predicate"
+	}
+	return rowGroupRetainedUncertain, "row_group", "statistics unavailable; retain row group"
+}
+
+func pageMayMatch(page PageMetadata, predicate MetadataPredicate) bool {
+	if !page.HasMinMax {
+		return true
+	}
+	min := compareMetadataValues(predicate.Value, page.Min)
+	max := compareMetadataValues(predicate.Value, page.Max)
+	if min == minCmpUnknown || max == minCmpUnknown {
+		return true
+	}
+	switch predicate.Operation {
+	case PredicateEqual:
+		return min >= 0 && max <= 0
+	case PredicateLess:
+		return compareMetadataValues(page.Min, predicate.Value) < 0
+	case PredicateLessEqual:
+		return compareMetadataValues(page.Min, predicate.Value) <= 0
+	case PredicateGreater:
+		return compareMetadataValues(page.Max, predicate.Value) > 0
+	case PredicateGreaterEqual:
+		return compareMetadataValues(page.Max, predicate.Value) >= 0
+	case PredicateNotEqual:
+		return compareMetadataValues(page.Min, page.Max) != 0 || min != 0
+	default:
+		return true
+	}
+}
+
+const minCmpUnknown = math.MinInt
+
+// compareMetadataValues returns -1/0/1. It intentionally accepts the scalar
+// types emitted by Arrow and Iceberg metadata; unsupported values return a
+// sentinel and therefore force safe retention.
+func compareMetadataValues(left, right any) int {
+	if left == nil || right == nil {
+		return minCmpUnknown
+	}
+	if l, ok := numericMetadataValue(left); ok {
+		if r, ok := numericMetadataValue(right); ok {
+			if l < r {
+				return -1
+			}
+			if l > r {
+				return 1
+			}
+			return 0
+		}
+	}
+	switch l := left.(type) {
+	case string:
+		r, ok := right.(string)
+		if !ok {
+			return minCmpUnknown
+		}
+		if l < r {
+			return -1
+		}
+		if l > r {
+			return 1
+		}
+		return 0
+	case []byte:
+		r, ok := right.([]byte)
+		if !ok {
+			return minCmpUnknown
+		}
+		return bytesCompare(l, r)
+	default:
+		if reflect.DeepEqual(left, right) {
+			return 0
+		}
+		return minCmpUnknown
+	}
+}
+
+func numericMetadataValue(value any) (float64, bool) {
+	switch value := value.(type) {
+	case int:
+		return float64(value), true
+	case int8:
+		return float64(value), true
+	case int16:
+		return float64(value), true
+	case int32:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	case uint:
+		return float64(value), true
+	case uint8:
+		return float64(value), true
+	case uint16:
+		return float64(value), true
+	case uint32:
+		return float64(value), true
+	case uint64:
+		return float64(value), true
+	case float32:
+		return float64(value), true
+	case float64:
+		return value, true
+	default:
+		return 0, false
+	}
+}
+
+func bytesCompare(left, right []byte) int {
+	for i := 0; i < len(left) && i < len(right); i++ {
+		if left[i] < right[i] {
+			return -1
+		}
+		if left[i] > right[i] {
+			return 1
+		}
+	}
+	if len(left) < len(right) {
+		return -1
+	}
+	if len(left) > len(right) {
+		return 1
+	}
+	return 0
 }
 
 // ReadFooter performs the Parquet tail range read and validates PAR1 framing.
@@ -87,6 +421,78 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 	return Footer{MetadataOffset: metadataOffset, Metadata: metadata}, nil
 }
 
+// InspectRowGroups decodes only the footer metadata and returns normalized
+// row-group statistics. It performs no data-page reads. A malformed footer is
+// returned as an error so callers can classify it and choose a safe fallback.
+func InspectRowGroups(_ context.Context, footer Footer) ([]RowGroupMetadata, error) {
+	fileMetadata, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode Parquet row-group metadata: %w", externalscan.ErrMetadataCorrupt, err)
+	}
+	groups := make([]RowGroupMetadata, 0, fileMetadata.NumRowGroups())
+	for index := 0; index < fileMetadata.NumRowGroups(); index++ {
+		rowGroup := fileMetadata.RowGroup(index)
+		group := RowGroupMetadata{Index: index, NumRows: rowGroup.NumRows(), Columns: make(map[int]RowGroupColumnMetadata, rowGroup.NumColumns())}
+		for columnIndex := 0; columnIndex < rowGroup.NumColumns(); columnIndex++ {
+			chunk, err := rowGroup.ColumnChunk(columnIndex)
+			if err != nil {
+				return nil, fmt.Errorf("%w: row-group %d column %d metadata: %w", externalscan.ErrMetadataCorrupt, index, columnIndex, err)
+			}
+			column := RowGroupColumnMetadata{}
+			stats, err := chunk.Statistics()
+			if err != nil {
+				return nil, fmt.Errorf("%w: row-group %d column %d statistics: %w", externalscan.ErrMetadataCorrupt, index, columnIndex, err)
+			}
+			if stats != nil && stats.HasMinMax() {
+				column.Min, column.Max, column.HasMinMax = statisticsBounds(stats)
+			}
+			if stats != nil && stats.HasNullCount() {
+				column.NullCount, column.HasNulls = stats.NullCount(), true
+			}
+			// Dictionary/Bloom/page-index metadata is optional. We record the
+			// presence of an index only when it is explicitly advertised; a
+			// positive/unknown index never becomes an exclusion proof here.
+			if chunk.BloomFilterLength() > 0 {
+				column.Bloom = unavailableBloomFilter{}
+			}
+			group.Columns[columnIndex] = column
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
+}
+
+func statisticsBounds(stats metadata.TypedStatistics) (any, any, bool) {
+	if stats == nil || !stats.HasMinMax() {
+		return nil, nil, false
+	}
+	switch value := stats.(type) {
+	case *metadata.Int32Statistics:
+		return value.Min(), value.Max(), true
+	case *metadata.Int64Statistics:
+		return value.Min(), value.Max(), true
+	case *metadata.Float32Statistics:
+		return value.Min(), value.Max(), true
+	case *metadata.Float64Statistics:
+		return value.Min(), value.Max(), true
+	case *metadata.BooleanStatistics:
+		return value.Min(), value.Max(), true
+	case *metadata.ByteArrayStatistics:
+		return []byte(value.Min()), []byte(value.Max()), true
+	case *metadata.FixedLenByteArrayStatistics:
+		return []byte(value.Min()), []byte(value.Max()), true
+	default:
+		return nil, nil, false
+	}
+}
+
+// unavailableBloomFilter intentionally reports uncertainty. Reading and
+// validating an actual Bloom payload requires the decoder's range-reader and
+// is opt-in through RowGroupColumnMetadata.Bloom; absence never prunes rows.
+type unavailableBloomFilter struct{}
+
+func (unavailableBloomFilter) MayContain(any) bool { return true }
+
 func withRemoteRequest[T any](ctx context.Context, operation func() (T, error)) (T, error) {
 	if externalscan.RemotePermitHeld(ctx) {
 		return operation()
@@ -113,26 +519,28 @@ type Decoder interface {
 
 // Reader reads selected objects and presents common ExternalBatch lifecycle.
 type PushdownOptions struct {
-	Projection []int
-	Filter     func([]types.Datum) (bool, error)
-	Limit      int64
+	Projection         []int
+	Filter             func([]types.Datum) (bool, error)
+	Limit              int64
+	RowGroupPredicates []MetadataPredicate
 }
 
 type Reader struct {
-	store      ObjectStore
-	files      []string
-	projection []int
-	decoder    Decoder
-	retries    int
-	batches    []external.ExternalBatch
-	idx        int
-	opened     bool
-	metrics    external.ScanMetrics
-	filter     func([]types.Datum) (bool, error)
-	limit      int64
-	delivered  int64
-	fileIdx    int
-	mu         sync.Mutex
+	store              ObjectStore
+	files              []string
+	projection         []int
+	decoder            Decoder
+	retries            int
+	batches            []external.ExternalBatch
+	idx                int
+	opened             bool
+	metrics            external.ScanMetrics
+	filter             func([]types.Datum) (bool, error)
+	limit              int64
+	rowGroupPredicates []MetadataPredicate
+	delivered          int64
+	fileIdx            int
+	mu                 sync.Mutex
 }
 
 func NewReader(store ObjectStore, files []string, projection []int, decoder Decoder, retries int) *Reader {
@@ -143,7 +551,7 @@ func NewReader(store ObjectStore, files []string, projection []int, decoder Deco
 // operations at the Parquet batch seam. The filter callback is deliberately
 // connector-owned; TiDB residual evaluation remains separate and authoritative.
 func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOptions, decoder Decoder, retries int) *Reader {
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...)}
 }
 
 func (r *Reader) Open(ctx context.Context) error {
@@ -156,7 +564,7 @@ func (r *Reader) Open(ctx context.Context) error {
 	r.idx = 0
 	r.fileIdx = 0
 	r.delivered = 0
-	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files))}
+	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files)), Fallbacks: make(map[string]int64)}
 	r.opened = true
 	return nil
 }
@@ -182,8 +590,45 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
+		rowGroups := []int(nil)
+		if len(r.rowGroupPredicates) > 0 {
+			groups, inspectErr := InspectRowGroups(ctx, footer)
+			if inspectErr != nil {
+				// Metadata is an optimization. If it cannot be decoded, retain
+				// all row groups and make the fallback visible to diagnostics.
+				r.metrics.Fallbacks["row_group_metadata_unavailable"]++
+			} else {
+				rowGroups, decisions := PruneRowGroups(groups, r.rowGroupPredicates)
+				for _, decision := range decisions {
+					switch decision.Decision {
+					case rowGroupPruned:
+						r.metrics.PrunedRowGroups++
+					case rowGroupRetainedUncertain:
+						r.metrics.RetainedUncertainRowGroups++
+					default:
+						r.metrics.SelectedRowGroups++
+					}
+				}
+				if len(rowGroups) == 0 {
+					// Empty pruning is a successful zero-read result. Continue to
+					// the next file rather than invoking the decoder.
+					r.metrics.PrunedFiles++
+					r.batches = nil
+					r.idx = 0
+					continue
+				}
+			}
+		}
 		started = time.Now()
-		batches, err := r.decoder.Decode(ctx, key, footer, r.projection)
+		var batches []external.ExternalBatch
+		if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok && rowGroups != nil {
+			batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
+		} else {
+			if rowGroups != nil {
+				r.metrics.Fallbacks["row_group_decoder_unsupported"]++
+			}
+			batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
+		}
 		external.RecordScanPhase(ctx, external.ScanPhaseDecode, time.Since(started))
 		if err != nil {
 			return external.ExternalBatch{}, err
@@ -252,7 +697,12 @@ func (r *Reader) Close() error {
 func (r *Reader) ScanMetrics() external.ScanMetrics {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.metrics
+	metrics := r.metrics
+	metrics.Fallbacks = make(map[string]int64, len(r.metrics.Fallbacks))
+	for key, value := range r.metrics.Fallbacks {
+		metrics.Fallbacks[key] = value
+	}
+	return metrics
 }
 
 func retry[T any](ctx context.Context, attempts int, operation func() (T, error)) (T, error) {

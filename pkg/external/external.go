@@ -193,18 +193,22 @@ var connectorExplainNames sync.Map // map[string]string
 // ScanMetrics summarizes the work performed by one External Table scan.
 // Providers may report file counts while the TiDB executor fills rows/bytes.
 type ScanMetrics struct {
-	CatalogName       string
-	SchemaID          int
-	SchemaFingerprint string
-	RefreshStatus     string
-	SnapshotID        int64
-	SelectedFiles     int64
-	PrunedFiles       int64
-	ReadFiles         int64
-	Rows              int64
-	Bytes             int64
-	PushedDown        string
-	Residual          string
+	CatalogName                string
+	SchemaID                   int
+	SchemaFingerprint          string
+	RefreshStatus              string
+	SnapshotID                 int64
+	SelectedFiles              int64
+	PrunedFiles                int64
+	ReadFiles                  int64
+	Rows                       int64
+	Bytes                      int64
+	SelectedRowGroups          int64
+	PrunedRowGroups            int64
+	RetainedUncertainRowGroups int64
+	Fallbacks                  map[string]int64
+	PushedDown                 string
+	Residual                   string
 }
 
 // ScanPhase identifies a phase of an external scan. The phase names are kept
@@ -228,32 +232,35 @@ const (
 // scan. The executor owns the end-to-end BasicRuntimeStats; these fields are
 // rendered as the native-style external_task runtime group.
 type ScanRuntimeStats struct {
-	SourceCatalogUUID   string
-	SourceNamespace     string
-	SourceTable         string
-	SnapshotID          string
-	Catalog             time.Duration
-	Manifest            time.Duration
-	Prune               time.Duration
-	Footer              time.Duration
-	RowGroupPrune       time.Duration
-	Read                time.Duration
-	Decode              time.Duration
-	Convert             time.Duration
-	FirstBatch          time.Duration
-	Close               time.Duration
-	Rows                int64
-	Bytes               int64
-	SelectedFiles       int64
-	PrunedFiles         int64
-	ReadFiles           int64
-	Retries             int64
-	SplitCount          int64
-	Concurrency         int64
-	Cancellation        bool
-	BackpressureEvents  int64
-	ResourceLimitEvents int64
-	FinalState          string
+	SourceCatalogUUID          string
+	SourceNamespace            string
+	SourceTable                string
+	SnapshotID                 string
+	Catalog                    time.Duration
+	Manifest                   time.Duration
+	Prune                      time.Duration
+	Footer                     time.Duration
+	RowGroupPrune              time.Duration
+	Read                       time.Duration
+	Decode                     time.Duration
+	Convert                    time.Duration
+	FirstBatch                 time.Duration
+	Close                      time.Duration
+	Rows                       int64
+	Bytes                      int64
+	SelectedFiles              int64
+	PrunedFiles                int64
+	ReadFiles                  int64
+	SelectedRowGroups          int64
+	PrunedRowGroups            int64
+	RetainedUncertainRowGroups int64
+	Retries                    int64
+	SplitCount                 int64
+	Concurrency                int64
+	Cancellation               bool
+	BackpressureEvents         int64
+	ResourceLimitEvents        int64
+	FinalState                 string
 }
 
 // ScanRuntimeRecorder is an optional instrumentation sink passed through the
@@ -328,6 +335,7 @@ var scanMetrics sync.Map // map[int64]ScanMetrics
 
 // SetScanMetrics publishes the latest metrics for a table ID.
 func SetScanMetrics(tableID int64, metrics ScanMetrics) {
+	metrics.Fallbacks = cloneScanCounters(metrics.Fallbacks)
 	scanMetrics.Store(tableID, metrics)
 }
 
@@ -337,7 +345,9 @@ func LastScanMetrics(tableID int64) (ScanMetrics, bool) {
 	if !ok {
 		return ScanMetrics{}, false
 	}
-	return value.(ScanMetrics), true
+	metrics := value.(ScanMetrics)
+	metrics.Fallbacks = cloneScanCounters(metrics.Fallbacks)
+	return metrics, true
 }
 
 // ResetScanMetrics removes the latest metrics for a table ID.
@@ -356,11 +366,23 @@ func SnapshotScanMetrics() map[int64]ScanMetrics {
 		}
 		entry, ok := value.(ScanMetrics)
 		if ok {
+			entry.Fallbacks = cloneScanCounters(entry.Fallbacks)
 			metrics[tableID] = entry
 		}
 		return true
 	})
 	return metrics
+}
+
+func cloneScanCounters(source map[string]int64) map[string]int64 {
+	if source == nil {
+		return nil
+	}
+	result := make(map[string]int64, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
 }
 
 // RegisterProvider installs a provider for a table ID. It is intentionally
@@ -794,12 +816,15 @@ func (r *parallelBatchReader) ScanMetrics() ScanMetrics {
 	diagnostic := r.diagnostic.Snapshot()
 	snapshotID, _ := strconv.ParseInt(diagnostic.SnapshotID, 10, 64)
 	return ScanMetrics{
-		SnapshotID:    snapshotID,
-		SelectedFiles: diagnostic.SelectedFiles,
-		PrunedFiles:   diagnostic.PrunedFiles,
-		ReadFiles:     diagnostic.ReadFiles,
-		Rows:          diagnostic.Rows,
-		Bytes:         diagnostic.Bytes,
+		SnapshotID:                 snapshotID,
+		SelectedFiles:              diagnostic.SelectedFiles,
+		PrunedFiles:                diagnostic.PrunedFiles,
+		ReadFiles:                  diagnostic.ReadFiles,
+		SelectedRowGroups:          diagnostic.SelectedRowGroups,
+		PrunedRowGroups:            diagnostic.PrunedRowGroups,
+		RetainedUncertainRowGroups: diagnostic.RetainedUncertainRowGroups,
+		Rows:                       diagnostic.Rows,
+		Bytes:                      diagnostic.Bytes,
 	}
 }
 
