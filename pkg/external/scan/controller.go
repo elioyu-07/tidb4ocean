@@ -195,6 +195,7 @@ func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err
 }
 
 func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSplit, attempt *SplitAttempt) (err error) {
+	ctx = WithBudget(ctx, p.config.Budget)
 	releaseReader, err := p.config.Budget.Acquire(ctx, ResourceReaders, 1)
 	if err != nil {
 		return err
@@ -232,7 +233,7 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 			attempt.State = AttemptFailed
 			return remoteErr
 		}
-		batch, nextErr := reader.Next(ctx)
+		batch, nextErr := reader.Next(WithRemotePermitHeld(ctx))
 		releaseRemote()
 		if nextErr == io.EOF {
 			attempt.State = AttemptSucceeded

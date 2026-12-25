@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 )
 
 var (
@@ -39,7 +40,9 @@ type Footer struct {
 
 // ReadFooter performs the Parquet tail range read and validates PAR1 framing.
 func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int) (Footer, error) {
-	size, err := retry(ctx, retries, func() (int64, error) { return store.Size(ctx, key) })
+	size, err := retry(ctx, retries, func() (int64, error) {
+		return withRemoteRequest(ctx, func() (int64, error) { return store.Size(ctx, key) })
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return Footer{}, ctx.Err()
@@ -49,7 +52,9 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 	if size < 8 {
 		return Footer{}, fmt.Errorf("%w: object %s is %d bytes", ErrInvalidFooter, key, size)
 	}
-	tail, err := retry(ctx, retries, func() ([]byte, error) { return store.ReadRange(ctx, key, size-8, 8) })
+	tail, err := retry(ctx, retries, func() ([]byte, error) {
+		return withRemoteRequest(ctx, func() ([]byte, error) { return store.ReadRange(ctx, key, size-8, 8) })
+	})
 	if err != nil {
 		if ctx.Err() != nil {
 			return Footer{}, ctx.Err()
@@ -65,7 +70,9 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 		return Footer{}, fmt.Errorf("%w: metadata length %d for %s", ErrInvalidFooter, metadataLen, key)
 	}
 	metadata, err := retry(ctx, retries, func() ([]byte, error) {
-		return store.ReadRange(ctx, key, metadataOffset, metadataLen)
+		return withRemoteRequest(ctx, func() ([]byte, error) {
+			return store.ReadRange(ctx, key, metadataOffset, metadataLen)
+		})
 	})
 	if err != nil {
 		if ctx.Err() != nil {
@@ -77,6 +84,23 @@ func ReadFooter(ctx context.Context, store ObjectStore, key string, retries int)
 		return Footer{}, fmt.Errorf("%w: short metadata for %s", ErrInvalidFooter, key)
 	}
 	return Footer{MetadataOffset: metadataOffset, Metadata: metadata}, nil
+}
+
+func withRemoteRequest[T any](ctx context.Context, operation func() (T, error)) (T, error) {
+	if externalscan.RemotePermitHeld(ctx) {
+		return operation()
+	}
+	budget, ok := externalscan.BudgetFromContext(ctx)
+	if !ok {
+		return operation()
+	}
+	release, err := budget.Acquire(ctx, externalscan.ResourceRemoteRequests, 1)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	defer release()
+	return operation()
 }
 
 // Decoder converts one selected Parquet object into ExternalBatch values. The
