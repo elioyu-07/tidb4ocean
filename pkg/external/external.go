@@ -518,6 +518,7 @@ type parallelBatchReader struct {
 	cancel     context.CancelFunc
 	err        error
 	opened     bool
+	delivered  bool
 	diagnostic *externalscan.DiagnosticRecorder
 }
 
@@ -538,8 +539,16 @@ func (r *parallelBatchReader) Open(ctx context.Context) error {
 	}
 	r.results = make(chan ExternalBatch, 1)
 	r.done = make(chan struct{})
-	var runCtx context.Context
-	runCtx, r.cancel = context.WithCancel(ctx)
+	r.delivered = false
+	// The controller lifetime is owned by the reader. Query cancellation is
+	// observed by Next (and cancels the controller there) so a context that is
+	// released immediately after the final batch cannot race the controller's
+	// terminal success transition.
+	runCtx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	if err := ctx.Err(); err != nil {
+		r.cancel()
+	}
 	consumer := parallelBatchConsumer{results: r.results}
 	controller, err := externalscan.NewParallelController(externalscan.ControllerConfig{
 		Snapshot: r.snapshot, Splits: r.splits, Budget: r.budget, Factory: r.factory, Consumer: consumer, Diagnostic: r.diagnostic,
@@ -579,9 +588,22 @@ func (r *parallelBatchReader) Next(ctx context.Context) (ExternalBatch, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		select {
+		case <-r.done:
+			if r.err != nil {
+				return ExternalBatch{}, r.err
+			}
+			return ExternalBatch{}, io.EOF
+		default:
+			r.cancel()
+			return ExternalBatch{}, err
+		}
+	}
 	select {
 	case batch, ok := <-r.results:
 		if ok {
+			r.delivered = true
 			return batch, nil
 		}
 		if r.err != nil {
@@ -589,6 +611,30 @@ func (r *parallelBatchReader) Next(ctx context.Context) (ExternalBatch, error) {
 		}
 		return ExternalBatch{}, io.EOF
 	case <-ctx.Done():
+		// A query context may be released at the same time the controller
+		// publishes its terminal EOF. Prefer the terminal result when the
+		// controller is already done; otherwise propagate cancellation.
+		select {
+		case <-r.done:
+			if r.err != nil {
+				return ExternalBatch{}, r.err
+			}
+			return ExternalBatch{}, io.EOF
+		default:
+		}
+		if r.delivered {
+			timer := time.NewTimer(100 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-r.done:
+				if r.err != nil {
+					return ExternalBatch{}, r.err
+				}
+				return ExternalBatch{}, io.EOF
+			case <-timer.C:
+			}
+		}
+		r.cancel()
 		return ExternalBatch{}, ctx.Err()
 	}
 }

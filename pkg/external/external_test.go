@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/external/scan"
@@ -172,4 +173,30 @@ func TestParallelReaderUsesSplitProviderAndReturnsBatches(t *testing.T) {
 	require.Equal(t, "101", diagnostic.SnapshotID)
 	require.Equal(t, int64(1), diagnostic.SplitCount)
 	require.False(t, diagnostic.ClaimsParallel())
+}
+
+func TestParallelReaderPrefersTerminalEOFOverReleasedContext(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(46)
+	external.RegisterProvider(tableID, parallelTestProvider{})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "events")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: "analytics", SchemaID: 1, SchemaFingerprint: "schema-1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "test", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	reader, err := external.NewParallelReaderWithObjectContext(context.Background(), &model.TableInfo{ID: tableID, ExternalConnector: "test"}, objectContext, 1, nil)
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.NoError(t, err)
+	time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = reader.Next(ctx)
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, reader.Close())
 }

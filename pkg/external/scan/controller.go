@@ -113,6 +113,8 @@ func (p *ParallelController) Run(parent context.Context) error {
 	jobs := make(chan ScanSplit)
 	var workers sync.WaitGroup
 	var firstErr error
+	var completed int
+	var completedMu sync.Mutex
 	var errOnce sync.Once
 	recordErr := func(err error) {
 		errOnce.Do(func() {
@@ -134,6 +136,9 @@ func (p *ParallelController) Run(parent context.Context) error {
 					recordErr(err)
 					return
 				}
+				completedMu.Lock()
+				completed++
+				completedMu.Unlock()
 			}
 		}
 	}
@@ -165,7 +170,10 @@ produce:
 		}
 		return firstErr
 	}
-	if err := parent.Err(); err != nil {
+	completedMu.Lock()
+	allCompleted := completed == len(p.config.Splits)
+	completedMu.Unlock()
+	if err := parent.Err(); err != nil && !allCompleted {
 		if p.config.Diagnostic != nil {
 			p.config.Diagnostic.MarkCancelled()
 		}
