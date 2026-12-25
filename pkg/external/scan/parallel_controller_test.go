@@ -174,3 +174,35 @@ func TestParallelControllerCancellationClosesReaders(t *testing.T) {
 		t.Fatalf("state = %s, want cancelled", controller.State())
 	}
 }
+
+func TestParallelControllerRejectsSchemaMismatchBeforeReaderOpen(t *testing.T) {
+	split := testSplit("schema-bad")
+	split.SchemaFingerprint = "schema-new"
+	consumer := &collectingConsumer{}
+	readerOpened := false
+	reader := &fakeSplitReader{started: func() { readerOpened = true }}
+	_, err := NewParallelController(testControllerConfig([]ScanSplit{split}, fakeFactory{readers: map[string]*fakeSplitReader{split.SplitID: reader}}, consumer), 1)
+	if err == nil {
+		t.Fatal("schema mismatch must fail before controller starts")
+	}
+	if readerOpened {
+		t.Fatal("reader opened after schema mismatch")
+	}
+}
+
+func TestParallelControllerRejectsIdentityMismatchBeforeReaderOpen(t *testing.T) {
+	split := testSplit("identity-bad")
+	split.SourceIdentity.Table = "other"
+	consumer := &collectingConsumer{}
+	readerOpened := false
+	reader := &fakeSplitReader{started: func() { readerOpened = true }}
+	cfg := testControllerConfig([]ScanSplit{split}, fakeFactory{readers: map[string]*fakeSplitReader{split.SplitID: reader}}, consumer)
+	cfg.Snapshot.SourceIdentity = validSplit().SourceIdentity
+	_, err := NewParallelController(cfg, 1)
+	if err == nil {
+		t.Fatal("identity mismatch must fail before controller starts")
+	}
+	if readerOpened {
+		t.Fatal("reader opened after identity mismatch")
+	}
+}
