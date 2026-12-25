@@ -106,12 +106,19 @@ func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.
 	}
 	e.retrieved = true
 	metrics := external.SnapshotScanMetrics()
+	diagnostics := external.SnapshotScanDiagnostics()
 	rows := make([][]types.Datum, 0, len(metrics))
 	for tableID, metric := range metrics {
+		diagnostic := diagnostics[tableID]
 		rows = append(rows, types.MakeDatums(
 			tableID, metric.CatalogName, metric.SchemaID, metric.SchemaFingerprint, metric.RefreshStatus,
 			metric.SnapshotID, metric.SelectedFiles, metric.PrunedFiles,
 			metric.ReadFiles, metric.Rows, metric.Bytes, metric.PushedDown, metric.Residual,
+			diagnostic.SourceIdentity.CatalogUUID,
+			strings.Join(diagnostic.SourceIdentity.Namespace, "."), diagnostic.SourceIdentity.Table,
+			diagnostic.SnapshotID, diagnostic.SplitCount, diagnostic.ActiveWork, diagnostic.QueuedWork,
+			diagnostic.Concurrency, diagnostic.Retries, diagnostic.Cancellation,
+			diagnostic.BackpressureEvents, diagnostic.ResourceLimitEvents, string(diagnostic.FinalState),
 		))
 	}
 	slices.SortFunc(rows, func(a, b []types.Datum) int {

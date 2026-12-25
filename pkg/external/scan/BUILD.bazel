@@ -5,6 +5,7 @@ go_library(
     srcs = [
         "budget.go",
         "config.go",
+        "diagnostics.go",
         "controller.go",
         "errors.go",
         "model.go",
@@ -18,6 +19,7 @@ go_test(
     srcs = [
         "budget_test.go",
         "config_test.go",
+        "diagnostics_test.go",
         "errors_test.go",
         "model_test.go",
         "parallel_controller_test.go",

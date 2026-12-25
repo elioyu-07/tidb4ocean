@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/external/scan"
@@ -166,4 +167,103 @@ func TestParallelReaderUsesSplitProviderAndReturnsBatches(t *testing.T) {
 	_, err = reader.Next(context.Background())
 	require.ErrorIs(t, err, io.EOF)
 	require.NoError(t, reader.Close())
+	diagnosticProvider, ok := reader.(external.ScanDiagnosticProvider)
+	require.True(t, ok)
+	diagnostic := diagnosticProvider.ScanDiagnostic()
+	require.Equal(t, "101", diagnostic.SnapshotID)
+	require.Equal(t, int64(1), diagnostic.SplitCount)
+	require.False(t, diagnostic.ClaimsParallel())
+	metricsProvider, ok := reader.(external.ScanMetricsProvider)
+	require.True(t, ok)
+	metrics := metricsProvider.ScanMetrics()
+	require.Equal(t, int64(1), metrics.SelectedFiles)
+	require.Equal(t, int64(1), metrics.ReadFiles)
+	require.Equal(t, int64(1), metrics.Rows)
 }
+
+func TestParallelReaderPrefersTerminalEOFOverReleasedContext(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(46)
+	external.RegisterProvider(tableID, parallelTestProvider{})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "events")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: "analytics", SchemaID: 1, SchemaFingerprint: "schema-1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "test", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	reader, err := external.NewParallelReaderWithObjectContext(context.Background(), &model.TableInfo{ID: tableID, ExternalConnector: "test"}, objectContext, 1, nil)
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.NoError(t, err)
+	time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = reader.Next(ctx)
+	require.ErrorIs(t, err, io.EOF)
+	require.NoError(t, reader.Close())
+}
+
+func TestParallelReaderCloseAfterEarlyConsumerStopIsNotAnError(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(47)
+	external.RegisterProvider(tableID, earlyCloseParallelProvider{})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "events")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "test", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	reader, err := external.NewParallelReaderWithObjectContext(context.Background(), &model.TableInfo{ID: tableID, ExternalConnector: "test"}, objectContext, 2, nil)
+	require.NoError(t, err)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.NoError(t, err)
+	// LIMIT and other upper operators are allowed to stop before the controller
+	// reaches EOF; that expected cancellation must not turn Close into a query error.
+	require.NoError(t, reader.Close())
+}
+
+type earlyCloseParallelProvider struct{}
+
+func (earlyCloseParallelProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return nil, errors.New("legacy reader should not be selected")
+}
+
+func (earlyCloseParallelProvider) PlanParallelScan(context.Context, external.ExternalObjectContext) (scan.PinnedSnapshotContext, []scan.ScanSplit, scan.SplitReaderFactory, error) {
+	identity := scan.SourceIdentity{CatalogUUID: "catalog-1", Namespace: []string{"analytics"}, Table: "events"}
+	splits := []scan.ScanSplit{
+		{ContractVersion: scan.CurrentContractVersion, SplitID: "split-a", SourceIdentity: identity, VirtualObjectID: 7, SchemaFingerprint: "schema-1", SnapshotID: "101", ManifestList: "manifest-101", Range: scan.FileRange{Path: "a.parquet"}, AuthorizationRef: "cred-lake", ResultOwner: "split-a"},
+		{ContractVersion: scan.CurrentContractVersion, SplitID: "split-b", SourceIdentity: identity, VirtualObjectID: 7, SchemaFingerprint: "schema-1", SnapshotID: "101", ManifestList: "manifest-101", Range: scan.FileRange{Path: "b.parquet"}, AuthorizationRef: "cred-lake", ResultOwner: "split-b"},
+	}
+	snapshot := scan.PinnedSnapshotContext{SourceIdentity: identity, VirtualObjectID: 7, SchemaFingerprint: "schema-1", SnapshotID: "101", ManifestList: "manifest-101"}
+	return snapshot, splits, earlyCloseParallelFactory{}, nil
+}
+
+type earlyCloseParallelFactory struct{}
+
+func (earlyCloseParallelFactory) NewSplitReader(_ context.Context, split scan.ScanSplit) (scan.SplitReader, error) {
+	return &earlyCloseSplitReader{split: split}, nil
+}
+
+type earlyCloseSplitReader struct {
+	split scan.ScanSplit
+	sent  bool
+}
+
+func (r *earlyCloseSplitReader) Open(context.Context, scan.ScanSplit) error { return nil }
+func (r *earlyCloseSplitReader) Next(ctx context.Context) (scan.ExternalBatch, error) {
+	if !r.sent {
+		r.sent = true
+		return scan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: [][]types.Datum{{types.NewIntDatum(11)}}}, nil
+	}
+	<-ctx.Done()
+	return scan.ExternalBatch{}, ctx.Err()
+}
+func (r *earlyCloseSplitReader) Close() error { return nil }

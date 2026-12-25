@@ -404,7 +404,9 @@ Catalog/object-storage release journey.
 
 This charter is not a direct implementation task list. MPP is an explicit North
 Star destination, while V1 is bounded to Catalog-native semantics, Hybrid Query,
-and single-node External Scan parallelism. After review, each phase must receive
+and single-node External Scan parallelism. The V1 ScanSplit/ScanController contract
+is the versioned boundary that later distributed External Scan and Exchange features
+reuse without changing V1 result ownership or failure semantics. After review, each phase must receive
 a bounded Spec Kit feature directory with its own clarification,
 plan, contracts, checklist, tasks, analysis, implementation, convergence, and
 release evidence. Product scope changes update this charter first; technical

@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
@@ -94,6 +95,24 @@ func TestReadFooterClassifiesTransientRetryExhaustion(t *testing.T) {
 	require.ErrorIs(t, err, ErrTransient)
 }
 
+func TestReadFooterUsesContextRemoteRequestBudget(t *testing.T) {
+	object := make([]byte, 4+3+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:7], "meta")
+	binary.LittleEndian.PutUint32(object[7:11], 3)
+	copy(object[11:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	budget := externalscan.NewBudgetPair(
+		externalscan.Limits{Readers: 1, QueuedBatches: 1, Bytes: 1, RemoteRequests: 1},
+		externalscan.Limits{Readers: 1, QueuedBatches: 1, Bytes: 1, RemoteRequests: 1},
+	)
+	ctx := externalscan.WithBudget(context.Background(), budget)
+	_, err := ReadFooter(ctx, store, "orders.parquet", 0)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), store.maxRemote)
+	require.Equal(t, int64(0), budget.Used(externalscan.ResourceRemoteRequests))
+}
+
 type fakeDecoder struct{ batches []external.ExternalBatch }
 
 func (d fakeDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
@@ -105,9 +124,11 @@ type memoryStore struct {
 	objects   map[string][]byte
 	ranges    []rangeCall
 	transient int
+	maxRemote int64
 }
 
-func (s *memoryStore) Size(_ context.Context, key string) (int64, error) {
+func (s *memoryStore) Size(ctx context.Context, key string) (int64, error) {
+	s.observeRemote(ctx)
 	if s.transient > 0 {
 		s.transient--
 		return 0, ErrTransient
@@ -119,7 +140,8 @@ func (s *memoryStore) Size(_ context.Context, key string) (int64, error) {
 	return int64(len(value)), nil
 }
 
-func (s *memoryStore) ReadRange(_ context.Context, key string, offset, length int64) ([]byte, error) {
+func (s *memoryStore) ReadRange(ctx context.Context, key string, offset, length int64) ([]byte, error) {
+	s.observeRemote(ctx)
 	if s.transient > 0 {
 		s.transient--
 		return nil, ErrTransient
@@ -130,4 +152,10 @@ func (s *memoryStore) ReadRange(_ context.Context, key string, offset, length in
 	}
 	s.ranges = append(s.ranges, rangeCall{offset: offset, length: length})
 	return value[offset : offset+length], nil
+}
+
+func (s *memoryStore) observeRemote(ctx context.Context) {
+	if budget, ok := externalscan.BudgetFromContext(ctx); ok && budget.Used(externalscan.ResourceRemoteRequests) > s.maxRemote {
+		s.maxRemote = budget.Used(externalscan.ResourceRemoteRequests)
+	}
 }

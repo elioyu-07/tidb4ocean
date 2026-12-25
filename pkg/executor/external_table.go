@@ -42,6 +42,8 @@ type ExternalTableReaderExec struct {
 	eof           bool
 	columnOffsets []int
 	metrics       external.ScanMetrics
+	diagnostic    external.ScanDiagnostic
+	diagnosticSet bool
 	scanStats     *execdetails.BasicRuntimeStats
 	scanPlanID    int
 	runtimeColl   *execdetails.RuntimeStatsColl
@@ -135,6 +137,8 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.rowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
+	e.diagnostic = external.ScanDiagnostic{}
+	e.diagnosticSet = false
 	if e.objectContext != nil {
 		e.metrics.CatalogName = e.objectContext.CatalogName
 		e.metrics.SchemaID = e.objectContext.SchemaID
@@ -203,10 +207,19 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		_ = e.Close()
 		return err
 	}
+	req.GrowAndReset(e.MaxChunkSize())
+	// Once the previous call consumed the reader's terminal EOF, the executor
+	// is drained. Do not reopen a new reader merely to produce the required
+	// empty chunk: doing so can start a fresh controller and make Close observe
+	// a cancellation instead of the already-successful scan terminal state.
+	if e.eof {
+		e.publishMetrics()
+		e.publishRuntimeStats()
+		return nil
+	}
 	if err := e.openReader(ctx); err != nil {
 		return err
 	}
-	req.GrowAndReset(e.MaxChunkSize())
 	requiredRows := req.RequiredRows()
 	if requiredRows <= 0 || requiredRows > e.MaxChunkSize() {
 		requiredRows = e.MaxChunkSize()
@@ -283,7 +296,12 @@ func (e *ExternalTableReaderExec) Close() error {
 		started := time.Now()
 		err = e.reader.Close()
 		e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(started))
+		e.captureDiagnostic()
 		e.reader = nil
+		// Close may be the terminal path for an upper LIMIT that intentionally
+		// stops remaining splits. Publish the post-close diagnostic so metrics and
+		// runtime surfaces retain the controller's final state/counters.
+		e.publishMetrics()
 	}
 	e.publishRuntimeStats()
 	e.rows = nil
@@ -293,18 +311,24 @@ func (e *ExternalTableReaderExec) Close() error {
 }
 
 func (e *ExternalTableReaderExec) publishMetrics() {
-	if e.tableInfo == nil || e.reader == nil {
+	if e.tableInfo == nil {
 		return
 	}
 	metrics := e.metrics
-	if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
-		sourceMetrics := provider.ScanMetrics()
-		metrics.SnapshotID = sourceMetrics.SnapshotID
-		metrics.SelectedFiles = sourceMetrics.SelectedFiles
-		metrics.PrunedFiles = sourceMetrics.PrunedFiles
-		metrics.ReadFiles = sourceMetrics.ReadFiles
-		metrics.PushedDown = sourceMetrics.PushedDown
-		metrics.Residual = sourceMetrics.Residual
+	if e.reader != nil {
+		if provider, ok := e.reader.(external.ScanMetricsProvider); ok {
+			sourceMetrics := provider.ScanMetrics()
+			metrics.SnapshotID = sourceMetrics.SnapshotID
+			metrics.SelectedFiles = sourceMetrics.SelectedFiles
+			metrics.PrunedFiles = sourceMetrics.PrunedFiles
+			metrics.ReadFiles = sourceMetrics.ReadFiles
+			metrics.PushedDown = sourceMetrics.PushedDown
+			metrics.Residual = sourceMetrics.Residual
+		}
+		e.captureDiagnostic()
+	}
+	if e.diagnosticSet {
+		external.SetScanDiagnostic(e.tableInfo.ID, e.diagnostic)
 	}
 	e.metrics = metrics
 	external.SetScanMetrics(e.tableInfo.ID, metrics)
@@ -315,6 +339,18 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	stats := e.runtime.Snapshot()
+	if e.diagnosticSet {
+		stats.SourceCatalogUUID = e.diagnostic.SourceIdentity.CatalogUUID
+		stats.SourceNamespace = strings.Join(e.diagnostic.SourceIdentity.Namespace, ".")
+		stats.SourceTable = e.diagnostic.SourceIdentity.Table
+		stats.SnapshotID = e.diagnostic.SnapshotID
+		stats.SplitCount = e.diagnostic.SplitCount
+		stats.Concurrency = e.diagnostic.Concurrency
+		stats.Cancellation = e.diagnostic.Cancellation
+		stats.BackpressureEvents = e.diagnostic.BackpressureEvents
+		stats.ResourceLimitEvents = e.diagnostic.ResourceLimitEvents
+		stats.FinalState = string(e.diagnostic.FinalState)
+	}
 	stats.Rows = e.metrics.Rows
 	stats.Bytes = e.metrics.Bytes
 	stats.SelectedFiles = e.metrics.SelectedFiles
@@ -329,6 +365,16 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 		return
 	}
 	e.runtimeGroup.stats = stats
+}
+
+func (e *ExternalTableReaderExec) captureDiagnostic() {
+	if e.reader == nil {
+		return
+	}
+	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
+		e.diagnostic = diagnosticProvider.ScanDiagnostic()
+		e.diagnosticSet = true
+	}
 }
 
 type externalScanRuntimeRecorder struct {
@@ -391,6 +437,18 @@ type externalTaskRuntimeStats struct {
 
 func (s *externalTaskRuntimeStats) String() string {
 	fields := make([]string, 0, 16)
+	if s.stats.SourceCatalogUUID != "" {
+		fields = append(fields, "catalog_uuid:"+s.stats.SourceCatalogUUID)
+	}
+	if s.stats.SourceNamespace != "" {
+		fields = append(fields, "namespace:"+s.stats.SourceNamespace)
+	}
+	if s.stats.SourceTable != "" {
+		fields = append(fields, "table:"+s.stats.SourceTable)
+	}
+	if s.stats.SnapshotID != "" {
+		fields = append(fields, "snapshot:"+s.stats.SnapshotID)
+	}
 	appendDuration := func(name string, value time.Duration) {
 		if value > 0 {
 			fields = append(fields, name+":"+execdetails.FormatDuration(value))
@@ -413,6 +471,12 @@ func (s *externalTaskRuntimeStats) String() string {
 		"pruned_files:"+strconv.FormatInt(s.stats.PrunedFiles, 10),
 		"read_files:"+strconv.FormatInt(s.stats.ReadFiles, 10),
 		"retries:"+strconv.FormatInt(s.stats.Retries, 10),
+		"splits:"+strconv.FormatInt(s.stats.SplitCount, 10),
+		"concurrency:"+strconv.FormatInt(s.stats.Concurrency, 10),
+		"cancelled:"+strconv.FormatBool(s.stats.Cancellation),
+		"backpressure:"+strconv.FormatInt(s.stats.BackpressureEvents, 10),
+		"resource_limits:"+strconv.FormatInt(s.stats.ResourceLimitEvents, 10),
+		"state:"+s.stats.FinalState,
 	)
 	return "external_task:{" + strings.Join(fields, ", ") + "}"
 }
@@ -423,6 +487,18 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 		return
 	}
 	s.stats.Catalog += tmp.stats.Catalog
+	if tmp.stats.SourceCatalogUUID != "" {
+		s.stats.SourceCatalogUUID = tmp.stats.SourceCatalogUUID
+	}
+	if tmp.stats.SourceNamespace != "" {
+		s.stats.SourceNamespace = tmp.stats.SourceNamespace
+	}
+	if tmp.stats.SourceTable != "" {
+		s.stats.SourceTable = tmp.stats.SourceTable
+	}
+	if tmp.stats.SnapshotID != "" {
+		s.stats.SnapshotID = tmp.stats.SnapshotID
+	}
 	s.stats.Manifest += tmp.stats.Manifest
 	s.stats.Prune += tmp.stats.Prune
 	s.stats.Footer += tmp.stats.Footer
@@ -440,6 +516,16 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 	s.stats.PrunedFiles += tmp.stats.PrunedFiles
 	s.stats.ReadFiles += tmp.stats.ReadFiles
 	s.stats.Retries += tmp.stats.Retries
+	s.stats.SplitCount += tmp.stats.SplitCount
+	if tmp.stats.Concurrency > s.stats.Concurrency {
+		s.stats.Concurrency = tmp.stats.Concurrency
+	}
+	s.stats.Cancellation = s.stats.Cancellation || tmp.stats.Cancellation
+	s.stats.BackpressureEvents += tmp.stats.BackpressureEvents
+	s.stats.ResourceLimitEvents += tmp.stats.ResourceLimitEvents
+	if tmp.stats.FinalState != "" {
+		s.stats.FinalState = tmp.stats.FinalState
+	}
 }
 
 func (s *externalTaskRuntimeStats) Clone() execdetails.RuntimeStats {

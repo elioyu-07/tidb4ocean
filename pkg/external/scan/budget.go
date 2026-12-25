@@ -6,6 +6,71 @@ import (
 	"sync"
 )
 
+type budgetContextKey struct{}
+type remotePermitHeldContextKey struct{}
+type budgetWaitObserverContextKey struct{}
+
+type BudgetWaitObserver interface {
+	RecordBudgetWait(ResourceKind)
+}
+
+// WithBudget attaches a query budget to connector context so adapters can
+// account remote object-store requests without importing controller internals.
+func WithBudget(ctx context.Context, budget *BudgetPair) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if budget == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, budgetContextKey{}, budget)
+}
+
+func BudgetFromContext(ctx context.Context) (*BudgetPair, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	budget, ok := ctx.Value(budgetContextKey{}).(*BudgetPair)
+	return budget, ok && budget != nil
+}
+
+// WithRemotePermitHeld marks a context while the controller already owns one
+// remote-request permit for the current adapter call. Nested object-store
+// operations must not acquire the same permit again.
+func WithRemotePermitHeld(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, remotePermitHeldContextKey{}, true)
+}
+
+func RemotePermitHeld(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	held, _ := ctx.Value(remotePermitHeldContextKey{}).(bool)
+	return held
+}
+
+func WithBudgetWaitObserver(ctx context.Context, observer BudgetWaitObserver) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if observer == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, budgetWaitObserverContextKey{}, observer)
+}
+
+func observeBudgetWait(ctx context.Context, kind ResourceKind) {
+	if ctx == nil {
+		return
+	}
+	if observer, ok := ctx.Value(budgetWaitObserverContextKey{}).(BudgetWaitObserver); ok && observer != nil {
+		observer.RecordBudgetWait(kind)
+	}
+}
+
 type ResourceKind string
 
 const (
@@ -86,6 +151,7 @@ func (b *InstanceBudget) Acquire(ctx context.Context, kind ResourceKind, amount 
 		}
 		wait := b.changed
 		b.mu.Unlock()
+		observeBudgetWait(ctx, kind)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -148,6 +214,7 @@ func (b *BudgetPair) acquireQuery(ctx context.Context, kind ResourceKind, amount
 		}
 		wait := b.changed
 		b.mu.Unlock()
+		observeBudgetWait(ctx, kind)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

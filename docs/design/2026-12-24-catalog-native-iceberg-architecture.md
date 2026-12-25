@@ -93,6 +93,17 @@ The existing `TableProvider`/`BatchReader` and `ExternalBatch` contracts remain 
 
 The reader must not perform a second unpinned Catalog lookup during `Open` or `Next`. If a compatibility adapter needs remote I/O, it receives the already pinned metadata and may refresh only to validate the same identity/snapshot, never to replace it.
 
+### 8. Bounded Parallel External Scan boundary (V1)
+
+The versioned `pkg/external/scan` contract is the sole owner of bounded local
+parallelism. `ScanSplit` is a connector-neutral, file-level V1 unit with a typed
+range shape reserved for future row-group/byte ranges; `ScanController` owns split
+validation, query/instance admission, unordered batch delivery, backpressure,
+pre-first-batch retry, cancellation, and fail-closed terminal state. Iceberg and
+Parquet adapters open exactly one validated split and never create a second Catalog
+identity. This boundary is intentionally reusable by the later distributed External
+Scan/Exchange features without expanding V1 into MPP.
+
 ## Cross-module contracts
 
 ### Permissions

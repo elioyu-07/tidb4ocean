@@ -2,10 +2,14 @@ package scan
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 type fakeSplitReader struct {
@@ -63,6 +67,85 @@ type collectingConsumer struct {
 	ids []string
 }
 
+type cancellationPhaseReader struct {
+	phase   string
+	entered chan struct{}
+	once    sync.Once
+	closed  chan struct{}
+}
+
+func (r *cancellationPhaseReader) signal() {
+	r.once.Do(func() { close(r.entered) })
+}
+
+func (r *cancellationPhaseReader) Open(ctx context.Context, _ ScanSplit) error {
+	if r.phase == "open" {
+		r.signal()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (r *cancellationPhaseReader) Next(ctx context.Context) (ExternalBatch, error) {
+	if r.phase == "read" || r.phase == "remote" {
+		r.signal()
+		<-ctx.Done()
+		return ExternalBatch{}, ctx.Err()
+	}
+	if r.phase == "delivery" {
+		return ExternalBatch{SplitID: "split-a", SnapshotID: "101", Rows: "row"}, nil
+	}
+	return ExternalBatch{}, io.EOF
+}
+
+func (r *cancellationPhaseReader) Close() error {
+	if r.closed != nil {
+		close(r.closed)
+	}
+	return nil
+}
+
+type cancellationPhaseFactory struct {
+	readers map[string]*cancellationPhaseReader
+}
+
+func (f cancellationPhaseFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitReader, error) {
+	return f.readers[split.SplitID], nil
+}
+
+type cancellationPhaseConsumer struct {
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *cancellationPhaseConsumer) Consume(ctx context.Context, _ ExternalBatch) error {
+	c.once.Do(func() { close(c.entered) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func runCancellationPhase(t *testing.T, controller *ParallelController, entered <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- controller.Run(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("cancellation phase did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrCancelled) {
+			t.Fatalf("controller error = %v, want cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("controller did not stop after cancellation")
+	}
+}
+
 func (c *collectingConsumer) Consume(_ context.Context, batch ExternalBatch) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -88,6 +171,47 @@ func testControllerConfig(splits []ScanSplit, factory SplitReaderFactory, consum
 	}
 }
 
+type flakySplitReader struct {
+	err     error
+	batches []ExternalBatch
+	idx     int
+}
+
+func (r *flakySplitReader) Open(context.Context, ScanSplit) error { return nil }
+func (r *flakySplitReader) Next(context.Context) (ExternalBatch, error) {
+	if r.err != nil {
+		err := r.err
+		r.err = nil
+		return ExternalBatch{}, err
+	}
+	if r.idx >= len(r.batches) {
+		return ExternalBatch{}, io.EOF
+	}
+	batch := r.batches[r.idx]
+	r.idx++
+	return batch, nil
+}
+func (r *flakySplitReader) Close() error { return nil }
+
+type retryFactory struct {
+	mu      sync.Mutex
+	created int
+	reader  *flakySplitReader
+}
+
+func (f *retryFactory) NewSplitReader(context.Context, ScanSplit) (SplitReader, error) {
+	f.mu.Lock()
+	f.created++
+	created := f.created
+	f.mu.Unlock()
+	// Each attempt gets a fresh reader instance, as a real connector would.
+	initialErr := error(nil)
+	if created == 1 {
+		initialErr = f.reader.err
+	}
+	return &flakySplitReader{err: initialErr, batches: append([]ExternalBatch(nil), f.reader.batches...)}, nil
+}
+
 func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	var active, maxActive int
 	var mu sync.Mutex
@@ -105,10 +229,12 @@ func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		id := "split-" + string(rune('a'+i))
 		splits = append(splits, testSplit(id))
-		readers[id] = &fakeSplitReader{batches: []ExternalBatch{{SplitID: id, SnapshotID: "101", Rows: id}}, started: started, finished: finished, delay: 20 * time.Millisecond}
+		readers[id] = &fakeSplitReader{batches: []ExternalBatch{{SplitID: id, SnapshotID: "101", Rows: []string{id}}}, started: started, finished: finished, delay: 20 * time.Millisecond}
 	}
 	consumer := &collectingConsumer{}
-	controller, err := NewParallelController(testControllerConfig(splits, fakeFactory{readers: readers}, consumer), 2)
+	cfg := testControllerConfig(splits, fakeFactory{readers: readers}, consumer)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +249,13 @@ func TestParallelControllerRunsManySplitsWithUnorderedDelivery(t *testing.T) {
 	}
 	if controller.State() != StateSucceeded {
 		t.Fatalf("state = %s, want succeeded", controller.State())
+	}
+	diagnostic := cfg.Diagnostic.Snapshot()
+	if diagnostic.SelectedFiles != 2 || diagnostic.ReadFiles != 2 || diagnostic.Rows != 2 {
+		t.Fatalf("unexpected work counters: %#v", diagnostic)
+	}
+	if diagnostic.ActiveWork != 0 || diagnostic.QueuedWork != 0 {
+		t.Fatalf("work permits not drained: %#v", diagnostic)
 	}
 }
 
@@ -175,6 +308,84 @@ func TestParallelControllerCancellationClosesReaders(t *testing.T) {
 	}
 }
 
+func TestParallelControllerCancellationCoversPlanningAdmissionOpenReadDeliveryAndRemoteRequest(t *testing.T) {
+	t.Run("planning", func(t *testing.T) {
+		split := testSplit("planning")
+		reader := &cancellationPhaseReader{phase: "read", entered: make(chan struct{}), closed: make(chan struct{})}
+		controller, err := NewParallelController(testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, &collectingConsumer{}), 1)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err = controller.Run(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("admission", func(t *testing.T) {
+		splits := []ScanSplit{testSplit("split-a"), testSplit("split-b")}
+		first := &cancellationPhaseReader{phase: "read", entered: make(chan struct{}), closed: make(chan struct{})}
+		second := &cancellationPhaseReader{phase: "eof", entered: make(chan struct{}), closed: make(chan struct{})}
+		cfg := testControllerConfig(splits, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{"split-a": first, "split-b": second}}, &collectingConsumer{})
+		cfg.Budget = NewBudgetPair(Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 2}, Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 2})
+		controller, err := NewParallelController(cfg, 2)
+		require.NoError(t, err)
+		runCancellationPhase(t, controller, first.entered)
+		select {
+		case <-second.entered:
+			t.Fatal("second reader opened while reader admission was blocked")
+		default:
+		}
+	})
+
+	for _, phase := range []string{"open", "read"} {
+		t.Run(phase, func(t *testing.T) {
+			split := testSplit("split-a")
+			reader := &cancellationPhaseReader{phase: phase, entered: make(chan struct{}), closed: make(chan struct{})}
+			cfg := testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, &collectingConsumer{})
+			controller, err := NewParallelController(cfg, 1)
+			require.NoError(t, err)
+			runCancellationPhase(t, controller, reader.entered)
+		})
+	}
+
+	t.Run("blocked delivery", func(t *testing.T) {
+		split := testSplit("split-a")
+		reader := &cancellationPhaseReader{phase: "delivery", entered: make(chan struct{}), closed: make(chan struct{})}
+		consumer := &cancellationPhaseConsumer{entered: make(chan struct{})}
+		cfg := testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, consumer)
+		controller, err := NewParallelController(cfg, 1)
+		require.NoError(t, err)
+		runCancellationPhase(t, controller, consumer.entered)
+	})
+
+	t.Run("remote request", func(t *testing.T) {
+		splits := []ScanSplit{testSplit("split-a"), testSplit("split-b")}
+		readers := map[string]*cancellationPhaseReader{
+			"split-a": {phase: "remote", entered: make(chan struct{}), closed: make(chan struct{})},
+			"split-b": {phase: "remote", entered: make(chan struct{}), closed: make(chan struct{})},
+		}
+		cfg := testControllerConfig(splits, cancellationPhaseFactory{readers: readers}, &collectingConsumer{})
+		cfg.Budget = NewBudgetPair(Limits{Readers: 2, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1}, Limits{Readers: 2, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1})
+		controller, err := NewParallelController(cfg, 2)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- controller.Run(ctx) }()
+		select {
+		case <-readers["split-a"].entered:
+		case <-readers["split-b"].entered:
+		case <-time.After(time.Second):
+			t.Fatal("remote request phase did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			require.Error(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("controller did not stop after remote-request cancellation")
+		}
+	})
+}
+
 func TestParallelControllerRejectsSchemaMismatchBeforeReaderOpen(t *testing.T) {
 	split := testSplit("schema-bad")
 	split.SchemaFingerprint = "schema-new"
@@ -206,3 +417,131 @@ func TestParallelControllerRejectsIdentityMismatchBeforeReaderOpen(t *testing.T)
 		t.Fatal("reader opened after identity mismatch")
 	}
 }
+
+func TestParallelControllerRetriesTransientBeforeFirstBatch(t *testing.T) {
+	split := testSplit("retry")
+	consumer := &collectingConsumer{}
+	factory := &retryFactory{reader: &flakySplitReader{
+		err:     fmt.Errorf("temporary object-store outage: %w", ErrTransient),
+		batches: []ExternalBatch{{SplitID: split.SplitID, SnapshotID: split.SnapshotID, Rows: "row"}},
+	}}
+	cfg := testControllerConfig([]ScanSplit{split}, factory, consumer)
+	cfg.MaxAttempts = 2
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if factory.created != 2 {
+		t.Fatalf("created readers = %d, want 2", factory.created)
+	}
+	if len(consumer.ids) != 1 || consumer.ids[0] != split.SplitID {
+		t.Fatalf("delivered batches = %v, want one retry result", consumer.ids)
+	}
+	if got := cfg.Diagnostic.Snapshot().Retries; got != 1 {
+		t.Fatalf("retries = %d, want 1", got)
+	}
+}
+
+func TestParallelControllerDoesNotRetryAfterDelivery(t *testing.T) {
+	split := testSplit("post-delivery")
+	consumer := &collectingConsumer{}
+	factory := &postDeliveryFailureFactory{split: split}
+	cfg := testControllerConfig([]ScanSplit{split}, factory, consumer)
+	cfg.MaxAttempts = 2
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err == nil {
+		t.Fatal("post-delivery failure must fail closed")
+	}
+	if factory.created != 1 {
+		t.Fatalf("created readers = %d, want no replay after delivery", factory.created)
+	}
+	if len(consumer.ids) != 1 {
+		t.Fatalf("delivered batches = %v, want exactly one", consumer.ids)
+	}
+}
+
+func TestParallelControllerEnforcesBatchBytesBudget(t *testing.T) {
+	split := testSplit("bytes")
+	consumer := &collectingConsumer{}
+	reader := &fakeSplitReader{batches: []ExternalBatch{{
+		SplitID: split.SplitID, SnapshotID: split.SnapshotID, Rows: "row", Bytes: 3,
+	}}}
+	cfg := testControllerConfig([]ScanSplit{split}, fakeFactory{readers: map[string]*fakeSplitReader{split.SplitID: reader}}, consumer)
+	cfg.Budget = NewBudgetPair(
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 2, RemoteRequests: 1},
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 2, RemoteRequests: 1},
+	)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err == nil {
+		t.Fatal("batch larger than bytes budget must fail")
+	}
+	if len(consumer.ids) != 0 {
+		t.Fatalf("consumer received %v after bytes admission failure", consumer.ids)
+	}
+	if got := cfg.Diagnostic.Snapshot().ResourceLimitEvents; got != 1 {
+		t.Fatalf("resource limit events = %d, want 1", got)
+	}
+	if got := cfg.Budget.Used(ResourceBytes); got != 0 {
+		t.Fatalf("query bytes still held: %d", got)
+	}
+}
+
+func TestParallelControllerRecordsBackpressureWhenReaderBudgetIsContended(t *testing.T) {
+	splits := []ScanSplit{testSplit("wait-a"), testSplit("wait-b")}
+	readers := map[string]*fakeSplitReader{
+		splits[0].SplitID: {batches: []ExternalBatch{{SplitID: splits[0].SplitID, SnapshotID: splits[0].SnapshotID, Rows: []string{"a"}}}, delay: 20 * time.Millisecond},
+		splits[1].SplitID: {batches: []ExternalBatch{{SplitID: splits[1].SplitID, SnapshotID: splits[1].SnapshotID, Rows: []string{"b"}}}, delay: 20 * time.Millisecond},
+	}
+	cfg := testControllerConfig(splits, fakeFactory{readers: readers}, &collectingConsumer{})
+	cfg.Budget = NewBudgetPair(
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1},
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1},
+	)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Diagnostic.Snapshot().BackpressureEvents; got == 0 {
+		t.Fatal("expected a backpressure event while reader budget was contended")
+	}
+}
+
+type postDeliveryFailureFactory struct {
+	split   ScanSplit
+	created int
+}
+
+func (f *postDeliveryFailureFactory) NewSplitReader(context.Context, ScanSplit) (SplitReader, error) {
+	f.created++
+	return &postDeliveryFailureReader{split: f.split}, nil
+}
+
+type postDeliveryFailureReader struct {
+	split ScanSplit
+	step  int
+}
+
+func (r *postDeliveryFailureReader) Open(context.Context, ScanSplit) error { return nil }
+func (r *postDeliveryFailureReader) Next(context.Context) (ExternalBatch, error) {
+	r.step++
+	if r.step == 1 {
+		return ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: "row"}, nil
+	}
+	return ExternalBatch{}, fmt.Errorf("read after delivery: %w", ErrTransient)
+}
+func (r *postDeliveryFailureReader) Close() error { return nil }
