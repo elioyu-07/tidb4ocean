@@ -250,7 +250,7 @@ func arrowDatum(values arrow.Array, row int) (types.Datum, error) {
 	case arrow.FIXED_SIZE_BINARY:
 		return types.NewBytesDatum(values.(*array.FixedSizeBinary).Value(row)), nil
 	default:
-		return types.Datum{}, fmt.Errorf("unsupported Arrow type %s", values.DataType())
+		return types.Datum{}, fmt.Errorf("%w: %s", ErrColumnarUnsupported, values.DataType())
 	}
 }
 

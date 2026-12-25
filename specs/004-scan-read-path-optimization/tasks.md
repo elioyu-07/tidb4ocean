@@ -38,7 +38,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T008 Define `ReadOptions`, `ReadMetrics`, and optional manager/cache seams in `pkg/external/parquet/page_manager.go`, citing `data-model.md: PrefetchWindow.*` and `RemotePage.*`, preserving existing direct `ObjectStore` behavior and the remote-request budget.
 - [x] T009 Implement `ColumnarBatch`, `ExternalBatch.MaterializeRows`, and explicit release/ownership semantics in `pkg/external/external.go`, citing `data-model.md: ColumnarBatch.*`, without importing Arrow or changing existing row callers.
 - [x] T010 Extend `ScanMetrics`/phase aggregation in `pkg/external/external.go` and `pkg/external/scan/diagnostics.go` for remote request, transferred bytes, cache hit/miss/eviction, prefetch, and metadata-worker facts without secrets (SC-001–SC-008).
-- [ ] T011 Add a feature-level error/fallback vocabulary in `pkg/external/parquet/page_manager.go` and existing classified error surfaces for cache corruption, unavailable version identity, unsupported columnar conversion, and metadata cancellation.
+- [x] T011 Add a feature-level error/fallback vocabulary in `pkg/external/parquet/page_manager.go` and existing classified error surfaces for cache corruption, unavailable version identity, unsupported columnar conversion, and metadata cancellation.
 
 **Checkpoint**: Contracts, options, metrics, ownership, and failure semantics are stable and contract-tested.
 
@@ -118,14 +118,14 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 - [x] T036 [P] [US4] Add columnar payload tests in `pkg/external/external_test.go` for column count/row count, projection, one-time materialization, release, and repeated access (FR-013–FR-015; US4/AC1–AC2).
 - [x] T037 [P] [US4] Add Arrow decoder columnar tests in `pkg/external/parquet/arrow_decoder_test.go` for wide, NULL-heavy, variable-width, and mixed-type records plus row equivalence (FR-013–FR-014; US4/AC1–AC3).
-- [ ] T038 [P] [US4] Add unsupported-type/cancellation/LIMIT/early-close tests in `pkg/external/parquet/arrow_decoder_test.go` and `pkg/external/external_test.go` (FR-015–FR-016; US4/AC3–AC4).
+- [x] T038 [P] [US4] Add unsupported-type/cancellation/LIMIT/early-close tests in `pkg/external/parquet/arrow_decoder_test.go` and `pkg/external/external_test.go` (FR-015–FR-016; US4/AC3–AC4).
 
 ### Implementation for User Story 4
 
 - [x] T039 [US4] Refactor `recordBatchToExternal` in `pkg/external/parquet/arrow_decoder.go` to optionally build `ColumnarBatch` buffers, citing `data-model.md: ColumnarBatch.row_count`, `ColumnarBatch.columns`, `ColumnarBatch.projection`, and `ColumnarBatch.bytes`, while preserving the existing row path and byte accounting.
 - [x] T040 [US4] Add decoder `Columnar` read option and lifecycle release in `pkg/external/parquet/arrow_decoder.go`; ensure Arrow record references are released only after payload ownership ends.
 - [x] T041 [US4] Update `pkg/external/parquet/reader.go` and `pkg/external/external.go` parallel consumer adapters to materialize rows only for row-only consumers and preserve columnar payload otherwise.
-- [ ] T042 [US4] Add unsupported-type and consumer fallback classification without row loss or duplication in `pkg/external/parquet/arrow_decoder.go` and common error surfaces (FR-016).
+- [x] T042 [US4] Add unsupported-type and consumer fallback classification without row loss or duplication in `pkg/external/parquet/arrow_decoder.go` and common error surfaces (FR-016).
 - [ ] T043 [US4] Run US4 focused/race tests and record allocation/conversion evidence for at least one wide-batch scenario (SC-004).
 
 **Checkpoint**: US4 is independently demonstrable with optional columnar output and unchanged row compatibility.
@@ -140,7 +140,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 - [x] T044 [P] [US5] Add the acceptance-run parser/validator at `specs/004-scan-read-path-optimization/evidence/validate.py` that rejects missing required fields and result inequivalence per `contracts/acceptance.md` (citing `data-model.md: AcceptanceRun.*`).
 - [x] T045 [P] [US5] Add the real Catalog/S3 execution command sequence at `specs/004-scan-read-path-optimization/evidence/run-real-catalog-s3.sh` for all eight quickstart scenarios, including warmups and repetitions.
-- [ ] T046 [P] [US5] Add Native-disabled regression coverage in `pkg/executor/external_table_test.go` proving plans/results/resources are unchanged with Lake Capability disabled (FR-018; US5/AC4).
+- [x] T046 [P] [US5] Add Native-disabled regression coverage in `pkg/executor/external_table_test.go` proving plans/results/resources are unchanged with Lake Capability disabled (FR-018; US5/AC4).
 
 ### Implementation and release gate
 

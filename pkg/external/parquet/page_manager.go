@@ -7,11 +7,24 @@ package parquet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
 	"time"
+)
+
+var (
+	// ErrPageCacheCorrupt classifies an entry that cannot satisfy its key's
+	// byte contract. Callers must discard and refetch it, never return it.
+	ErrPageCacheCorrupt = errors.New("Parquet page cache entry is corrupt")
+	// ErrObjectVersionUnavailable indicates that a cache-safe immutable object
+	// identity could not be obtained. The safe policy is cache bypass.
+	ErrObjectVersionUnavailable = errors.New("Parquet object version is unavailable")
+	// ErrColumnarUnsupported is used by source adapters when a type cannot be
+	// represented in the optional columnar payload.
+	ErrColumnarUnsupported = errors.New("Parquet columnar conversion is unsupported")
 )
 
 const (

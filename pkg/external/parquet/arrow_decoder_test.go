@@ -7,9 +7,13 @@ package parquet
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
+	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/stretchr/testify/require"
 )
@@ -74,6 +78,17 @@ func TestArrowDecoderReadOptionsUseBoundedPageManager(t *testing.T) {
 	require.NotEmpty(t, batches)
 	require.Greater(t, stats.RemoteRequests, int64(0))
 	require.Greater(t, stats.RemoteBytes, int64(0))
+}
+
+func TestArrowDatumRejectsUnsupportedType(t *testing.T) {
+	builder := array.NewTimestampBuilder(memory.DefaultAllocator, &arrow.TimestampType{Unit: arrow.Nanosecond})
+	builder.Append(1)
+	values := builder.NewArray()
+	builder.Release()
+	defer values.Release()
+	_, err := arrowDatum(values, 0)
+	require.Error(t, err)
+	require.True(t, errors.Is(err, ErrColumnarUnsupported))
 }
 
 type fixtureStore struct{ data []byte }
