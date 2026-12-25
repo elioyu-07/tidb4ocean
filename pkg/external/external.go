@@ -447,8 +447,7 @@ func NewParallelReaderWithObjectContext(ctx context.Context, tableInfo *model.Ta
 		return nil, err
 	}
 	if budget == nil {
-		limits := externalscan.DefaultLimits()
-		budget = externalscan.NewBudgetPair(limits, limits)
+		budget = externalscan.DefaultRuntime().NewQueryBudget()
 	}
 	return newParallelBatchReader(snapshot, splits, factory, maxWorkers, budget), nil
 }
