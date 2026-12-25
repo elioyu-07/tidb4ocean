@@ -103,3 +103,29 @@ The part of the product that plans and executes Lake Queries, including external
 ## Lake Capability
 
 The optional product capability that enables Lake Queries and Hybrid Queries. When disabled, Native Tables retain their existing behavior.
+
+## ScanSplit
+
+A versioned, connector-neutral unit of External Scan work tied to one Pinned Snapshot.
+V1 executes file ranges; the contract is shaped for future row-group or byte ranges.
+
+## Scan Controller
+
+The query-local owner of ScanSplit validation, bounded reader scheduling, queue and
+memory permits, backpressure, retry/cancellation, and the final fail-closed scan state.
+
+## External Batch
+
+A bounded batch emitted by one ScanSplit with split/Snapshot identity and explicit
+memory ownership. Delivery transfers ownership exactly once to the consumer.
+
+## Resource Budget
+
+The query-local and Lake-instance limits for readers, queued batches, bytes in flight,
+remote requests, and scan time. Effective admission uses the smaller available capacity.
+
+## Scan Diagnostic
+
+Redacted plan/runtime facts for an External Scan: Catalog identity, Snapshot, files,
+rows, bytes, concurrency, retries, cancellation, resource events, phase timings, and
+terminal state. Credentials, signed URLs, and authorization headers are excluded.

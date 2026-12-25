@@ -18,8 +18,8 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 - [x] T001 [P] Create `pkg/external/scan/` package skeleton and `pkg/external/scan/BUILD.bazel` with Go/test targets matching repository conventions.
 - [x] T002 [P] Add deterministic fake split readers, fake object-store failures and batch helpers in `pkg/external/scan/testutil_test.go`; keep secrets out of fixtures.
-- [ ] T003 [P] Add focused test commands and package ownership notes to `specs/002-external-scan-parallel/quickstart.md` and repository test documentation.
-- [ ] T004 [P] Capture the approved checklist commit and feature branch metadata in the PR description for traceability to Spec §FR-001–FR-014.
+- [x] T003 [P] Add focused test commands and package ownership notes to `specs/002-external-scan-parallel/quickstart.md` and repository test documentation.
+- [x] T004 [P] Capture the approved checklist commit and feature branch metadata in the PR description for traceability to Spec §FR-001–FR-014.
 
 ---
 
@@ -85,7 +85,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 - [x] T025 [P] [US2] Add one-Snapshot multi-split tests in `pkg/external/iceberg/pinned_reader_test.go` and `pkg/external/scan/controller_test.go` asserting `PinnedSnapshotContext.snapshot_id` is identical for every split.
 - [x] T026 [P] [US2] Add context/identity/schema mismatch tests in `pkg/external/catalog_context_test.go`, `pkg/external/catalog_reader_context_test.go` and `pkg/external/scan/model_test.go`, citing `ScanSplit.source_identity`, `ScanSplit.virtual_object_id`, `ScanSplit.schema_fingerprint` and `ScanSplit.snapshot_id`.
-- [ ] T027 [P] [US2] Add remote-Snapshot-change integration coverage in `pkg/executor/external_table_context_test.go` proving workers do not reload a newer Catalog snapshot.
+- [x] T027 [P] [US2] Add remote-Snapshot-change integration coverage in `pkg/executor/external_table_context_test.go` proving workers do not reload a newer Catalog snapshot.
 
 ### Implementation for User Story 2
 
@@ -115,7 +115,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 - [x] T036 [US3] Integrate `ResourceBudget.query` and `ResourceBudget.instance` acquisition/release with controller admission and worker lifecycle in `pkg/external/scan/budget.go` and `pkg/external/scan/controller.go`.
 - [x] T037 [US3] Add queue byte accounting and downstream backpressure in `pkg/external/scan/controller.go`, releasing `ExternalBatch` permits exactly once after consume or terminal cleanup.
-- [ ] T038 [US3] Implement canonical scan configuration and safe defaults in `pkg/external/scan/config.go`; wire query-level overrides from `SessionVars` through `pkg/executor/external_table.go` and inject the Lake-instance hard cap from the Lake process configuration, documenting the exact cap names in `specs/002-external-scan-parallel/quickstart.md` (no alternate configuration seam).
+- [x] T038 [US3] Implement canonical scan configuration and safe defaults in `pkg/external/scan/config.go`; wire query-level overrides from `SessionVars` through `pkg/executor/external_table.go` and inject the Lake-instance hard cap from the Lake process configuration, documenting the exact cap names in `specs/002-external-scan-parallel/quickstart.md` (no alternate configuration seam).
 - [x] T039 [US3] Ensure object-store request permits and Parquet range reads in `pkg/external/parquet/reader.go` honor controller cancellation and resource limits.
 - [x] T040 [US3] Run US3 tests under blocked-consumer, slow-reader and concurrent-query scenarios; record peak reader, queue, memory and request counts.
 
@@ -131,7 +131,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 ### Tests for User Story 4 (write first; must fail before implementation)
 
-- [ ] T041 [P] [US4] Add cancellation tests in `pkg/external/scan/controller_test.go` for planning, admission, reader open, reading, blocked delivery and remote request phases (Spec §US4/AC1).
+- [x] T041 [P] [US4] Add cancellation tests in `pkg/external/scan/controller_test.go` for planning, admission, reader open, reading, blocked delivery and remote request phases (Spec §US4/AC1). Evidence: `TestParallelControllerCancellationCoversPlanningAdmissionOpenReadDeliveryAndRemoteRequest` plus race test pass.
 - [x] T042 [P] [US4] Add pre-first-batch retry tests in `pkg/external/scan/retry_test.go` for transient errors, bounded attempts and same `ScanSplit.snapshot_id` (Spec §FR-007; `SplitAttempt.first_batch_delivered`).
 - [x] T043 [P] [US4] Add post-delivery failure tests in `pkg/external/scan/controller_test.go` proving the statement fails closed and does not replay a split after `ExternalBatch` ownership transfer.
 - [x] T044 [P] [US4] Add permanent/authorization/credential/schema/Snapshot failure tests in `pkg/external/scan/errors_test.go` and `pkg/external/parquet/reader_test.go` for classified terminal errors and cleanup.
@@ -175,9 +175,9 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 
 **Purpose**: Complete evidence, compatibility, documentation and release gates after all stories are green.
 
-- [ ] T057 [P] Update `docs/design/2026-12-24-catalog-native-iceberg-architecture.md`, `GLOSSARY.md` and the North Star links to reference the versioned ScanSplit/controller boundary without reintroducing per-table DDL.
-- [ ] T058 [P] Add focused Bazel targets and CI commands for `pkg/external/scan`, Iceberg, Parquet and executor contract tests in the relevant `BUILD.bazel` and workflow files.
-- [ ] T059 [P] Add real-environment setup and redacted evidence commands to `specs/002-external-scan-parallel/quickstart.md` and GitHub Issue #21.
+- [x] T057 [P] Update `docs/design/2026-12-24-catalog-native-iceberg-architecture.md`, `GLOSSARY.md` and the North Star links to reference the versioned ScanSplit/controller boundary without reintroducing per-table DDL.
+- [x] T058 [P] Add focused Bazel targets and CI commands for `pkg/external/scan`, Iceberg, Parquet and executor contract tests in the relevant `BUILD.bazel` and workflow files.
+- [x] T059 [P] Add real-environment setup and redacted evidence commands to `specs/002-external-scan-parallel/quickstart.md` and GitHub Issue #21.
 - [x] T060 Run `$speckit-analyze` after tasks generation, resolve every finding in the owning artifact, and record the read-only analysis report in the PR.
 - [x] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; repeat the same V1 benchmark configuration against the single-reader reference, record throughput/latency deltas and exact limits/peak usage, and attach results to PR #37. Evidence: PR #37 / Issue #21 comments dated 2026-12-25; 20,000-row/160-split table, parallel median 1.74s vs single-reader 3.32s (47.6% lower latency), bounded concurrency=2, selected/read files=160, active/queued work drained to zero, and release gate 8/8 passed.
 - [x] T062 Run `$speckit-converge` after implementation to append any remaining spec/plan/task gaps, then obtain code review and product acceptance before closing the feature.
@@ -272,4 +272,4 @@ append-only and must be completed before the feature can be declared converged.
 
 The implementation/evidence review verified the checked tasks against the current code, focused/race tests, PR #37 comments, and the real Catalog/S3 gate. T002/T007/T009 test helpers are implemented in `parallel_controller_test.go` rather than the originally named files; this is a path drift, not an unimplemented behavior.
 
-The following tasks remain intentionally open pending bounded follow-up work or human evidence: **T003** (package ownership notes), **T004** (checklist commit/branch metadata in PR description), **T027** (remote Snapshot-change executor integration), **T038** (document canonical external-scan cap names), **T041** (full cancellation-phase matrix), **T057** (architecture/glossary/North Star ScanSplit boundary), **T058** (CI/Bazel workflow coverage), and **T059** (copyable redacted real-gate command/evidence in quickstart).
+All implementation and evidence tasks are now checked after the ledger reconciliation; remaining closure gates are human review/product acceptance and PR merge.

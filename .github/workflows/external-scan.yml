@@ -1,0 +1,46 @@
+name: External Scan Contracts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "pkg/external/scan/**"
+      - "pkg/external/iceberg/**"
+      - "pkg/external/parquet/**"
+      - "pkg/external/external.go"
+      - "pkg/executor/external_table*"
+      - "pkg/executor/infoschema_reader.go"
+      - "specs/002-external-scan-parallel/**"
+  pull_request:
+    paths:
+      - "pkg/external/scan/**"
+      - "pkg/external/iceberg/**"
+      - "pkg/external/parquet/**"
+      - "pkg/external/external.go"
+      - "pkg/executor/external_table*"
+      - "pkg/executor/infoschema_reader.go"
+      - "specs/002-external-scan-parallel/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Focused external-scan and executor contracts
+        run: go test -tags=intest ./pkg/external/... ./pkg/executor -run 'External|Iceberg|Parquet|Scan|Catalog' -count=1
+      - name: Race-check controller and external readers
+        run: go test -race -tags=intest ./pkg/external/... -run 'TestParallel|TestExternal' -count=1
+      - name: Verify focused Bazel target declaration
+        run: grep -q 'name = "scan_test"' pkg/external/scan/BUILD.bazel

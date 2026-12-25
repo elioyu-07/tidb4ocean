@@ -2,6 +2,20 @@
 
 This guide validates the V1 contract without requiring MPP or write support.
 
+## Ownership and canonical limits
+
+The `pkg/external/scan` package owns the versioned `ScanSplit` contract, query/local
+and Lake-instance budgets, controller lifecycle, retry/cancellation semantics, and
+redacted diagnostics. Iceberg/Parquet adapters only plan or read one validated split;
+`pkg/executor` owns plan context hand-off and SQL residual filtering. Native execution
+does not instantiate this module.
+
+Query-level overrides use the canonical session fields
+`ExternalScanMaxReaders`, `ExternalScanMaxQueuedBatches`, `ExternalScanMaxBytes`,
+and `ExternalScanMaxRemoteRequests`. The physically isolated Lake process owns the
+aggregate `external/scan.Runtime` instance `Limits`; there is no second configuration
+seam. Effective admission is the smaller query/instance capacity.
+
 ## 1. Local deterministic checks
 
 From the repository root:
@@ -74,3 +88,21 @@ one core metric must improve; no fixed percentage is required), plus configurati
 identifiers (not secrets), peak readers, queued batches, memory, remote requests,
 retries, errors and cleanup evidence on GitHub Issue #21 / PR #37 before release
 review.
+
+For the repository release stack, the redacted command shape is:
+
+```bash
+MINIO_PORT=39000 ICEBERG_REST_PORT=34181 \
+LAKE_TIDB_PORT=34000 NATIVE_TIDB_PORT=34001 \
+EXTERNAL_CATALOG_DDL="CREATE EXTERNAL CATALOG IF NOT EXISTS lake WITH (provider='iceberg-rest', credential_profile='lake_s3')" \
+CATALOG_DISCOVERY_SQL="SET CATALOG = lake; SELECT COUNT(*) FROM lake.analytics.fact_sales;" \
+FAILURE_CHECK_CMD='LAKE_TIDB_PORT=34000 tests/release-gate/check-failures.sh' \
+CANCELLATION_TABLE='lake.analytics.fact_sales' \
+CANCELLATION_CHECK_CMD='LAKE_TIDB_PORT=34000 tests/release-gate/cancel-long-query.sh' \
+ISOLATION_TABLE='lake.analytics.fact_sales' \
+tests/release-gate/run.sh e2e
+```
+
+The 2026-12-25 final-image evidence for this command is attached to PR #37 / Issue
+#21: 8/8 stages passed, with 160 selected/read files, 20,000 rows, 17,793,000 bytes,
+concurrency 2, and terminal state `succeeded`.

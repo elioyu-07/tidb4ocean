@@ -2,11 +2,14 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 type fakeSplitReader struct {
@@ -62,6 +65,85 @@ func (f fakeFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitRe
 type collectingConsumer struct {
 	mu  sync.Mutex
 	ids []string
+}
+
+type cancellationPhaseReader struct {
+	phase   string
+	entered chan struct{}
+	once    sync.Once
+	closed  chan struct{}
+}
+
+func (r *cancellationPhaseReader) signal() {
+	r.once.Do(func() { close(r.entered) })
+}
+
+func (r *cancellationPhaseReader) Open(ctx context.Context, _ ScanSplit) error {
+	if r.phase == "open" {
+		r.signal()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (r *cancellationPhaseReader) Next(ctx context.Context) (ExternalBatch, error) {
+	if r.phase == "read" || r.phase == "remote" {
+		r.signal()
+		<-ctx.Done()
+		return ExternalBatch{}, ctx.Err()
+	}
+	if r.phase == "delivery" {
+		return ExternalBatch{SplitID: "split-a", SnapshotID: "101", Rows: "row"}, nil
+	}
+	return ExternalBatch{}, io.EOF
+}
+
+func (r *cancellationPhaseReader) Close() error {
+	if r.closed != nil {
+		close(r.closed)
+	}
+	return nil
+}
+
+type cancellationPhaseFactory struct {
+	readers map[string]*cancellationPhaseReader
+}
+
+func (f cancellationPhaseFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitReader, error) {
+	return f.readers[split.SplitID], nil
+}
+
+type cancellationPhaseConsumer struct {
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (c *cancellationPhaseConsumer) Consume(ctx context.Context, _ ExternalBatch) error {
+	c.once.Do(func() { close(c.entered) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func runCancellationPhase(t *testing.T, controller *ParallelController, entered <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- controller.Run(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("cancellation phase did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrCancelled) {
+			t.Fatalf("controller error = %v, want cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("controller did not stop after cancellation")
+	}
 }
 
 func (c *collectingConsumer) Consume(_ context.Context, batch ExternalBatch) error {
@@ -224,6 +306,84 @@ func TestParallelControllerCancellationClosesReaders(t *testing.T) {
 	if controller.State() != StateCancelled {
 		t.Fatalf("state = %s, want cancelled", controller.State())
 	}
+}
+
+func TestParallelControllerCancellationCoversPlanningAdmissionOpenReadDeliveryAndRemoteRequest(t *testing.T) {
+	t.Run("planning", func(t *testing.T) {
+		split := testSplit("planning")
+		reader := &cancellationPhaseReader{phase: "read", entered: make(chan struct{}), closed: make(chan struct{})}
+		controller, err := NewParallelController(testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, &collectingConsumer{}), 1)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err = controller.Run(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("admission", func(t *testing.T) {
+		splits := []ScanSplit{testSplit("split-a"), testSplit("split-b")}
+		first := &cancellationPhaseReader{phase: "read", entered: make(chan struct{}), closed: make(chan struct{})}
+		second := &cancellationPhaseReader{phase: "eof", entered: make(chan struct{}), closed: make(chan struct{})}
+		cfg := testControllerConfig(splits, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{"split-a": first, "split-b": second}}, &collectingConsumer{})
+		cfg.Budget = NewBudgetPair(Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 2}, Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 2})
+		controller, err := NewParallelController(cfg, 2)
+		require.NoError(t, err)
+		runCancellationPhase(t, controller, first.entered)
+		select {
+		case <-second.entered:
+			t.Fatal("second reader opened while reader admission was blocked")
+		default:
+		}
+	})
+
+	for _, phase := range []string{"open", "read"} {
+		t.Run(phase, func(t *testing.T) {
+			split := testSplit("split-a")
+			reader := &cancellationPhaseReader{phase: phase, entered: make(chan struct{}), closed: make(chan struct{})}
+			cfg := testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, &collectingConsumer{})
+			controller, err := NewParallelController(cfg, 1)
+			require.NoError(t, err)
+			runCancellationPhase(t, controller, reader.entered)
+		})
+	}
+
+	t.Run("blocked delivery", func(t *testing.T) {
+		split := testSplit("split-a")
+		reader := &cancellationPhaseReader{phase: "delivery", entered: make(chan struct{}), closed: make(chan struct{})}
+		consumer := &cancellationPhaseConsumer{entered: make(chan struct{})}
+		cfg := testControllerConfig([]ScanSplit{split}, cancellationPhaseFactory{readers: map[string]*cancellationPhaseReader{split.SplitID: reader}}, consumer)
+		controller, err := NewParallelController(cfg, 1)
+		require.NoError(t, err)
+		runCancellationPhase(t, controller, consumer.entered)
+	})
+
+	t.Run("remote request", func(t *testing.T) {
+		splits := []ScanSplit{testSplit("split-a"), testSplit("split-b")}
+		readers := map[string]*cancellationPhaseReader{
+			"split-a": {phase: "remote", entered: make(chan struct{}), closed: make(chan struct{})},
+			"split-b": {phase: "remote", entered: make(chan struct{}), closed: make(chan struct{})},
+		}
+		cfg := testControllerConfig(splits, cancellationPhaseFactory{readers: readers}, &collectingConsumer{})
+		cfg.Budget = NewBudgetPair(Limits{Readers: 2, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1}, Limits{Readers: 2, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1})
+		controller, err := NewParallelController(cfg, 2)
+		require.NoError(t, err)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- controller.Run(ctx) }()
+		select {
+		case <-readers["split-a"].entered:
+		case <-readers["split-b"].entered:
+		case <-time.After(time.Second):
+			t.Fatal("remote request phase did not start")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			require.Error(t, err)
+		case <-time.After(time.Second):
+			t.Fatal("controller did not stop after remote-request cancellation")
+		}
+	})
 }
 
 func TestParallelControllerRejectsSchemaMismatchBeforeReaderOpen(t *testing.T) {
