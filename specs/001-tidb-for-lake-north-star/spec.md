@@ -454,7 +454,8 @@ correct, observable, and measurable before its contract is reused by workers.
   instance (complete).
 - **P3** — External Scan filter/scan optimization: predicate negotiation,
   residual filtering, partition and row-group pruning, Parquet statistics,
-  dictionary/Bloom/page-index use, and scan-level evidence.
+  dictionary/Bloom/page-index use, bounded range/page management, versioned
+  page reuse, optional columnar batches, and scan-level evidence.
 - **P4** — Distributed External Scan across TiDB workers: coordinator/worker
   assignment, split ownership, safe reassignment, cancellation, failure
   handling, and cross-worker resource governance.

@@ -155,7 +155,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 **Purpose**: Documentation, review, convergence, and product acceptance.
 
-- [ ] T051 [P] Update `GLOSSARY.md`, North Star links, and relevant ADR references for page manager, versioned cache, columnar batch, and P3/P4 boundaries.
+- [x] T051 [P] Update `GLOSSARY.md`, North Star links, and relevant ADR references for page manager, versioned cache, columnar batch, and P3/P4 boundaries.
 - [ ] T052 [P] Add focused Bazel/CI targets for page manager/cache, metadata pruning, columnar decoder, diagnostics, and race suites in relevant `BUILD.bazel` and workflow files.
 - [x] T053 Run `$speckit-converge`, append any remaining traceable gaps to `tasks.md`, and verify no unchecked implementation tasks remain without an explicit follow-up owner.
 - [ ] T054 Obtain code review and product acceptance, then close the feature Issue only after the real Catalog/S3 release gate is attached.

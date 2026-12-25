@@ -36,3 +36,9 @@ prune Iceberg files or Parquet row groups only when metadata is validated agains
 that context; uncertain metadata is retained for residual evaluation. P3 remains
 single-TiDB and does not assign splits to workers. Distributed assignment and
 reassignment are explicitly deferred to the P4 contract.
+
+The P3 read path may coalesce bounded remote ranges, prefetch within a finite
+window, and reuse pages only with a trusted object-version/isolation key. These
+optimizations are compatibility-preserving and retain the direct range-read
+fallback. An optional columnar batch is an adapter seam; it does not replace the
+row-oriented contract until a later reviewed migration.
