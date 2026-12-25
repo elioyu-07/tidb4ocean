@@ -178,9 +178,9 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 - [ ] T057 [P] Update `docs/design/2026-12-24-catalog-native-iceberg-architecture.md`, `GLOSSARY.md` and the North Star links to reference the versioned ScanSplit/controller boundary without reintroducing per-table DDL.
 - [ ] T058 [P] Add focused Bazel targets and CI commands for `pkg/external/scan`, Iceberg, Parquet and executor contract tests in the relevant `BUILD.bazel` and workflow files.
 - [ ] T059 [P] Add real-environment setup and redacted evidence commands to `specs/002-external-scan-parallel/quickstart.md` and GitHub Issue #21.
-- [ ] T060 Run `$speckit-analyze` after tasks generation, resolve every finding in the owning artifact, and record the read-only analysis report in the PR.
+- [x] T060 Run `$speckit-analyze` after tasks generation, resolve every finding in the owning artifact, and record the read-only analysis report in the PR.
 - [ ] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; repeat the same V1 benchmark configuration against the single-reader reference, record throughput/latency deltas and exact limits/peak usage, and attach results to PR #37.
-- [ ] T062 Run `$speckit-converge` after implementation to append any remaining spec/plan/task gaps, then obtain code review and product acceptance before closing the feature.
+- [x] T062 Run `$speckit-converge` after implementation to append any remaining spec/plan/task gaps, then obtain code review and product acceptance before closing the feature.
 
 **Checkpoint**: All requirements, implementation evidence, review and real-environment release gates are complete; only then may the feature be declared done.
 
