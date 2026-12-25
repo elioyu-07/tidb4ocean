@@ -22,6 +22,10 @@ Iceberg queries to distributed lake execution.
 - Q: V1 是否明确限定为只读 Iceberg 表、Parquet 文件和 Catalog 查询？ → A:
   是。V1 只读 Iceberg + Parquet + Catalog-native 查询；写入、删除文件、time
   travel 和跨存储事务分别作为后续 feature spec。
+- Q: V1 主要服务哪类 Lake Query 用户场景？ → A: 以生产交互式 Hybrid Query
+  为主，同时支持受控的中等规模批量查询；不承诺替代 Spark/Trino 的超大批处理。
+- Q: V1 是否继续采用 Lake 与 Native 分离部署的方式，以保护 Native 工作负载？
+  → A: 是，使用物理隔离的 TiDB 实例；单实例共享资源调度不作为 V1 隔离方案。
 
 **Version boundary**: The first release includes Catalog-native External Table
 semantics, read-only Hybrid Query, and bounded parallel External Scan within one
@@ -32,7 +36,11 @@ registration and resolution path is External Catalog plus Catalog-qualified
 names; per-table external-table DDL is removed rather than retained as a
 compatibility entry. V1 is read-only Iceberg + Parquet + Catalog-native query;
 writes, delete files, time travel, and cross-storage transactions are later
-feature specifications.
+feature specifications. V1 prioritizes production interactive Hybrid Query and
+supports controlled medium-scale batch queries; it does not promise to replace
+Spark or Trino for very large batch processing.
+Lake and Native workloads use physically separate TiDB instances in V1; shared
+resource scheduling inside one instance is a later production feature.
 
 ## User Scenarios & Testing
 
@@ -142,6 +150,10 @@ reading connector-specific internals.
 
 **Why this priority**: Production adoption requires explainability and safe
 operations, not only successful demo queries.
+
+V1 prioritizes production interactive Hybrid Query. Medium-scale batch queries
+are supported when they fit configured resource limits; replacing general
+purpose very-large-scale batch engines is outside the V1 promise.
 
 **Independent Test**: Run a representative query and inspect EXPLAIN,
 EXPLAIN ANALYZE, metrics, cancellation, and classified failure output.
@@ -350,6 +362,14 @@ Catalog/object-storage release journey.
 - **SC-005**: Bounded parallel scan demonstrates a documented throughput gain on
   a multi-file dataset without violating result identity, memory limits, or
   remote bandwidth limits.
+- **SC-005a**: Representative production interactive Hybrid Queries complete
+  within the latency and resource targets defined by the V1 plan, while
+  medium-scale batch queries remain bounded by explicit admission and resource
+  limits.
+- **SC-005b**: A V1 release-gate deployment demonstrates that Lake and Native
+  workloads on physically separate TiDB instances do not share execution
+  resources, and Native regression behavior remains unchanged while Lake scans
+  run.
 - **SC-006**: Distributed External Scan demonstrates a documented scale curve
   across one and multiple workers, with split ownership, cancellation, worker
   failure, and retry behavior verified by automated tests.
@@ -373,6 +393,8 @@ Catalog/object-storage release journey.
   separate specifications.
 - Existing C1-C7 Catalog-native work is a baseline to be re-verified, not
   regenerated as new implementation work.
+- Lake and Native workloads are deployed on physically separate TiDB instances
+  for V1 isolation; shared resource scheduling within one instance is deferred.
 - Numeric throughput, latency, cost, and concurrency targets are established in
   each phase's plan from measured baseline data rather than guessed here.
 - Native TiDB behavior remains the compatibility baseline while Lake Capability
