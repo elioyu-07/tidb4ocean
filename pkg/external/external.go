@@ -555,7 +555,11 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 		if err != nil {
 			return nil, negotiated, err
 		}
-		reader := newParallelBatchReader(snapshot, splits, factory, 2, externalscan.DefaultRuntime().NewQueryBudget())
+		budget, ok := externalscan.BudgetFromContext(ctx)
+		if !ok {
+			budget = externalscan.DefaultRuntime().NewQueryBudget()
+		}
+		reader := newParallelBatchReader(snapshot, splits, factory, 2, budget)
 		reader.diagnostic.SetPushdownDiagnostic(pushdownDiagnosticFromNegotiated(request, negotiated))
 		return reader, negotiated, nil
 	}

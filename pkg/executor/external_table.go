@@ -200,6 +200,7 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			Filter:          e.pushdownFilter,
 			SnapshotContext: &pinnedSnapshot,
 		}
+		ctx = externalscan.WithBudget(ctx, queryBudget)
 		var negotiated external.NegotiatedPushdown
 		reader, negotiated, err = external.NewReaderWithPushdown(ctx, e.tableInfo, *e.objectContext, request)
 		if err == nil {
