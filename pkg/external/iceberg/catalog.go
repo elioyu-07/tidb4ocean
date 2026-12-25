@@ -304,9 +304,13 @@ type Provider struct {
 	// supplied by the planner. Missing/stale metadata retains the file.
 	PartitionPredicates []PartitionPredicate
 	CatalogUUID         string
-	Store               externalparquet.ObjectStore
-	Decoder             externalparquet.Decoder
-	Retries             int
+	// PinnedSchemaFingerprint is set only for statement-scoped parallel plans
+	// built from ExternalObjectContext, where the Catalog schema body is not
+	// reloaded at execution time.
+	PinnedSchemaFingerprint string
+	Store                   externalparquet.ObjectStore
+	Decoder                 externalparquet.Decoder
+	Retries                 int
 }
 
 // ResolveContextInput loads one authoritative table metadata record and
@@ -609,7 +613,9 @@ func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.
 	}
 	metadata := TableMetadata{MetadataLocation: objectContext.MetadataLocation, CurrentSnapshot: objectContext.SnapshotID,
 		ManifestLists: map[int64]string{objectContext.SnapshotID: objectContext.ManifestList}}
-	tasks, _, _, err := p.planTasks(ctx, metadata)
+	planningProvider := *p
+	planningProvider.PinnedSchemaFingerprint = objectContext.SchemaFingerprint
+	tasks, _, _, err := planningProvider.planTasks(ctx, metadata)
 	if err != nil {
 		return externalscan.PinnedSnapshotContext{}, nil, nil, err
 	}
@@ -767,9 +773,13 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 		if len(identity.Namespace) == 0 || identity.Namespace[0] == "" {
 			identity.Namespace = []string{"default"}
 		}
-		schemaHash, hashErr := schemaFingerprint(metadata)
-		if hashErr != nil {
-			return nil, 0, "", hashErr
+		schemaHash := p.PinnedSchemaFingerprint
+		if schemaHash == "" {
+			var hashErr error
+			schemaHash, hashErr = schemaFingerprint(metadata)
+			if hashErr != nil {
+				return nil, 0, "", hashErr
+			}
 		}
 		optimized, _, pruneErr := EvaluateTaskPruning(tasks, p.PartitionPredicates, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
 		if pruneErr != nil {

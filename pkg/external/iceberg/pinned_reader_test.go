@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/stretchr/testify/require"
 )
 
@@ -126,4 +127,28 @@ func TestParsePartitionPredicatesFromNegotiatedFilter(t *testing.T) {
 	require.Equal(t, PartitionPredicate{Column: "region", Operation: "equal", Value: "us"}, predicates[0])
 	require.Equal(t, PartitionPredicate{Column: "id", Operation: "greater_equal", Value: int64(100)}, predicates[1])
 	require.Equal(t, PartitionPredicate{Column: "deleted_at", Operation: "is_null", Value: nil}, predicates[2])
+}
+
+type predicateManifestLoader struct{}
+
+func (predicateManifestLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
+	return []ScanTask{
+		{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"us.parquet"}, PartitionValues: map[string]any{"region": "us"}},
+		{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"eu.parquet"}, PartitionValues: map[string]any{"region": "eu"}},
+	}, nil
+}
+
+func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
+	provider := &Provider{Namespace: "analytics", Table: "orders", Manifests: predicateManifestLoader{}}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
+		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	_, splits, _, err := provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedFilter: "region = 'us'"})
+	require.NoError(t, err)
+	require.Len(t, splits, 1)
+	require.Equal(t, "us.parquet", splits[0].Range.(externalscan.FileRange).Path)
 }
