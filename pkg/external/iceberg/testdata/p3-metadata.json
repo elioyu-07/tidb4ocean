@@ -1,0 +1,10 @@
+{
+  "snapshot_id": "42",
+  "schema_fingerprint": "p3-fixture-schema",
+  "files": [
+    {"path": "region=us/orders-0.parquet", "partition": {"region": "us"}, "lower_bounds": {"id": 1}, "upper_bounds": {"id": 99}},
+    {"path": "region=eu/orders-1.parquet", "partition": {"region": "eu"}, "lower_bounds": {"id": 100}, "upper_bounds": {"id": 199}},
+    {"path": "region=unknown/orders-2.parquet", "lower_bounds": {}, "upper_bounds": {}}
+  ],
+  "predicates": ["region = 'us'", "id >= 100", "id IS NULL", "unsupported_function(id)"]
+}

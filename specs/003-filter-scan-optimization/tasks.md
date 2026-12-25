@@ -21,9 +21,9 @@ testable after foundational contracts are complete.
 **Purpose**: Establish deterministic fixtures, ownership, and commands without
 changing production behavior.
 
-- [ ] T001 [P] Add the P3 feature directory ownership, canonical limits, test commands, and real-gate placeholders to `specs/003-filter-scan-optimization/quickstart.md` per plan and FR-013.
-- [ ] T002 [P] Add deterministic Iceberg/Parquet fixtures containing partition values, file statistics, row-group statistics, NULLs, unsupported expressions, and metadata-failure cases under `pkg/external/iceberg/testdata/` and `pkg/external/parquet/testdata/`.
-- [ ] T003 [P] Add issue/PR traceability notes linking P3 artifacts to the North Star/#21 roadmap and the future P4 distributed scan boundary.
+- [x] T001 [P] Add the P3 feature directory ownership, canonical limits, test commands, and real-gate placeholders to `specs/003-filter-scan-optimization/quickstart.md` per plan and FR-013.
+- [x] T002 [P] Add deterministic Iceberg/Parquet fixtures containing partition values, file statistics, row-group statistics, NULLs, unsupported expressions, and metadata-failure cases under `pkg/external/iceberg/testdata/` and `pkg/external/parquet/testdata/`.
+- [x] T003 [P] Add issue/PR traceability notes linking P3 artifacts to the North Star/#21 roadmap and the future P4 distributed scan boundary.
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 

@@ -1,0 +1,9 @@
+{
+  "file": "orders.parquet",
+  "row_groups": [
+    {"id": 0, "rows": 10, "columns": {"id": {"min": 1, "max": 9, "null_count": 0, "dictionary": [1, 9]}}},
+    {"id": 1, "rows": 10, "columns": {"id": {"min": 100, "max": 109, "null_count": 2, "pages": [{"min": 100, "max": 104}, {"min": 105, "max": 109}]}}},
+    {"id": 2, "rows": 10, "columns": {"id": {"metadata": "missing"}}}
+  ],
+  "optional_indexes": ["dictionary", "bloom", "page_index"]
+}

@@ -18,6 +18,11 @@ NULL/three-valued logic, unsupported functions/casts/collations, partition and
 row-group pruning, empty pruning, stale metadata, cancellation, early close,
 resource cleanup, diagnostics truthfulness, and Native-disabled compatibility.
 
+Canonical bounded-scan defaults for local runs are: **4 readers**, **8 queued
+batches**, **256 MiB bytes in flight**, and **8 concurrent remote requests**.
+Tests may lower these limits through the existing session/runtime budget seam;
+they must not raise limits to hide permit or cancellation failures.
+
 ## 2. Race and focused scan checks
 
 ```bash
