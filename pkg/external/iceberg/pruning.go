@@ -100,3 +100,62 @@ func PruneTasks(tasks []ScanTask, keep func(ScanTask) bool) []ScanTask {
 	}
 	return pruned
 }
+
+// PruneOutcome is the connector-neutral result of evaluating one metadata
+// proof. Uncertain metadata retains the unit and never silently excludes it.
+type PruneOutcome int
+
+const (
+	PruneSelected PruneOutcome = iota
+	PruneExcluded
+	PruneUncertain
+)
+
+// EvaluatePruning applies a proof callback to each data file and emits a
+// redacted decision for every unit. It is intentionally independent of SQL
+// expression parsing so providers can add validated partition/statistics
+// adapters without changing TiDB Core.
+func EvaluatePruning(tasks []ScanTask, decide func(ScanTask) (PruneOutcome, MetadataSource, string), identity externalscan.SourceIdentity, snapshotID, schemaFingerprint, predicateFingerprint string) ([]ScanTask, []PruningDecision, error) {
+	if decide == nil {
+		return append([]ScanTask(nil), tasks...), nil, nil
+	}
+	selectedTasks := make([]ScanTask, 0, len(tasks))
+	decisions := make([]PruningDecision, 0)
+	for _, task := range tasks {
+		selectedFiles := make([]string, 0, len(task.DataFiles))
+		for _, file := range task.DataFiles {
+			unit := task
+			unit.DataFiles = []string{file}
+			outcome, source, reason := decide(unit)
+			decision := DecisionSelected
+			switch outcome {
+			case PruneExcluded:
+				decision = DecisionPruned
+			case PruneUncertain:
+				decision = DecisionRetainedUncertain
+			}
+			pruning := PruningDecision{
+				UnitID:               file,
+				Decision:             decision,
+				MetadataSource:       source,
+				PredicateFingerprint: predicateFingerprint,
+				Reason:               reason,
+				SourceIdentity:       identity,
+				SnapshotID:           snapshotID,
+				SchemaFingerprint:    schemaFingerprint,
+			}
+			if err := pruning.Validate(); err != nil {
+				return nil, nil, err
+			}
+			decisions = append(decisions, pruning)
+			if outcome != PruneExcluded {
+				selectedFiles = append(selectedFiles, file)
+			}
+		}
+		if len(selectedFiles) > 0 {
+			task.DataFiles = selectedFiles
+			selectedTasks = append(selectedTasks, task)
+		}
+	}
+	return selectedTasks, decisions, nil
+}

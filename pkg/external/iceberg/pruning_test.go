@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPruningDecisionValidationRequiresPinnedMetadataProof(t *testing.T) {
@@ -24,4 +25,32 @@ func TestPruningDecisionValidationRequiresPinnedMetadataProof(t *testing.T) {
 	if err := decision.Validate(); err == nil {
 		t.Fatal("missing schema binding must be rejected")
 	}
+}
+
+func TestEvaluatePruningEmitsSelectedPrunedUncertainAndEmpty(t *testing.T) {
+	identity := externalscan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"analytics"}, Table: "orders"}
+	tasks := []ScanTask{{SnapshotID: "42", Manifest: "manifest-a", DataFiles: []string{"selected.parquet", "pruned.parquet", "uncertain.parquet"}}}
+	selected, decisions, err := EvaluatePruning(tasks, func(task ScanTask) (PruneOutcome, MetadataSource, string) {
+		switch task.DataFiles[0] {
+		case "pruned.parquet":
+			return PruneExcluded, MetadataMinMax, "max(id) below predicate lower bound"
+		case "uncertain.parquet":
+			return PruneUncertain, MetadataMinMax, "statistics incomplete; retain"
+		default:
+			return PruneSelected, MetadataPartition, "partition may match"
+		}
+	}, identity, "42", "schema-1", "sha256:predicate")
+	require.NoError(t, err)
+	require.Len(t, selected, 1)
+	require.Equal(t, []string{"selected.parquet", "uncertain.parquet"}, selected[0].DataFiles)
+	require.Len(t, decisions, 3)
+	require.Equal(t, DecisionPruned, decisions[1].Decision)
+	require.Equal(t, DecisionRetainedUncertain, decisions[2].Decision)
+
+	empty, emptyDecisions, err := EvaluatePruning(tasks, func(ScanTask) (PruneOutcome, MetadataSource, string) {
+		return PruneExcluded, MetadataPartition, "partition mismatch"
+	}, identity, "42", "schema-1", "sha256:predicate")
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	require.Len(t, emptyDecisions, 3)
 }

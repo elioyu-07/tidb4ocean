@@ -77,7 +77,7 @@ changing production behavior.
 
 ### Tests for User Story 2 (write first; must fail before implementation)
 
-- [ ] T020 [P] [US2] Add Iceberg partition-transform/file-statistics pruning tests in `pkg/external/iceberg/pruning_test.go` covering selected, pruned, retained-uncertain, and empty decisions per `data-model.md: PruningDecision.*` and FR-005–FR-008.
+- [x] T020 [P] [US2] Add Iceberg partition-transform/file-statistics pruning tests in `pkg/external/iceberg/pruning_test.go` covering selected, pruned, retained-uncertain, and empty decisions per `data-model.md: PruningDecision.*` and FR-005–FR-008.
 - [ ] T021 [P] [US2] Add Parquet row-group min/max, dictionary, Bloom, and page-index tests in `pkg/external/parquet/reader_test.go` proving uncertainty retains units and never drops rows (FR-006–FR-008; US2/AC1–AC3).
 - [ ] T022 [P] [US2] Add stale schema/Snapshot/metadata corruption tests in `pkg/external/iceberg/catalog_test.go` and `pkg/external/parquet/reader_test.go` for safe fallback versus classified fail-closed errors (FR-005/FR-008; US2/AC3).
 - [ ] T023 [P] [US2] Add cancellation/early-close/empty-pruning resource tests in `pkg/external/scan/controller_test.go` proving no pruned unit opens and all permits release (FR-007/FR-010; US2/AC4).
