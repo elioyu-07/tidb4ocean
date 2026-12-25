@@ -144,7 +144,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 ### Implementation and release gate
 
-- [ ] T047 [US5] Wire request/cache/pruning/columnar phase metrics into the acceptance evidence producer in `pkg/external/external.go`, `pkg/external/parquet/reader.go`, and `pkg/external/parquet/arrow_decoder.go` (FR-017).
+- [x] T047 [US5] Wire request/cache/pruning/columnar phase metrics into the acceptance evidence producer in `pkg/external/external.go`, `pkg/external/parquet/reader.go`, and `pkg/external/parquet/arrow_decoder.go` (FR-017).
 - [ ] T048 [US5] Run focused, race, Bazel/CI, and Native regression suites; record exact commands/results in `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` (FR-019; SC-006–SC-007).
 - [ ] T049 [US5] Run the real Catalog/S3 matrix from `quickstart.md`, compare baseline/optimized P50/P95, requests, bytes, cache/pruning metrics, and result equivalence, and attach the evidence to the Issue/PR (FR-017–FR-019; SC-005–SC-007).
 - [x] T050 [US5] Run `$speckit-analyze`, resolve every finding in the owning artifact, and update task/checklist traceability before converge (SC-008).
