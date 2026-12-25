@@ -337,6 +337,30 @@ func TestParallelControllerEnforcesBatchBytesBudget(t *testing.T) {
 	}
 }
 
+func TestParallelControllerRecordsBackpressureWhenReaderBudgetIsContended(t *testing.T) {
+	splits := []ScanSplit{testSplit("wait-a"), testSplit("wait-b")}
+	readers := map[string]*fakeSplitReader{
+		splits[0].SplitID: {batches: []ExternalBatch{{SplitID: splits[0].SplitID, SnapshotID: splits[0].SnapshotID, Rows: []string{"a"}}}, delay: 20 * time.Millisecond},
+		splits[1].SplitID: {batches: []ExternalBatch{{SplitID: splits[1].SplitID, SnapshotID: splits[1].SnapshotID, Rows: []string{"b"}}}, delay: 20 * time.Millisecond},
+	}
+	cfg := testControllerConfig(splits, fakeFactory{readers: readers}, &collectingConsumer{})
+	cfg.Budget = NewBudgetPair(
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1},
+		Limits{Readers: 1, QueuedBatches: 1, Bytes: 1 << 20, RemoteRequests: 1},
+	)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Diagnostic.Snapshot().BackpressureEvents; got == 0 {
+		t.Fatal("expected a backpressure event while reader budget was contended")
+	}
+}
+
 type postDeliveryFailureFactory struct {
 	split   ScanSplit
 	created int

@@ -205,6 +205,9 @@ func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err
 
 func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSplit, attempt *SplitAttempt) (err error) {
 	ctx = WithBudget(ctx, p.config.Budget)
+	if p.config.Diagnostic != nil {
+		ctx = WithBudgetWaitObserver(ctx, p.config.Diagnostic)
+	}
 	releaseReader, err := p.config.Budget.Acquire(ctx, ResourceReaders, 1)
 	if err != nil {
 		return err

@@ -127,6 +127,9 @@ func (r *DiagnosticRecorder) AddQueued(delta int64) {
 	}
 	r.mu.Unlock()
 }
+func (r *DiagnosticRecorder) RecordBudgetWait(ResourceKind) {
+	r.AddBackpressure()
+}
 func (r *DiagnosticRecorder) AddRetry()        { r.mu.Lock(); r.d.Retries++; r.mu.Unlock() }
 func (r *DiagnosticRecorder) AddBackpressure() { r.mu.Lock(); r.d.BackpressureEvents++; r.mu.Unlock() }
 func (r *DiagnosticRecorder) AddResourceLimit() {
