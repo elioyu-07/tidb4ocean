@@ -509,7 +509,16 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 		CurrentSnapshot:  objectContext.SnapshotID,
 		ManifestLists:    map[int64]string{objectContext.SnapshotID: objectContext.ManifestList},
 	}
-	return p.newReader(ctx, metadata)
+	batchReader, err := p.newReader(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if nativeReader, ok := batchReader.(*reader); ok {
+		nativeReader.sourceIdentity = externalscan.SourceIdentity{CatalogUUID: objectContext.Identity.CatalogUUID,
+			Namespace: append([]string(nil), objectContext.Identity.Namespace...), Table: objectContext.Identity.Table}
+		nativeReader.schemaFingerprint = objectContext.SchemaFingerprint
+	}
+	return batchReader, nil
 }
 
 // Capabilities declares only projection as source-safe for the current
@@ -656,16 +665,25 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 	if err != nil {
 		return nil, err
 	}
+	identity := externalscan.SourceIdentity{CatalogUUID: p.CatalogUUID, Namespace: strings.Split(p.Namespace, "."), Table: p.Table}
+	if identity.CatalogUUID == "" {
+		identity.CatalogUUID = "iceberg"
+	}
+	if len(identity.Namespace) == 0 || identity.Namespace[0] == "" {
+		identity.Namespace = []string{"default"}
+	}
+	schemaHash, _ := schemaFingerprint(metadata)
 	result := &reader{
 		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
-		pushedDown: pushedDown, residual: "sql-filter",
+		pushedDown: pushedDown, residual: "sql-filter", sourceIdentity: identity, schemaFingerprint: schemaHash,
 	}
 	if p.Store != nil && p.Decoder != nil {
 		files := make([]string, 0, selectedFileCount(tasks))
 		for _, task := range tasks {
 			files = append(files, task.DataFiles...)
 		}
-		result.delegate = externalparquet.NewReader(p.Store, files, nil, p.Decoder, p.Retries)
+		options := externalparquet.PushdownOptions{}
+		result.delegate = externalparquet.NewReaderWithPushdown(p.Store, files, options, p.Decoder, p.Retries)
 	}
 	return result, nil
 }
@@ -770,13 +788,15 @@ func (l JSONManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 }
 
 type reader struct {
-	tasks       []ScanTask
-	snapshotID  int64
-	prunedFiles int64
-	pushedDown  string
-	residual    string
-	delegate    external.BatchReader
-	opened      bool
+	tasks             []ScanTask
+	snapshotID        int64
+	prunedFiles       int64
+	pushedDown        string
+	residual          string
+	sourceIdentity    externalscan.SourceIdentity
+	schemaFingerprint string
+	delegate          external.BatchReader
+	opened            bool
 }
 
 func (r *reader) Open(ctx context.Context) error {
@@ -832,6 +852,38 @@ func (r *reader) ScanMetrics() external.ScanMetrics {
 		metrics = delegateMetrics
 	}
 	return metrics
+}
+
+// ScanDiagnostic publishes the same redacted facts as the bounded parallel
+// controller for the connector-native reader path. It is intentionally
+// derived from ScanMetrics and never includes object paths or credentials.
+func (r *reader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	metrics := r.ScanMetrics()
+	accepted := []string(nil)
+	if metrics.PushedDown != "" {
+		accepted = []string{metrics.PushedDown}
+	}
+	fallbacks := make(map[string]int64, len(metrics.Fallbacks))
+	for key, value := range metrics.Fallbacks {
+		fallbacks[key] = value
+	}
+	return externalscan.ScanDiagnostic{
+		SourceIdentity: r.sourceIdentity,
+		SnapshotID:     strconv.FormatInt(r.snapshotID, 10),
+		Pushdown: externalscan.PushdownDiagnostic{
+			AcceptedOperations:     accepted,
+			ResidualFilter:         metrics.Residual,
+			SelectedUnits:          metrics.SelectedFiles + metrics.SelectedRowGroups,
+			PrunedUnits:            metrics.PrunedFiles + metrics.PrunedRowGroups,
+			RetainedUncertainUnits: metrics.RetainedUncertainRowGroups,
+			Rows:                   metrics.Rows, Bytes: metrics.Bytes, Fallbacks: fallbacks,
+		},
+		SelectedFiles: metrics.SelectedFiles, PrunedFiles: metrics.PrunedFiles,
+		ReadFiles: metrics.ReadFiles, SelectedRowGroups: metrics.SelectedRowGroups,
+		PrunedRowGroups:            metrics.PrunedRowGroups,
+		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+		Rows:                       metrics.Rows, Bytes: metrics.Bytes, FinalState: externalscan.StateSucceeded,
+	}
 }
 
 func mapType(icebergType string) (*types.FieldType, error) {
