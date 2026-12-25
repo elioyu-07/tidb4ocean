@@ -10,46 +10,46 @@
 
 ## Requirement Completeness
 
-- [ ] CHK001 Are the V1 product boundaries (read-only Iceberg + Parquet, Catalog-native, one physical Lake instance) explicitly distinguished from P3/P4 MPP scope? [Completeness, Spec §Out of Scope]
-- [ ] CHK002 Are all required ScanSplit identity fields, typed ranges and mismatch behavior defined without leaking credentials? [Completeness, Spec §FR-003]
-- [ ] CHK003 Are query-level and Lake-instance-level resource limits both specified, including which dimensions are bounded? [Completeness, Spec §FR-004]
-- [ ] CHK004 Are pushdown, residual filtering and correctness behavior specified when pushdown is unsupported or partial? [Completeness, Spec §FR-005]
-- [ ] CHK005 Are cancellation, timeout, reader cleanup and remote-request cleanup requirements covered for planning, opening, reading, backpressure and delivery? [Completeness, Spec §FR-006]
-- [ ] CHK006 Are EXPLAIN/runtime diagnostic facts and redaction requirements complete for both success and failure states? [Completeness, Spec §FR-010]
+- [x] CHK001 Are the V1 product boundaries (read-only Iceberg + Parquet, Catalog-native, one physical Lake instance) explicitly distinguished from P3/P4 MPP scope? [Completeness, Spec §Out of Scope]
+- [x] CHK002 Are all required ScanSplit identity fields, typed ranges and mismatch behavior defined without leaking credentials? [Completeness, Spec §FR-003]
+- [x] CHK003 Are query-level and Lake-instance-level resource limits both specified, including which dimensions are bounded? [Completeness, Spec §FR-004]
+- [x] CHK004 Are pushdown, residual filtering and correctness behavior specified when pushdown is unsupported or partial? [Completeness, Spec §FR-005]
+- [x] CHK005 Are cancellation, timeout, reader cleanup and remote-request cleanup requirements covered for planning, opening, reading, backpressure and delivery? [Completeness, Spec §FR-006]
+- [x] CHK006 Are EXPLAIN/runtime diagnostic facts and redaction requirements complete for both success and failure states? [Completeness, Spec §FR-010]
 
 ## Requirement Clarity
 
-- [ ] CHK007 Is “bounded concurrency” defined with explicit resource dimensions and a clear query-versus-instance admission rule? [Clarity, Spec §FR-001/FR-004]
-- [ ] CHK008 Is the default unordered delivery rule unambiguous, including the role of an upper `ORDER BY` operator? [Clarity, Spec §FR-014]
-- [ ] CHK009 Is the retry boundary unambiguous about first-batch delivery, transient classification and post-delivery failure? [Clarity, Spec §FR-007]
-- [ ] CHK010 Is “at-most-once result emission” defined in terms of split ownership and batch delivery rather than implementation-specific data structures? [Clarity, Spec §FR-007/FR-011]
-- [ ] CHK011 Are Snapshot, schema, source identity and authorization mismatch checks required before any data is emitted? [Clarity, Spec §FR-003/FR-008]
+- [x] CHK007 Is “bounded concurrency” defined with explicit resource dimensions and a clear query-versus-instance admission rule? [Clarity, Spec §FR-001/FR-004]
+- [x] CHK008 Is the default unordered delivery rule unambiguous, including the role of an upper `ORDER BY` operator? [Clarity, Spec §FR-014]
+- [x] CHK009 Is the retry boundary unambiguous about first-batch delivery, transient classification and post-delivery failure? [Clarity, Spec §FR-007]
+- [x] CHK010 Is “at-most-once result emission” defined in terms of split ownership and batch delivery rather than implementation-specific data structures? [Clarity, Spec §FR-007/FR-011]
+- [x] CHK011 Are Snapshot, schema, source identity and authorization mismatch checks required before any data is emitted? [Clarity, Spec §FR-003/FR-008]
 
 ## Consistency and Traceability
 
-- [ ] CHK012 Do the Snapshot pinning requirements agree across user scenarios, split contract, assumptions and out-of-scope time-travel behavior? [Consistency, Spec §US2/FR-002]
-- [ ] CHK013 Do unordered delivery, `ORDER BY`, retries and result ownership avoid contradictory ordering or duplication guarantees? [Consistency, Spec §FR-007/FR-014]
-- [ ] CHK014 Does every P1 user story have at least one independent test and acceptance scenario covering its stated priority? [Traceability, Spec §US1–US5]
-- [ ] CHK015 Can each functional requirement trace to a contract, acceptance scenario and planned implementation touch-point before tasks are generated? [Traceability, Plan §Planned Modules]
+- [x] CHK012 Do the Snapshot pinning requirements agree across user scenarios, split contract, assumptions and out-of-scope time-travel behavior? [Consistency, Spec §US2/FR-002]
+- [x] CHK013 Do unordered delivery, `ORDER BY`, retries and result ownership avoid contradictory ordering or duplication guarantees? [Consistency, Spec §FR-007/FR-014]
+- [x] CHK014 Does every P1 user story have at least one independent test and acceptance scenario covering its stated priority? [Traceability, Spec §US1–US5]
+- [x] CHK015 Can each functional requirement trace to a contract, acceptance scenario and planned implementation touch-point before tasks are generated? [Traceability, Plan §Planned Modules]
 
 ## Acceptance Criteria Quality
 
-- [ ] CHK016 Are throughput/latency gains and resource ceilings measurable on a named deterministic benchmark rather than only described qualitatively? [Measurability, Spec §SC-002]
-- [ ] CHK017 Are no-silent-partial-result and cleanup outcomes objectively observable after mismatch, cancellation, retry exhaustion and post-delivery failure? [Measurability, Spec §SC-003]
-- [ ] CHK018 Is the one-split case explicitly prevented from claiming parallel work in diagnostics? [Clarity, Spec §US5/SC-004]
+- [x] CHK016 Are throughput/latency gains and resource ceilings measurable on a named deterministic benchmark rather than only described qualitatively? [Measurability, Spec §SC-002]
+- [x] CHK017 Are no-silent-partial-result and cleanup outcomes objectively observable after mismatch, cancellation, retry exhaustion and post-delivery failure? [Measurability, Spec §SC-003]
+- [x] CHK018 Is the one-split case explicitly prevented from claiming parallel work in diagnostics? [Clarity, Spec §US5/SC-004]
 
 ## Scenario and Edge-Case Coverage
 
-- [ ] CHK019 Are zero eligible units, one large/slow unit, concurrent query contention and different split completion orders addressed as requirement scenarios? [Coverage, Spec §Edge Cases]
-- [ ] CHK020 Are credential failure, Catalog/schema/Snapshot mismatch, object-store throttle and memory-limit exhaustion all assigned a classified fail-closed outcome? [Coverage, Spec §US4/FR-008]
-- [ ] CHK021 Is disabled Lake Capability behavior intentionally specified as unchanged for Native plans, results and resources? [Compatibility, Spec §US1/FR-012]
-- [ ] CHK022 Are real Catalog/object-storage acceptance requirements distinguished from deterministic mock/fixture feedback? [Coverage, Spec §Assumptions/SC-005]
+- [x] CHK019 Are zero eligible units, one large/slow unit, concurrent query contention and different split completion orders addressed as requirement scenarios? [Coverage, Spec §Edge Cases]
+- [x] CHK020 Are credential failure, Catalog/schema/Snapshot mismatch, object-store throttle and memory-limit exhaustion all assigned a classified fail-closed outcome? [Coverage, Spec §US4/FR-008]
+- [x] CHK021 Is disabled Lake Capability behavior intentionally specified as unchanged for Native plans, results and resources? [Compatibility, Spec §US1/FR-012]
+- [x] CHK022 Are real Catalog/object-storage acceptance requirements distinguished from deterministic mock/fixture feedback? [Coverage, Spec §Assumptions/SC-005]
 
 ## Dependencies, Assumptions and Future Evolution
 
-- [ ] CHK023 Are existing Catalog pinning, Parquet decoding, projection/predicate seams and executor context hand-offs identified as dependencies with ownership? [Dependency, Plan §Technical Context]
-- [ ] CHK024 Does the range-shaped versioned contract state exactly which future row-group/byte and distributed features may reuse it without silently expanding V1? [Future Compatibility, Spec §FR-011]
-- [ ] CHK025 Are exact performance thresholds intentionally deferred to measured benchmark evidence and assigned to the plan/Issue rather than left ambiguous? [Assumption, Spec §Assumptions/SC-002]
+- [x] CHK023 Are existing Catalog pinning, Parquet decoding, projection/predicate seams and executor context hand-offs identified as dependencies with ownership? [Dependency, Plan §Technical Context]
+- [x] CHK024 Does the range-shaped versioned contract state exactly which future row-group/byte and distributed features may reuse it without silently expanding V1? [Future Compatibility, Spec §FR-011]
+- [x] CHK025 Are exact performance thresholds intentionally deferred to measured benchmark evidence and assigned to the plan/Issue rather than left ambiguous? [Assumption, Spec §Assumptions/SC-002]
 
 ## Notes
 
