@@ -60,7 +60,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T016 [US1] Implement bounded asynchronous prefetch with in-flight de-duplication and `Close` cancellation in `pkg/external/parquet/page_manager.go` (FR-003; contracts/page-manager.md).
 - [x] T017 [US1] Integrate the manager into `remoteReaderAtSeeker` and `ArrowDecoder` in `pkg/external/parquet/arrow_decoder.go` behind explicit read options, preserving retry and remote budget ownership.
 - [x] T018 [US1] Record request/byte/prefetch phase facts through `pkg/external/external.go` without exposing object credentials or signed URLs (FR-002; FR-019).
-- [ ] T019 [US1] Run US1 focused and race tests and record deterministic baseline/optimized request/byte/latency evidence in `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` (SC-001).
+- [x] T019 [US1] Run US1 focused and race tests and record deterministic baseline/optimized request/byte/latency evidence in `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` (SC-001).
 
 **Checkpoint**: US1 is independently demonstrable with exact-read correctness and measurable request reduction.
 

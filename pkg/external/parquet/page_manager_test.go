@@ -135,6 +135,37 @@ func TestPageManagerDiscardsTruncatedCacheEntry(t *testing.T) {
 	require.Equal(t, 1, store.requestCount())
 }
 
+func TestPageManagerOptimizedMetricsReduceRepeatedRangeRequests(t *testing.T) {
+	data := make([]byte, 16)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	directStore := &countingPageStore{data: data}
+	direct, err := NewPageManager(context.Background(), directStore, "object", int64(len(data)), 0, ReadOptions{})
+	require.NoError(t, err)
+	buffer := make([]byte, 4)
+	_, err = direct.ReadAt(context.Background(), buffer, 0)
+	require.NoError(t, err)
+	_, err = direct.ReadAt(context.Background(), buffer, 1)
+	require.NoError(t, err)
+	direct.Close()
+
+	optimizedStore := &countingPageStore{data: data, version: "v1"}
+	optimized, err := NewPageManager(context.Background(), optimizedStore, "object", int64(len(data)), 0, ReadOptions{
+		Enabled: true, PageSize: 8, MaxCoalesceBytes: 8, Cache: NewPageCache(4, 32), VersionProvider: optimizedStore,
+	})
+	require.NoError(t, err)
+	_, err = optimized.ReadAt(context.Background(), buffer, 0)
+	require.NoError(t, err)
+	_, err = optimized.ReadAt(context.Background(), buffer, 1)
+	require.NoError(t, err)
+	metrics := optimized.Metrics()
+	optimized.Close()
+	require.Equal(t, 2, directStore.requestCount())
+	require.Equal(t, int64(1), metrics.RemoteRequests)
+	require.GreaterOrEqual(t, metrics.CacheHits, int64(1))
+}
+
 func TestPageManagerPrefetchIsBoundedAndStopsOnClose(t *testing.T) {
 	store := &countingPageStore{data: make([]byte, 64)}
 	for i := range store.data {
