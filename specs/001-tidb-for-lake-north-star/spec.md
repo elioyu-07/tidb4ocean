@@ -19,6 +19,9 @@ Iceberg queries to distributed lake execution.
 - Q: V1 的用户入口，是否以 External Catalog + SET CATALOG +
   catalog.namespace.table 作为唯一主路径？ → A: 旧 per-table DDL 移除，V1
   只保留 Catalog-native 主路径。
+- Q: V1 是否明确限定为只读 Iceberg 表、Parquet 文件和 Catalog 查询？ → A:
+  是。V1 只读 Iceberg + Parquet + Catalog-native 查询；写入、删除文件、time
+  travel 和跨存储事务分别作为后续 feature spec。
 
 **Version boundary**: The first release includes Catalog-native External Table
 semantics, read-only Hybrid Query, and bounded parallel External Scan within one
@@ -27,7 +30,9 @@ Join/Aggregation are later releases; their contracts must remain compatible with
 the first release but are not first-release acceptance gates. The only V1
 registration and resolution path is External Catalog plus Catalog-qualified
 names; per-table external-table DDL is removed rather than retained as a
-compatibility entry.
+compatibility entry. V1 is read-only Iceberg + Parquet + Catalog-native query;
+writes, delete files, time travel, and cross-storage transactions are later
+feature specifications.
 
 ## User Scenarios & Testing
 
@@ -358,8 +363,9 @@ Catalog/object-storage release journey.
 
 ## Assumptions
 
-- The first product path is read-only Iceberg through a configured Catalog with
-  Parquet data in object storage.
+- V1 is read-only Iceberg through a configured Catalog with Parquet data in
+  object storage. Writes, delete files, time travel, and cross-storage
+  transactions are separate future features.
 - The first Catalog and object-storage combinations are selected in the bounded
   feature specs; this North Star does not freeze provider-specific configuration.
 - The first phase supports the latest valid Snapshot at statement start. Time
