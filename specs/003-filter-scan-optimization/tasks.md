@@ -57,7 +57,7 @@ changing production behavior.
 
 - [x] T012 [P] [US1] Add capability negotiation tests in `pkg/external/capabilities_test.go` for simple comparisons, `IS NULL`/`IS NOT NULL`, conjunctions, projection, limit hints, unsupported functions/casts/collations/disjunctions, and complete `NegotiatedPushdown.residual_filter` (FR-001–FR-004; US1/AC1–AC2).
 - [x] T013 [P] [US1] Add executor residual-correctness tests in `pkg/executor/external_table_test.go` for accepted, partial, and rejected predicates, including NULL and three-valued logic (FR-003/FR-004; US1/AC2).
-- [ ] T014 [P] [US1] Add Native-disabled compatibility tests in `pkg/executor/external_table_test.go` proving Native plans/results/resources are unchanged when Lake Capability is disabled (FR-011; US1/AC4).
+- [x] T014 [P] [US1] Add Native-disabled compatibility tests in `pkg/executor/external_table_test.go` proving Native plans/results/resources are unchanged when Lake Capability is disabled (FR-011; US1/AC4).
 
 ### Implementation for User Story 1
 
