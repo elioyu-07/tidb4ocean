@@ -30,11 +30,12 @@ type BatchConsumer interface {
 
 // ControllerConfig contains immutable inputs for a query-local controller.
 type ControllerConfig struct {
-	Snapshot PinnedSnapshotContext
-	Splits   []ScanSplit
-	Budget   *BudgetPair
-	Factory  SplitReaderFactory
-	Consumer BatchConsumer
+	Snapshot   PinnedSnapshotContext
+	Splits     []ScanSplit
+	Budget     *BudgetPair
+	Factory    SplitReaderFactory
+	Consumer   BatchConsumer
+	MaxRetries int
 }
 
 // ParallelController executes validated file-level splits with bounded local
@@ -50,6 +51,12 @@ func NewParallelController(config ControllerConfig, maxWorkers int) (*ParallelCo
 		return nil, fmt.Errorf("%w: max workers must be positive", ErrInvalidSplit)
 	}
 	controller := &ParallelController{Controller: NewController(nil), config: config, maxWorkers: maxWorkers}
+	if controller.config.MaxRetries < 0 {
+		return nil, fmt.Errorf("%w: max retries must not be negative", ErrInvalidSplit)
+	}
+	if controller.config.MaxRetries == 0 {
+		controller.config.MaxRetries = 2
+	}
 	if len(config.Splits) == 0 {
 		return controller, nil
 	}
@@ -148,6 +155,19 @@ produce:
 }
 
 func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err error) {
+	for attempt := 0; ; attempt++ {
+		delivered := false
+		err = p.runSplitAttempt(ctx, split, &delivered)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil || delivered || !IsRetryableBeforeDelivery(err, delivered) || attempt >= p.config.MaxRetries {
+			return ClassifyError(err)
+		}
+	}
+}
+
+func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSplit, delivered *bool) (err error) {
 	releaseReader, err := p.config.Budget.Acquire(ctx, ResourceReaders, 1)
 	if err != nil {
 		return err
@@ -195,5 +215,6 @@ func (p *ParallelController) runSplit(ctx context.Context, split ScanSplit) (err
 		if consumeErr != nil {
 			return consumeErr
 		}
+		*delivered = true
 	}
 }
