@@ -52,6 +52,15 @@ func TestScanDiagnosticTracksCancellationAndLimits(t *testing.T) {
 	}
 }
 
+func TestScanDiagnosticTracksReadPathMetrics(t *testing.T) {
+	d := NewDiagnosticRecorder(SourceIdentity{}, "101")
+	d.AddReadPathMetrics(3, 4096, 2, 4, 1, 1, 2, 8)
+	redacted := d.Snapshot().Redacted()
+	if redacted["remote_requests"] != int64(3) || redacted["remote_bytes"] != int64(4096) || redacted["cache_hits"] != int64(4) || redacted["metadata_workers"] != int64(2) || redacted["metadata_threshold"] != int64(8) {
+		t.Fatalf("read-path metrics missing: %#v", redacted)
+	}
+}
+
 func TestPushdownDiagnosticRedactsAndTracksTruthfulOperations(t *testing.T) {
 	diagnostic := PushdownDiagnostic{
 		RequestedOperations:    []string{"projection", "filter"},

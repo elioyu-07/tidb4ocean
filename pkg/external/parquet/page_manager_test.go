@@ -119,6 +119,22 @@ func TestPageCacheEvictsByEntryAndByteBounds(t *testing.T) {
 	require.GreaterOrEqual(t, cache.Stats().Evictions, int64(1))
 }
 
+func TestPageManagerDiscardsTruncatedCacheEntry(t *testing.T) {
+	store := &countingPageStore{data: []byte("abcdefgh"), version: "v1"}
+	cache := NewPageCache(4, 32)
+	cache.Put(PageCacheKey{ObjectKey: "object", VersionToken: "v1", Offset: 0, PageSize: 4, Scope: "tenant"}, []byte("bad"))
+	manager, err := NewPageManager(context.Background(), store, "object", int64(len(store.data)), 0, ReadOptions{
+		Enabled: true, PageSize: 4, MaxCoalesceBytes: 4, Cache: cache, VersionProvider: store, Scope: "tenant",
+	})
+	require.NoError(t, err)
+	defer manager.Close()
+	buffer := make([]byte, 4)
+	_, err = manager.ReadAt(context.Background(), buffer, 0)
+	require.NoError(t, err)
+	require.Equal(t, []byte("abcd"), buffer)
+	require.Equal(t, 1, store.requestCount())
+}
+
 func TestPageManagerPrefetchIsBoundedAndStopsOnClose(t *testing.T) {
 	store := &countingPageStore{data: make([]byte, 64)}
 	for i := range store.data {

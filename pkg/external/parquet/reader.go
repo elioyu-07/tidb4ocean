@@ -538,6 +538,7 @@ type PushdownOptions struct {
 	RowGroupPredicates []MetadataPredicate
 	MetadataWorkers    int
 	MetadataThreshold  int
+	PreserveColumnar   bool
 }
 
 type Reader struct {
@@ -555,6 +556,7 @@ type Reader struct {
 	rowGroupPredicates []MetadataPredicate
 	metadataWorkers    int
 	metadataThreshold  int
+	preserveColumnar   bool
 	delivered          int64
 	fileIdx            int
 	mu                 sync.Mutex
@@ -568,7 +570,7 @@ func NewReader(store ObjectStore, files []string, projection []int, decoder Deco
 // operations at the Parquet batch seam. The filter callback is deliberately
 // connector-owned; TiDB residual evaluation remains separate and authoritative.
 func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOptions, decoder Decoder, retries int) *Reader {
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar}
 }
 
 func (r *Reader) Open(ctx context.Context) error {
@@ -625,7 +627,8 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					r.metrics.MetadataWorkers = int64(workers)
 					r.metrics.MetadataThreshold = int64(r.metadataThreshold)
 				}
-				rowGroups, decisions, err = PruneRowGroupsBounded(ctx, groups, r.rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold})
+				budget, _ := externalscan.BudgetFromContext(ctx)
+				rowGroups, decisions, err = PruneRowGroupsBounded(ctx, groups, r.rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold, Budget: budget})
 				external.RecordScanPhase(ctx, external.ScanPhaseRowGroupPrune, time.Since(pruneStarted))
 				if err != nil {
 					return external.ExternalBatch{}, err
@@ -694,9 +697,11 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		// columnar decoder payload. Materialization happens once at this seam;
 		// direct columnar consumers can consume the decoder result before it
 		// reaches this reader.
-		for index := range batches {
-			if _, materializeErr := batches[index].MaterializeRows(); materializeErr != nil {
-				return external.ExternalBatch{}, materializeErr
+		if !r.preserveColumnar || r.filter != nil || r.limit > 0 {
+			for index := range batches {
+				if _, materializeErr := batches[index].MaterializeRows(); materializeErr != nil {
+					return external.ExternalBatch{}, materializeErr
+				}
 			}
 		}
 		// A plain scan has no row-level work to do in this reader.  Return the
@@ -710,7 +715,11 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 			r.idx = 0
 			r.metrics.ReadFiles++
 			for _, batch := range batches {
-				r.metrics.Rows += int64(len(batch.Rows))
+				rows := int64(len(batch.Rows))
+				if batch.Columnar != nil {
+					rows = int64(batch.Columnar.RowCount)
+				}
+				r.metrics.Rows += rows
 				if batch.Bytes > 0 {
 					r.metrics.Bytes += batch.Bytes
 					continue

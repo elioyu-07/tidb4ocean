@@ -105,6 +105,24 @@ func (c *PageCache) Put(key PageCacheKey, data []byte) {
 	c.evictLocked()
 }
 
+// Delete removes one entry, typically after a caller detects corruption or a
+// version-specific invalidation condition.
+func (c *PageCache) Delete(key PageCacheKey) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	element, ok := c.entries[key]
+	if !ok {
+		return
+	}
+	entry := element.Value.(*pageCacheEntry)
+	delete(c.entries, key)
+	c.bytes -= int64(len(entry.data))
+	c.lru.Remove(element)
+}
+
 func (c *PageCache) evictLocked() {
 	for (c.maxEntries > 0 && len(c.entries) > c.maxEntries) || (c.maxBytes > 0 && c.bytes > c.maxBytes) {
 		element := c.lru.Back()

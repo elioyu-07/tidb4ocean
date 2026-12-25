@@ -218,9 +218,12 @@ func (m *PageManager) readCoalesced(ctx context.Context, start, end int64) ([]by
 		cacheKey, cacheable := m.cacheKey(ctx, pageOffset)
 		if cacheable {
 			if data, ok := m.options.Cache.Get(cacheKey); ok {
-				result = append(result, data...)
-				pageOffset = pageEnd
-				continue
+				if int64(len(data)) == pageEnd-pageOffset {
+					result = append(result, data...)
+					pageOffset = pageEnd
+					continue
+				}
+				m.options.Cache.Delete(cacheKey)
 			}
 		}
 		// Gather a contiguous run of misses up to the configured coalescing
@@ -247,10 +250,13 @@ func (m *PageManager) readCoalesced(ctx context.Context, start, end int64) ([]by
 		// outer loop instead of issuing a duplicate request.
 		if cacheable {
 			if data, ok := m.options.Cache.Get(cacheKey); ok {
-				m.fetchMu.Unlock()
-				result = append(result, data...)
-				pageOffset = pageEnd
-				continue
+				if int64(len(data)) == pageEnd-pageOffset {
+					m.fetchMu.Unlock()
+					result = append(result, data...)
+					pageOffset = pageEnd
+					continue
+				}
+				m.options.Cache.Delete(cacheKey)
 			}
 		}
 		data, err := m.readRemote(ctx, runStart, runEnd-runStart)
@@ -289,14 +295,20 @@ func (m *PageManager) readPage(ctx context.Context, offset, length int64) ([]byt
 	key, cacheable := m.cacheKey(ctx, offset)
 	if cacheable {
 		if data, ok := m.options.Cache.Get(key); ok {
-			return data, nil
+			if int64(len(data)) == length {
+				return data, nil
+			}
+			m.options.Cache.Delete(key)
 		}
 	}
 	m.fetchMu.Lock()
 	defer m.fetchMu.Unlock()
 	if cacheable {
 		if data, ok := m.options.Cache.Get(key); ok {
-			return data, nil
+			if int64(len(data)) == length {
+				return data, nil
+			}
+			m.options.Cache.Delete(key)
 		}
 	}
 	data, err := m.readRemote(ctx, offset, length)

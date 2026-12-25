@@ -224,10 +224,10 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 
 The core bounded mechanisms and focused tests are implemented. The following release and contract gaps remain after convergence review:
 
-- [ ] T055 [US2] Validate cached page length/version metadata and add a corruption-injection test in `pkg/external/parquet/page_cache_test.go` proving discard/refetch with no stale bytes (FR-008; partial).
-- [ ] T056 [US3] Thread query/instance budget permits through `PruneRowGroupsBounded` and add cancellation/permit-release coverage in `pkg/external/parquet/metadata_pruner.go` and `pkg/external/scan/controller_test.go` (FR-011; partial).
-- [ ] T057 [US4] Add a columnar-aware consumer adapter so supported consumers can receive `ExternalBatch.Columnar` without `Reader` eagerly materializing every batch; retain row fallback and lifecycle tests in `pkg/external/parquet/reader.go` and `pkg/external/external_test.go` (FR-013–FR-015; partial).
-- [ ] T058 [US5] Propagate remote request, cache, prefetch, and metadata-worker counters into `pkg/external/scan/diagnostics.go` and EXPLAIN/runtime surfaces, not only `ScanMetrics` (FR-017; partial).
+- [x] T055 [US2] Validate cached page length/version metadata and add a corruption-injection test in `pkg/external/parquet/page_cache_test.go` proving discard/refetch with no stale bytes (FR-008; partial).
+- [x] T056 [US3] Thread query/instance budget permits through `PruneRowGroupsBounded` and add cancellation/permit-release coverage in `pkg/external/parquet/metadata_pruner.go` and `pkg/external/scan/controller_test.go` (FR-011; partial).
+- [x] T057 [US4] Add a columnar-aware consumer adapter so supported consumers can receive `ExternalBatch.Columnar` without `Reader` eagerly materializing every batch; retain row fallback and lifecycle tests in `pkg/external/parquet/reader.go` and `pkg/external/external_test.go` (FR-013–FR-015; partial).
+- [x] T058 [US5] Propagate remote request, cache, prefetch, and metadata-worker counters into `pkg/external/scan/diagnostics.go` and EXPLAIN/runtime surfaces, not only `ScanMetrics` (FR-017; partial).
 - [ ] T059 [US5] Rebuild the changed Lake TiDB image, start MinIO with release fixtures, run `tests/release-gate/run.sh e2e` for the eight scenarios, and fill `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` with real baseline/optimized P50/P95, requests, bytes, cache/pruning metrics, and result equivalence (SC-005–SC-006; missing release evidence).
 - [ ] T060 [US5] Run Native regression, Bazel/CI, and full focused/race commands on the rebuilt image; record exact results and classify unrelated environment failures in the evidence file (SC-006–SC-007; missing release evidence).
 - [ ] T061 Run `$speckit-converge` again after T055–T060, obtain code review/product acceptance, and close the feature only when no unchecked convergence task or release-gate gap remains (SC-008; missing acceptance).

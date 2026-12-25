@@ -71,6 +71,14 @@ type ScanDiagnostic struct {
 	QueuedWork                 int64
 	Rows                       int64
 	Bytes                      int64
+	RemoteRequests             int64
+	RemoteBytes                int64
+	Prefetches                 int64
+	CacheHits                  int64
+	CacheMisses                int64
+	CacheEvictions             int64
+	MetadataWorkers            int64
+	MetadataThreshold          int64
 	Concurrency                int64
 	Retries                    int64
 	Cancellation               bool
@@ -102,6 +110,14 @@ func (d ScanDiagnostic) Redacted() map[string]any {
 		"queued_work":                   d.QueuedWork,
 		"rows":                          d.Rows,
 		"bytes":                         d.Bytes,
+		"remote_requests":               d.RemoteRequests,
+		"remote_bytes":                  d.RemoteBytes,
+		"prefetches":                    d.Prefetches,
+		"cache_hits":                    d.CacheHits,
+		"cache_misses":                  d.CacheMisses,
+		"cache_evictions":               d.CacheEvictions,
+		"metadata_workers":              d.MetadataWorkers,
+		"metadata_threshold":            d.MetadataThreshold,
 		"concurrency":                   d.Concurrency,
 		"retries":                       d.Retries,
 		"cancellation":                  d.Cancellation,
@@ -167,6 +183,21 @@ func (r *DiagnosticRecorder) AddRowsBytes(rows, bytes int64) {
 	r.mu.Lock()
 	r.d.Rows += rows
 	r.d.Bytes += bytes
+	r.mu.Unlock()
+}
+
+// AddReadPathMetrics records bounded range/cache/pruning facts for EXPLAIN and
+// runtime consumers without exposing object URLs or credentials.
+func (r *DiagnosticRecorder) AddReadPathMetrics(remoteRequests, remoteBytes, prefetches, cacheHits, cacheMisses, cacheEvictions, metadataWorkers, metadataThreshold int64) {
+	r.mu.Lock()
+	r.d.RemoteRequests += remoteRequests
+	r.d.RemoteBytes += remoteBytes
+	r.d.Prefetches += prefetches
+	r.d.CacheHits += cacheHits
+	r.d.CacheMisses += cacheMisses
+	r.d.CacheEvictions += cacheEvictions
+	r.d.MetadataWorkers = metadataWorkers
+	r.d.MetadataThreshold = metadataThreshold
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) AddBatch(rows any, bytes int64) {

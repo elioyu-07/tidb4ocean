@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 )
 
 // MetadataPruneOptions controls local metadata-only parallelism. A worker
@@ -17,6 +19,7 @@ import (
 type MetadataPruneOptions struct {
 	Workers   int
 	Threshold int
+	Budget    *externalscan.BudgetPair
 }
 
 // PruneRowGroupsBounded returns decisions in input order. Below Threshold (or
@@ -66,7 +69,24 @@ func PruneRowGroupsBounded(ctx context.Context, groups []RowGroupMetadata, predi
 				if !ok {
 					return
 				}
+				var release func()
+				if options.Budget != nil {
+					var acquireErr error
+					release, acquireErr = options.Budget.Acquire(workerCtx, externalscan.ResourceReaders, 1)
+					if acquireErr != nil {
+						errMu.Lock()
+						if firstErr == nil {
+							firstErr = acquireErr
+							cancel()
+						}
+						errMu.Unlock()
+						return
+					}
+				}
 				selected, decisions := PruneRowGroups([]RowGroupMetadata{groups[index]}, predicates)
+				if release != nil {
+					release()
+				}
 				if len(decisions) != 1 {
 					errMu.Lock()
 					if firstErr == nil {

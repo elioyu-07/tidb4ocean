@@ -93,6 +93,31 @@ func TestReaderPlainScanReturnsDecoderBatchWithoutCopy(t *testing.T) {
 	require.Same(t, &rows[0][0], &batch.Rows[0][0])
 }
 
+type columnarDecoder struct{}
+
+func (columnarDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
+	return []external.ExternalBatch{{Columnar: &external.ColumnarBatch{
+		RowCount: 1, Columns: [][]types.Datum{{types.NewIntDatum(7)}}, Bytes: 8,
+	}, Bytes: 8}}, nil
+}
+
+func TestReaderCanPreserveColumnarBatchForColumnarConsumer(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{PreserveColumnar: true}, columnarDecoder{}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Nil(t, batch.Rows)
+	require.NotNil(t, batch.Columnar)
+	require.Equal(t, int64(1), reader.ScanMetrics().Rows)
+	require.NoError(t, reader.Close())
+}
+
 type rowGroupRecordingDecoder struct {
 	groups        []int
 	limit         int64
@@ -154,6 +179,17 @@ func TestPruneRowGroupsBoundedCancellation(t *testing.T) {
 	cancel()
 	_, _, err := PruneRowGroupsBounded(ctx, groups, nil, MetadataPruneOptions{Workers: 2, Threshold: 1})
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestPruneRowGroupsBoundedReleasesBudgetPermits(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 1, Columns: map[int]RowGroupColumnMetadata{}},
+		{Index: 1, NumRows: 1, Columns: map[int]RowGroupColumnMetadata{}},
+	}
+	budget := externalscan.NewBudgetPair(externalscan.Limits{Readers: 1, QueuedBatches: 1, Bytes: 1, RemoteRequests: 1}, externalscan.Limits{Readers: 1, QueuedBatches: 1, Bytes: 1, RemoteRequests: 1})
+	_, _, err := PruneRowGroupsBounded(context.Background(), groups, nil, MetadataPruneOptions{Workers: 2, Threshold: 1, Budget: budget})
+	require.NoError(t, err)
+	require.Equal(t, int64(0), budget.Used(externalscan.ResourceReaders))
 }
 
 func TestReaderPassesLimitToDecoder(t *testing.T) {
