@@ -7,13 +7,18 @@ package executor
 
 import (
 	"context"
+	"errors"
+	"io"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
+	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,6 +57,35 @@ func TestExternalTableReaderExecSynthesizesExtraHandleColumn(t *testing.T) {
 	require.Equal(t, int64(0), row[0].GetInt64())
 }
 
+func TestExternalTableReaderExecDoesNotReopenAfterTerminalEOF(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	const tableID = int64(1002)
+	external.RegisterProvider(tableID, executorParallelProvider{})
+	t.Cleanup(func() { external.UnregisterProvider(tableID) })
+
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "executor-parallel",
+	})
+	require.NoError(t, err)
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec, err := newExternalTableReaderExecFromPlan(variable.NewSessionVars(nil), expression.NewSchema(column), 1,
+		&model.TableInfo{ID: tableID, ExternalConnector: "executor-parallel"}, []*expression.Column{column}, 0, &objectContext)
+	require.NoError(t, err)
+	require.NoError(t, exec.Open(context.Background()))
+	defer func() { require.NoError(t, exec.Close()) }()
+
+	req := chunk.New([]*types.FieldType{column.RetType}, 1, 1)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	req.Reset()
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Zero(t, req.NumRows(), "terminal EOF must return an empty chunk without reopening the reader")
+}
+
 type executorPinnedProvider struct{}
 
 func (executorPinnedProvider) NewReader(ctx context.Context, _ *model.TableInfo) (external.BatchReader, error) {
@@ -61,3 +95,36 @@ func (executorPinnedProvider) NewReader(ctx context.Context, _ *model.TableInfo)
 func (executorPinnedProvider) NewReaderWithContext(ctx context.Context, objectContext external.ExternalObjectContext) (external.BatchReader, error) {
 	return external.MockProvider{Batches: []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(objectContext.SnapshotID)}}}}}.NewReader(ctx, nil)
 }
+
+type executorParallelProvider struct{}
+
+func (executorParallelProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return nil, errors.New("legacy reader should not be selected")
+}
+
+func (executorParallelProvider) PlanParallelScan(context.Context, external.ExternalObjectContext) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {
+	identity := externalscan.SourceIdentity{CatalogUUID: "catalog-1", Namespace: []string{"analytics"}, Table: "orders"}
+	split := externalscan.ScanSplit{ContractVersion: externalscan.CurrentContractVersion, SplitID: "split-1",
+		SourceIdentity: identity, VirtualObjectID: 7, SchemaFingerprint: "schema-v1", SnapshotID: "101", ManifestList: "manifest-101",
+		Range: externalscan.FileRange{Path: "file.parquet"}, AuthorizationRef: "catalog-context", ResultOwner: "split-1"}
+	snapshot := externalscan.PinnedSnapshotContext{SourceIdentity: identity, VirtualObjectID: 7, SchemaFingerprint: "schema-v1", SnapshotID: "101", ManifestList: "manifest-101"}
+	return snapshot, []externalscan.ScanSplit{split}, executorParallelFactory{}, nil
+}
+
+type executorParallelFactory struct{}
+
+func (executorParallelFactory) NewSplitReader(context.Context, externalscan.ScanSplit) (externalscan.SplitReader, error) {
+	return &executorParallelSplitReader{}, nil
+}
+
+type executorParallelSplitReader struct{ done bool }
+
+func (r *executorParallelSplitReader) Open(context.Context, externalscan.ScanSplit) error { return nil }
+func (r *executorParallelSplitReader) Next(context.Context) (externalscan.ExternalBatch, error) {
+	if r.done {
+		return externalscan.ExternalBatch{}, io.EOF
+	}
+	r.done = true
+	return externalscan.ExternalBatch{SplitID: "split-1", SnapshotID: "101", Rows: [][]types.Datum{{types.NewIntDatum(7)}}}, nil
+}
+func (r *executorParallelSplitReader) Close() error { return nil }

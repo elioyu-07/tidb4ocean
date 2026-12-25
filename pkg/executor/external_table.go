@@ -207,10 +207,19 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		_ = e.Close()
 		return err
 	}
+	req.GrowAndReset(e.MaxChunkSize())
+	// Once the previous call consumed the reader's terminal EOF, the executor
+	// is drained. Do not reopen a new reader merely to produce the required
+	// empty chunk: doing so can start a fresh controller and make Close observe
+	// a cancellation instead of the already-successful scan terminal state.
+	if e.eof {
+		e.publishMetrics()
+		e.publishRuntimeStats()
+		return nil
+	}
 	if err := e.openReader(ctx); err != nil {
 		return err
 	}
-	req.GrowAndReset(e.MaxChunkSize())
 	requiredRows := req.RequiredRows()
 	if requiredRows <= 0 || requiredRows > e.MaxChunkSize() {
 		requiredRows = e.MaxChunkSize()
