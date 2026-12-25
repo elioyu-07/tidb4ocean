@@ -147,7 +147,7 @@ The implementation is a substantial P3 slice, but the following release-gate
 items remain intentionally explicit rather than being marked complete by local
 unit tests:
 
-- [ ] T041 [US2] Wire planner-negotiated Iceberg predicates into production
+- [x] T041 [US2] Wire planner-negotiated Iceberg predicates into production
   `Provider.PartitionPredicates`, and add a Catalog/object-store integration test
   proving partition decisions use the same pinned Snapshot/schema context.
 - [ ] T042 [US2] Implement real Parquet dictionary, Bloom, and page-index range
