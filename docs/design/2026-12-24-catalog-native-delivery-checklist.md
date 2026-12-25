@@ -1,8 +1,8 @@
 # Catalog-native Iceberg Feature Delivery Checklist
 
-本清单把 MVP Epic、ADR-0002 和已经完成的垂直分片收敛成可执行的研发账本。
-它不是新的产品范围；Issue #1 仍是产品真相，Issue/PR 必须引用本清单中对应的
-阶段和验收条件。
+本清单把 Catalog-native 基线、ADR-0002 和已经完成的垂直分片收敛成可执行的
+历史交付账本。它不是新的产品范围；新的 Product Epic 和 Spec Kit North Star
+负责产品真相，Issue/PR 必须引用本清单中对应的历史阶段和验收条件。
 
 ## 已完成的基础切片
 
@@ -17,7 +17,8 @@
 | Worker safety | Catalog name、Usage/External Select 二次校验、缺少授权拒绝 | `pkg/external/catalog_authorization_context.go` |
 | Registry seam | CatalogStore、PersistentCatalogRegistry、SQLCatalogStore、版本冲突 | `pkg/external/catalog_store*.go` |
 
-以上切片已在 `f12f81f` 固化；研发宪法与流程在 `dadf1f2` 固化。
+以上切片已在 `f12f81f` 固化；后续研发流程以 `.specify/memory/constitution.md`
+和 Spec Kit bounded feature artifacts 为准。
 
 ## 下一组必须完成的实现切片
 
