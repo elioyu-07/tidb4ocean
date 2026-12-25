@@ -93,3 +93,41 @@ mechanism; this is **not** the default path. Baseline full scan median was
 Conclusion: row-group pruning is production-positive now. Page coalescing/prefetch
 needs access-pattern-aware tuning before enabling; the default remains disabled,
 so these experiments do not regress existing scans.
+
+## Hybrid SQL check 2026-12-26 — Iceberg + real TiKV
+
+Environment: current checkout `main@5492938` rebuilt as `/tmp/tidb-current`, a
+separate TiDB listener on `127.0.0.1:4400` using `Store: tikv` against the
+three-node PD/TiKV cluster (`192.168.207.15:3379,...`), plus the same Iceberg
+REST Catalog/MinIO at `127.0.0.1:28181`/`19010`. The TiKV side is a dedicated
+`hybrid_perf.lookup` table with 100,000 rows. The Iceberg side is
+`lake.analytics.cancel_orders` (2,000,005 rows, six data files).
+
+SQL shape (the two forms are semantically equivalent):
+
+```sql
+SELECT l.tag, COUNT(*) AS c, SUM(l.score) AS total_score
+FROM hybrid_perf.lookup AS l
+JOIN lake.analytics.cancel_orders AS e ON e.id = l.id
+WHERE l.id >= 50000 AND <external-condition>
+GROUP BY l.tag ORDER BY l.tag LIMIT 10;
+```
+
+The residual-control form uses `(e.id + 0) >= 50000`; the simple form uses
+`e.id >= 50000`. Six sequential executions were made per form; the first was a
+warm-up and the remaining five are reported as host wall-clock P50/P95.
+
+| Hybrid form | P50 s | P95 s | TiKV rows | TiKV range | External rows | External bytes | Result rows |
+|---|---:|---:|---:|---|---:|---:|---:|
+| residual control `(e.id + 0) >= 50000` | 2.93 | 4.85 | 50,000 | `[50000,+inf]` | 2,000,005 | 446.3 MB | 10 |
+| simple `e.id >= 50000` | 3.27 | 3.54 | 50,000 | `[50000,+inf]` | 2,000,005 | 446.3 MB | 10 |
+
+`EXPLAIN ANALYZE` confirms the mixed execution: the build side is an
+`IcebergTableFullScan`, while the probe side is a TiKV `TableRangeScan` with
+nine coprocessor tasks. Both forms currently report
+`selected_row_groups=0`, `pruned_row_groups=0`, `read_files=6`; the provider's
+current `Capabilities` advertises projection only, so the external filter is
+applied by TiDB's upper `Selection` rather than reaching the Parquet row-group
+pruner. This is a real hybrid result, but **not a row-group-pruning speedup
+claim**; wiring filter/predicate negotiation through the Catalog split reader
+is a follow-up gap.
