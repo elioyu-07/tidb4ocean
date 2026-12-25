@@ -56,3 +56,4 @@ Command: `go test ./pkg/external/parquet -run '^$' -bench 'Benchmark(PruneRowGro
 - Metadata pruning, 128 groups: serial `11,011 ns/op`, `9,217 B/op`, 2 allocs; bounded 4-worker `415,552 ns/op`, `28,786 B/op`, 269 allocs. This confirms the configured threshold must keep small/medium inputs serial; parallelism is not claimed as universally faster.
 - Wide columnar materialization, 4,096 rows × 8 columns: `1,782,525 ns/op`, `2,737,378 B/op`, 4,098 allocs. This is a measured conversion baseline for future Arrow-buffer elimination; no speedup claim is made yet.
 - Deterministic repeated-range test: direct mode issued 2 requests; optimized page/cache mode issued 1 remote request and recorded at least 1 cache hit for identical requested bytes.
+- `make test-external-read-path`: PASS (external unit, race, and read-path benchmarks).
