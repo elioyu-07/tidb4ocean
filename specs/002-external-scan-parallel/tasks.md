@@ -69,7 +69,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 - [ ] T021 [US1] Adapt Iceberg manifest planning in `pkg/external/iceberg/catalog.go` and `pkg/external/iceberg/manifest_avro.go` to emit deterministic file-level `ScanSplit.range=file` values with stable `ScanSplit.split_id` and the pinned `PinnedSnapshotContext.snapshot_id`.
 - [ ] T022 [US1] Add single-split fast-path and controller integration in `pkg/executor/external_table.go`, preserving the existing direct reader behavior when only one eligible split exists.
 - [ ] T023 [US1] Add multi-split controller integration in `pkg/executor/external_table.go` and `pkg/executor/builder.go`, passing the immutable `ExternalObjectContext` without a second Catalog lookup.
-- [ ] T024 [US1] Run the independent US1 tests and the deterministic quickstart scenario; record rows, files, concurrency and resource evidence in PR #25 before moving to later stories.
+- [ ] T024 [US1] Run the independent US1 tests and the deterministic quickstart scenario; record rows, files, concurrency and resource evidence in PR #37 before moving to later stories.
 
 **Checkpoint**: US1 is independently demonstrable as the V1 MVP.
 
@@ -179,7 +179,7 @@ description: "Dependency-ordered implementation tasks for bounded parallel Exter
 - [ ] T058 [P] Add focused Bazel targets and CI commands for `pkg/external/scan`, Iceberg, Parquet and executor contract tests in the relevant `BUILD.bazel` and workflow files.
 - [ ] T059 [P] Add real-environment setup and redacted evidence commands to `specs/002-external-scan-parallel/quickstart.md` and GitHub Issue #21.
 - [ ] T060 Run `$speckit-analyze` after tasks generation, resolve every finding in the owning artifact, and record the read-only analysis report in the PR.
-- [ ] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; repeat the same V1 benchmark configuration against the single-reader reference, record throughput/latency deltas and exact limits/peak usage, and attach results to PR #25.
+- [ ] T061 Run the full deterministic suite, Native regression suite and real Catalog/S3 acceptance journey; repeat the same V1 benchmark configuration against the single-reader reference, record throughput/latency deltas and exact limits/peak usage, and attach results to PR #37.
 - [ ] T062 Run `$speckit-converge` after implementation to append any remaining spec/plan/task gaps, then obtain code review and product acceptance before closing the feature.
 
 **Checkpoint**: All requirements, implementation evidence, review and real-environment release gates are complete; only then may the feature be declared done.
@@ -250,7 +250,7 @@ Task: "T022/T023 executor integration"
 
 - Every task is a markdown checkbox with a sequential ID; story tasks carry `[USn]` and parallel tasks carry `[P]`.
 - Tests must be red before the implementation task and must assert public behavior, not private call order.
-- GitHub Issues are created only after tasks and `$speckit-analyze` are approved; PR #25 remains the design review surface.
+- GitHub Issues are created only after tasks and `$speckit-analyze` are approved; PR #25 is the historical design review; PR #37 is the active implementation/release surface.
 
 ## Phase 9: Convergence
 

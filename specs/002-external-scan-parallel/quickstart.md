@@ -72,5 +72,5 @@ Repeat the parallel run and single-reader reference with the same configuration 
 dataset. Record the repetitions and the observed throughput/latency delta (at least
 one core metric must improve; no fixed percentage is required), plus configuration
 identifiers (not secrets), peak readers, queued batches, memory, remote requests,
-retries, errors and cleanup evidence on GitHub Issue #21 / PR #25 before release
+retries, errors and cleanup evidence on GitHub Issue #21 / PR #37 before release
 review.
