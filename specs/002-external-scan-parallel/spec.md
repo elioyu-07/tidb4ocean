@@ -24,6 +24,9 @@ inside one physically isolated TiDB instance.
 - Q: 一个 ScanSplit 发生瞬态错误时，是否只允许在首个 batch 交付前重试？
   → A: 是。首个 batch 交付后若再次失败，直接 fail-closed，不重跑整个
   split；V1 不做已交付后的断点重试。
+- Q: 资源预算是否同时受单查询上限和 Lake 实例总上限约束？
+  → A: 是。每条查询有自己的预算，Lake 实例还有总硬上限；实际可用预算
+  取两者较小值。Native 实例物理隔离，不参与这层共享调度。
 
 **Evolution boundary**: V1 schedules one file per ScanSplit. The ScanSplit
 contract is range-shaped and versioned so a later release can schedule a
@@ -41,6 +44,12 @@ to the downstream consumer. Once any batch from a split is delivered, a later
 read failure MUST fail the statement closed rather than replaying the split.
 Checkpointed retry after delivery requires a separate sub-range/offset and
 deduplication protocol and is outside V1.
+
+**Resource boundary**: Each Lake query has a query-local budget, while the
+physically isolated Lake instance enforces a hard aggregate cap across all
+concurrent Lake queries. Admission and scheduling use the smaller available
+budget at each level. Native workloads are outside this budget because they run
+in a separate instance.
 
 ## User Scenarios & Testing
 
@@ -74,6 +83,10 @@ rows, bytes, and resource usage.
    different orders, **Then** the query remains correct without promising a
    stable row order; when `ORDER BY` is present, the upper SQL operator provides
    the requested final order.
+5. **Given** multiple Lake queries run concurrently, **When** their scan work is
+   admitted, **Then** each query stays within its own budget and their aggregate
+   readers, memory, queues, and remote requests stay within the Lake instance
+   hard cap.
 
 ### User Story 2 - Preserve one Snapshot across all scan units (Priority: P1)
 
@@ -185,6 +198,7 @@ cancellation, and limit/backpressure events.
 - A unit fails after it has already delivered one or more batches downstream.
 - A remote Snapshot changes after planning but before a unit opens.
 - Object storage throttles requests while the downstream operator is blocked.
+- Multiple Lake queries compete for the same instance-level scan budget.
 - Memory accounting reaches the configured limit while readers are active.
 - Cancellation arrives while opening a reader, waiting in a queue, or emitting a
   batch.
@@ -207,7 +221,9 @@ cancellation, and limit/backpressure events.
   row-group, or byte/range sub-split; mismatches MUST be rejected before data is
   emitted.
 - **FR-004**: The product MUST bound active readers, queued batches, memory, and
-  remote request concurrency using explicit configuration or safe defaults.
+  remote request concurrency using explicit configuration or safe defaults at
+  both the query level and the aggregate Lake-instance level; effective work
+  MUST respect the smaller available budget.
 - **FR-005**: The product MUST apply backpressure when downstream operators or
   resource limits cannot accept more data.
 - **FR-006**: The product MUST stop readers, queues, and remote requests promptly
