@@ -32,6 +32,7 @@ import (
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/kvproto/pkg/kvrpcpb"
 	"github.com/pingcap/tidb/pkg/config"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/metrics"
@@ -778,9 +779,15 @@ type SessionVars struct {
 	BatchSize
 	// DMLBatchSize indicates the number of rows batch-committed for a statement.
 	// It will be used when using LOAD DATA or BatchInsert or BatchDelete is on.
-	DMLBatchSize        int
-	RetryLimit          int64
-	DisableTxnAutoRetry bool
+	DMLBatchSize int
+	// External scan query-local limits. The Lake process-level aggregate cap is
+	// owned by external/scan.Runtime; these fields only bound one statement.
+	ExternalScanMaxReaders        int64
+	ExternalScanMaxQueuedBatches  int64
+	ExternalScanMaxBytes          int64
+	ExternalScanMaxRemoteRequests int64
+	RetryLimit                    int64
+	DisableTxnAutoRetry           bool
 	*UserVars
 	// systems variables, don't modify it directly, use GetSystemVar/SetSystemVar method.
 	systems map[string]string
@@ -2370,6 +2377,11 @@ func NewSessionVars(hctx HookContext) *SessionVars {
 		MaxPagingSize:      DefMaxPagingSize,
 	}
 	vars.DMLBatchSize = DefDMLBatchSize
+	externalScanDefaults := externalscan.DefaultLimits()
+	vars.ExternalScanMaxReaders = externalScanDefaults.Readers
+	vars.ExternalScanMaxQueuedBatches = externalScanDefaults.QueuedBatches
+	vars.ExternalScanMaxBytes = externalScanDefaults.Bytes
+	vars.ExternalScanMaxRemoteRequests = externalScanDefaults.RemoteRequests
 	vars.AllowBatchCop = DefTiDBAllowBatchCop
 	vars.allowMPPExecution = DefTiDBAllowMPPExecution
 	vars.HashExchangeWithNewCollation = DefTiDBHashExchangeWithNewCollation

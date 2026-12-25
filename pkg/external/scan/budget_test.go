@@ -51,3 +51,24 @@ func TestBudgetReleaseIsIdempotentAndCancellationSafe(t *testing.T) {
 		t.Fatal("cancelled acquire must fail")
 	}
 }
+
+func TestSharedInstanceBudgetCapsConcurrentQueries(t *testing.T) {
+	instance := NewInstanceBudget(Limits{Readers: 1})
+	first := NewBudgetPairWithInstance(Limits{Readers: 1}, instance)
+	second := NewBudgetPairWithInstance(Limits{Readers: 1}, instance)
+	releaseFirst, err := first.Acquire(context.Background(), ResourceReaders, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := second.Acquire(ctx, ResourceReaders, 1); err == nil {
+		t.Fatal("shared instance cap must block a second query")
+	}
+	releaseFirst()
+	releaseSecond, err := second.Acquire(context.Background(), ResourceReaders, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseSecond()
+}
