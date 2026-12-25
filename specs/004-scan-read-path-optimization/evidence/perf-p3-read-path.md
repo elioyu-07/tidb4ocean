@@ -48,3 +48,10 @@ Record exact command lines, commit, fixture/object version, and any fallback rea
 - Stable version `v1` repeated page read: second read served from cache (`CacheHits >= 1`, no additional object range).
 - Version token change `v1 -> v2`: old page was not reused; one fresh range was issued and returned current bytes.
 - Truncated cache entry: entry was discarded and refetched before delivery.
+
+### Local benchmark evidence (not a production claim)
+
+Command: `go test ./pkg/external/parquet -run '^$' -bench 'Benchmark(PruneRowGroupsBounded|ColumnarBatchMaterialization)' -benchtime=200ms -count=1`
+
+- Metadata pruning, 128 groups: serial `11,011 ns/op`, `9,217 B/op`, 2 allocs; bounded 4-worker `415,552 ns/op`, `28,786 B/op`, 269 allocs. This confirms the configured threshold must keep small/medium inputs serial; parallelism is not claimed as universally faster.
+- Wide columnar materialization, 4,096 rows × 8 columns: `1,782,525 ns/op`, `2,737,378 B/op`, 4,098 allocs. This is a measured conversion baseline for future Arrow-buffer elimination; no speedup claim is made yet.

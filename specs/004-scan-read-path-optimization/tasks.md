@@ -104,7 +104,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T032 [US3] Integrate bounded metadata pruning into `pkg/external/parquet/reader.go` using `PushdownOptions` while keeping data-page decoding outside worker functions.
 - [x] T033 [US3] Reuse query/instance budget and diagnostic lifecycle in `pkg/external/scan/budget.go`, `controller.go`, and `pkg/external/parquet/reader.go`; ensure every terminal path releases permits (FR-011).
 - [x] T034 [US3] Record metadata worker count, threshold, selected/pruned/uncertain counts, and fallback reasons in `pkg/external/external.go` diagnostics (FR-009–FR-012).
-- [ ] T035 [US3] Run US3 focused/race tests and record serial/parallel decision and latency evidence (SC-003).
+- [x] T035 [US3] Run US3 focused/race tests and record serial/parallel decision and latency evidence (SC-003).
 
 **Checkpoint**: US3 is independently demonstrable with bounded metadata concurrency and serial-equivalent results.
 
@@ -126,7 +126,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T040 [US4] Add decoder `Columnar` read option and lifecycle release in `pkg/external/parquet/arrow_decoder.go`; ensure Arrow record references are released only after payload ownership ends.
 - [x] T041 [US4] Update `pkg/external/parquet/reader.go` and `pkg/external/external.go` parallel consumer adapters to materialize rows only for row-only consumers and preserve columnar payload otherwise.
 - [x] T042 [US4] Add unsupported-type and consumer fallback classification without row loss or duplication in `pkg/external/parquet/arrow_decoder.go` and common error surfaces (FR-016).
-- [ ] T043 [US4] Run US4 focused/race tests and record allocation/conversion evidence for at least one wide-batch scenario (SC-004).
+- [x] T043 [US4] Run US4 focused/race tests and record allocation/conversion evidence for at least one wide-batch scenario (SC-004).
 
 **Checkpoint**: US4 is independently demonstrable with optional columnar output and unchanged row compatibility.
 
