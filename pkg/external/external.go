@@ -85,6 +85,13 @@ type ScanSplitReader = externalscan.SplitReader
 // ScanSplitReaderFactory creates one reader for a validated split.
 type ScanSplitReaderFactory = externalscan.SplitReaderFactory
 
+// ParallelScanPlanProvider exposes a bounded, connector-neutral split plan for
+// a pinned Catalog context. Provider-specific metadata and file readers stay
+// behind this seam.
+type ParallelScanPlanProvider interface {
+	PlanParallelScan(context.Context, ExternalObjectContext) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error)
+}
+
 // ConnectorFactory creates a provider from server-side connector/profile
 // configuration. It is the runtime seam used by real TiDB instances; the
 // table-ID registry remains available for deterministic tests.
@@ -413,6 +420,134 @@ func NewReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo,
 	}
 	return pinnedProvider.NewReaderWithContext(ctx, objectContext)
 }
+
+// NewParallelReaderWithObjectContext uses the optional bounded split seam. It
+// fails closed when a provider has not opted into split planning, preserving the
+// existing pinned-reader path for connectors that are not yet parallel-aware.
+func NewParallelReaderWithObjectContext(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext, maxWorkers int, budget *externalscan.BudgetPair) (BatchReader, error) {
+	if err := validateReaderRequest(tableInfo); err != nil {
+		return nil, err
+	}
+	if err := objectContext.Validate(); err != nil {
+		return nil, err
+	}
+	if err := authorizeExternalObjectContext(ctx, objectContext); err != nil {
+		return nil, err
+	}
+	provider, err := resolveProvider(ctx, tableInfo)
+	if err != nil {
+		return nil, err
+	}
+	parallelProvider, ok := provider.(ParallelScanPlanProvider)
+	if !ok {
+		return nil, fmt.Errorf("%w: connector %s", ErrPinnedProviderNotSupported, tableInfo.ExternalConnector)
+	}
+	snapshot, splits, factory, err := parallelProvider.PlanParallelScan(ctx, objectContext)
+	if err != nil {
+		return nil, err
+	}
+	if budget == nil {
+		limits := externalscan.DefaultLimits()
+		budget = externalscan.NewBudgetPair(limits, limits)
+	}
+	return newParallelBatchReader(snapshot, splits, factory, maxWorkers, budget), nil
+}
+
+type parallelBatchReader struct {
+	snapshot   externalscan.PinnedSnapshotContext
+	splits     []externalscan.ScanSplit
+	factory    externalscan.SplitReaderFactory
+	maxWorkers int
+	budget     *externalscan.BudgetPair
+	results    chan ExternalBatch
+	done       chan struct{}
+	cancel     context.CancelFunc
+	err        error
+	opened     bool
+}
+
+func newParallelBatchReader(snapshot externalscan.PinnedSnapshotContext, splits []externalscan.ScanSplit, factory externalscan.SplitReaderFactory, maxWorkers int, budget *externalscan.BudgetPair) *parallelBatchReader {
+	return &parallelBatchReader{snapshot: snapshot, splits: splits, factory: factory, maxWorkers: maxWorkers, budget: budget}
+}
+
+func (r *parallelBatchReader) Open(ctx context.Context) error {
+	if r.opened {
+		return errors.New("parallel external reader is already open")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if r.maxWorkers <= 0 {
+		return errors.New("parallel external reader max workers must be positive")
+	}
+	r.results = make(chan ExternalBatch, 1)
+	r.done = make(chan struct{})
+	var runCtx context.Context
+	runCtx, r.cancel = context.WithCancel(ctx)
+	consumer := parallelBatchConsumer{results: r.results}
+	controller, err := externalscan.NewParallelController(externalscan.ControllerConfig{
+		Snapshot: r.snapshot, Splits: r.splits, Budget: r.budget, Factory: r.factory, Consumer: consumer,
+	}, r.maxWorkers)
+	if err != nil {
+		r.cancel()
+		return err
+	}
+	r.opened = true
+	go func() {
+		r.err = controller.Run(runCtx)
+		close(r.results)
+		close(r.done)
+	}()
+	return nil
+}
+
+type parallelBatchConsumer struct{ results chan<- ExternalBatch }
+
+func (c parallelBatchConsumer) Consume(ctx context.Context, batch externalscan.ExternalBatch) error {
+	rows, ok := batch.Rows.([][]types.Datum)
+	if !ok {
+		return fmt.Errorf("parallel external batch has unsupported rows type %T", batch.Rows)
+	}
+	select {
+	case c.results <- ExternalBatch{Rows: rows}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *parallelBatchReader) Next(ctx context.Context) (ExternalBatch, error) {
+	if !r.opened {
+		return ExternalBatch{}, errors.New("parallel external reader is not open")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case batch, ok := <-r.results:
+		if ok {
+			return batch, nil
+		}
+		if r.err != nil {
+			return ExternalBatch{}, r.err
+		}
+		return ExternalBatch{}, io.EOF
+	case <-ctx.Done():
+		return ExternalBatch{}, ctx.Err()
+	}
+}
+
+func (r *parallelBatchReader) Close() error {
+	if !r.opened {
+		return nil
+	}
+	r.cancel()
+	<-r.done
+	r.opened = false
+	return r.err
+}
+
+var _ BatchReader = (*parallelBatchReader)(nil)
 
 func validateReaderRequest(tableInfo *model.TableInfo) error {
 	if !LakeCapabilityEnabled() {

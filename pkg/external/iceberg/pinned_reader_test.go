@@ -92,3 +92,30 @@ func mustPinnedIdentity(t *testing.T, catalog string, namespace []string, table 
 
 var _ external.TableProvider = (*Provider)(nil)
 var _ external.PinnedTableProvider = (*Provider)(nil)
+
+func TestProviderPlansStableFileSplitsFromPinnedContext(t *testing.T) {
+	provider := &Provider{
+		Namespace: "analytics",
+		Table:     "orders",
+		Manifests: JSONManifestLoader{Load: func(_ context.Context, path string) ([]string, error) {
+			if path == "manifest-101" {
+				return []string{"manifest-file"}, nil
+			}
+			return []string{"file-a.parquet", "file-b.parquet"}, nil
+		}},
+	}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
+		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+	snapshot, splits, _, err := provider.PlanParallelScan(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.Equal(t, "101", snapshot.SnapshotID)
+	require.Len(t, splits, 2)
+	require.NotEqual(t, splits[0].SplitID, splits[1].SplitID)
+	require.Equal(t, splits[0].SnapshotID, splits[1].SnapshotID)
+	require.Equal(t, "file", splits[0].Range.Kind())
+}
