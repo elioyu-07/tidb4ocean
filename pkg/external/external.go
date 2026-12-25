@@ -646,6 +646,13 @@ func (r *parallelBatchReader) Close() error {
 	r.cancel()
 	<-r.done
 	r.opened = false
+	// Close is also used by upper SQL operators when they intentionally stop
+	// early (for example, LIMIT has produced enough rows). The controller's
+	// context.Canceled in that path is expected cleanup, not a statement error;
+	// real source/controller failures remain fail-closed and are returned.
+	if errors.Is(r.err, context.Canceled) || errors.Is(r.err, externalscan.ErrCancelled) {
+		return nil
+	}
 	return r.err
 }
 
