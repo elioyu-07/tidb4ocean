@@ -18,11 +18,20 @@ inside one physically isolated TiDB instance.
   file/row-group/range 三类范围，未来 P3/P4 复用同一契约？ → A: 是。V1
   只实现 file range，但契约、ID、重试、取消、去重和测试按未来多级 split
   设计。
+- Q: ScanSplit 默认是否允许无序返回，由 SQL 的 `ORDER BY` 负责最终排序？
+  → A: 是。并行扫描不承诺 split 之间的返回顺序；只有 SQL 明确包含
+  `ORDER BY` 时，才由上层排序算子提供结果顺序。
 
 **Evolution boundary**: V1 schedules one file per ScanSplit. The ScanSplit
 contract is range-shaped and versioned so a later release can schedule a
 row-group or byte/range sub-split without changing Snapshot, retry, cancellation,
 deduplication, or result-ownership semantics.
+
+**Ordering boundary**: ScanSplit completion and batch delivery order are
+intentionally unspecified. The scan controller MUST NOT add a global reorder
+buffer merely to make parallel output appear stable. `ORDER BY` remains an
+upper SQL-operator responsibility; retries and different worker completion
+orders MUST not change the result set or violate at-most-once ownership.
 
 ## User Scenarios & Testing
 
@@ -52,6 +61,10 @@ rows, bytes, and resource usage.
    the same result and error semantics.
 3. **Given** Lake Capability is disabled, **When** the same Native Table workload
    runs, **Then** its plan, result, and resource behavior remain unchanged.
+4. **Given** a query without `ORDER BY`, **When** parallel scan units complete in
+   different orders, **Then** the query remains correct without promising a
+   stable row order; when `ORDER BY` is present, the upper SQL operator provides
+   the requested final order.
 
 ### User Story 2 - Preserve one Snapshot across all scan units (Priority: P1)
 
@@ -162,6 +175,8 @@ cancellation, and limit/backpressure events.
 - A Catalog, credential, schema, or Snapshot mismatch is discovered on open.
 - The same query is run with Lake Capability enabled and disabled.
 - A physically separate Native instance is busy while the Lake instance scans.
+- Parallel scan units complete in an order different from planning order, both
+  with and without an explicit `ORDER BY`.
 
 ## Requirements
 
@@ -198,6 +213,9 @@ cancellation, and limit/backpressure events.
   workloads.
 - **FR-013**: V1 MUST support only read-only Iceberg + Parquet through the
   Catalog-native path; per-table external-table DDL is not part of this feature.
+- **FR-014**: V1 MUST treat ScanSplit completion and batch delivery order as
+  unspecified. The scan controller MUST NOT impose global ordering; when SQL
+  contains `ORDER BY`, the upper SQL operator MUST provide the final order.
 
 ### Key Entities
 
