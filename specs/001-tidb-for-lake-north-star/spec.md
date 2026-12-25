@@ -10,6 +10,19 @@
 project development method and defining the product path from Catalog-native
 Iceberg queries to distributed lake execution.
 
+## Clarifications
+
+### Session 2026-12-25
+
+- Q: 第一个可对外发布的版本，产品承诺应到哪一层？ → A: 第一版包含
+  Catalog-native、Hybrid Query 和单 TiDB 内并行扫描；分布式 MPP 后续交付。
+
+**Version boundary**: The first release includes Catalog-native External Table
+semantics, read-only Hybrid Query, and bounded parallel External Scan within one
+TiDB instance. Cross-TiDB distributed External Scan, Exchange, and distributed
+Join/Aggregation are later releases; their contracts must remain compatible with
+the first release but are not first-release acceptance gates.
+
 ## User Scenarios & Testing
 
 This document is the North Star product charter. It defines the intended
@@ -158,15 +171,18 @@ resource usage, and measurable throughput improvement.
 ### User Story 7 - Scale External Scan across TiDB workers (Priority: P2)
 
 As an operator, I want external scan work to be distributed across multiple
-TiDB workers, so that Lake Query throughput scales beyond one TiDB instance
-without moving the source data into TiDB storage.
+TiDB workers, so that the product ultimately provides MPP-scale Lake Query
+throughput without moving the source data into TiDB storage.
 
-**Why this priority**: Distributed External Scan is the smallest MPP capability
+**Why this priority**: Distributed External Scan is the first MPP capability
 that materially expands the product's scale while preserving the no-copy value.
+It is a North Star destination and a later release, not a V1 release gate.
 
-**Independent Test**: Run a fixed large table query with one and multiple workers;
-verify result identity, split ownership, cancellation, worker failure behavior,
-and a documented throughput/efficiency curve.
+**Independent Test**: In the distributed release, run a fixed large table query
+with one and multiple workers; verify result identity, split ownership,
+cancellation, worker failure behavior, and a documented throughput/efficiency
+curve. V1 verifies the contracts needed to reach this test without changing
+single-node semantics.
 
 **Acceptance Scenarios**:
 
@@ -351,8 +367,10 @@ Catalog/object-storage release journey.
 
 ## North Star Boundaries
 
-This charter is not a direct implementation task list. After review, each phase
-must receive a bounded Spec Kit feature directory with its own clarification,
+This charter is not a direct implementation task list. MPP is an explicit North
+Star destination, while V1 is bounded to Catalog-native semantics, Hybrid Query,
+and single-node External Scan parallelism. After review, each phase must receive
+a bounded Spec Kit feature directory with its own clarification,
 plan, contracts, checklist, tasks, analysis, implementation, convergence, and
 release evidence. Product scope changes update this charter first; technical
 choices belong in the phase plan and ADRs.
