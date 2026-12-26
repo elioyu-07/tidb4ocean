@@ -6,6 +6,7 @@ go_library(
         "budget.go",
         "config.go",
         "diagnostics.go",
+		"cost.go",
         "controller.go",
         "errors.go",
         "model.go",
