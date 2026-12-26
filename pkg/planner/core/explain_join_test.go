@@ -18,6 +18,8 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/planner/property"
+	"github.com/pingcap/tidb/pkg/statistics"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,4 +50,19 @@ func TestPhysicalPlanHasExternalScanNested(t *testing.T) {
 	join := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	join.SetChildren(reader, &PhysicalTableScan{Table: &model.TableInfo{}})
 	require.True(t, physicalPlanHasExternalScan(join))
+}
+
+func TestMixedJoinExplainInfoTracksStaleStatistics(t *testing.T) {
+	left := &PhysicalTableScan{Table: &model.TableInfo{}}
+	right := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	left.SetStats(&property.StatsInfo{StatsVersion: 1})
+	right.SetStats(&property.StatsInfo{StatsVersion: 1})
+	join := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
+	join.SetChildren(left, right)
+	require.False(t, physicalPlanHasStaleStats(join))
+	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:false")
+
+	right.SetStats(&property.StatsInfo{StatsVersion: statistics.PseudoVersion})
+	require.True(t, physicalPlanHasStaleStats(join))
+	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:true")
 }

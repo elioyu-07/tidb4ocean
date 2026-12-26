@@ -834,7 +834,10 @@ func physicalPlanHasStaleStats(plan base.PhysicalPlan) bool {
 		return true
 	}
 	stats := plan.StatsInfo()
-	if stats == nil || stats.StatsVersion == statistics.PseudoVersion {
+	if _, isTableScan := plan.(*PhysicalTableScan); isTableScan && (stats == nil || stats.StatsVersion == statistics.PseudoVersion) {
+		return true
+	}
+	if stats != nil && stats.StatsVersion == statistics.PseudoVersion {
 		return true
 	}
 	if reader, ok := plan.(*PhysicalTableReader); ok {
