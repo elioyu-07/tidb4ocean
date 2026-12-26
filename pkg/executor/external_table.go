@@ -21,6 +21,7 @@ import (
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
@@ -685,6 +686,9 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 			return false, nil
 		}
 	}
+	if optimized, err := e.applyDirectIntegerResidual(ctx, batch); optimized || err != nil {
+		return optimized, err
+	}
 
 	// Expressions retain the original table-column offsets. Build a chunk with
 	// those offsets (including null placeholders for gaps) and map the source
@@ -796,6 +800,88 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 		batch.Columns[column] = values[:write]
 	}
 	batch.RowCount = kept
+	return true, nil
+}
+
+// applyDirectIntegerResidual handles the hottest residual shape without
+// constructing a temporary row-oriented chunk: one integer column compared
+// with one integer constant. More complex predicates continue through the
+// general VecEvalBool path below, preserving all SQL conversion/collation
+// semantics.
+func (e *ExternalTableReaderExec) applyDirectIntegerResidual(ctx context.Context, batch *external.ColumnarBatch) (bool, error) {
+	if len(e.residualConditions) != 1 {
+		return false, nil
+	}
+	scalar, ok := e.residualConditions[0].(*expression.ScalarFunction)
+	if !ok || len(scalar.GetArgs()) != 2 {
+		return false, nil
+	}
+	var column *expression.Column
+	var constant *expression.Constant
+	if c, ok := scalar.GetArgs()[0].(*expression.Column); ok {
+		column = c
+		constant, _ = scalar.GetArgs()[1].(*expression.Constant)
+	}
+	if column == nil || constant == nil || column.RetType == nil || column.RetType.EvalType() != types.ETInt || constant.Value.IsNull() || constant.Value.Kind() != types.KindInt64 {
+		return false, nil
+	}
+	source := sourceOffsetForColumn(e.tableInfo, column)
+	projection := e.acceptedProjection
+	if len(projection) == 0 {
+		projection = batch.Projection
+	}
+	batchColumn := source
+	if len(projection) > 0 {
+		batchColumn = -1
+		for i, sourceOffset := range projection {
+			if sourceOffset == source {
+				batchColumn = i
+				break
+			}
+		}
+	}
+	if batchColumn < 0 || batchColumn >= len(batch.Columns) || len(batch.Columns[batchColumn]) < batch.RowCount {
+		return false, nil
+	}
+	switch scalar.FuncName.L {
+	case ast.EQ, ast.GE, ast.GT, ast.LE, ast.LT:
+	default:
+		return false, nil
+	}
+	threshold := constant.Value.GetInt64()
+	selected := batch.Columns[batchColumn]
+	write := 0
+	for row := 0; row < batch.RowCount; row++ {
+		if row&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+		}
+		value := selected[row]
+		keep := false
+		if !value.IsNull() {
+			left := value.GetInt64()
+			switch scalar.FuncName.L {
+			case ast.EQ:
+				keep = left == threshold
+			case ast.GE:
+				keep = left >= threshold
+			case ast.GT:
+				keep = left > threshold
+			case ast.LE:
+				keep = left <= threshold
+			case ast.LT:
+				keep = left < threshold
+			}
+		}
+		if keep {
+			for col := range batch.Columns {
+				batch.Columns[col][write] = batch.Columns[col][row]
+			}
+			write++
+		}
+	}
+	batch.RowCount = write
 	return true, nil
 }
 
