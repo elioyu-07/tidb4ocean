@@ -2163,6 +2163,15 @@ func (b *executorBuilder) buildSelection(v *plannercore.PhysicalSelection) exec.
 	if b.err != nil {
 		return nil
 	}
+	// ExternalTableReaderExec evaluates the complete table predicate before
+	// delivering rows (vectorized for columnar batches, row-wise fallback for
+	// unsupported expressions). Avoid evaluating the same predicate again in a
+	// root Selection; non-identical/post-scan filters keep the normal executor.
+	if predicateReader, ok := childExec.(interface {
+		CanSkipSelection([]expression.Expression) bool
+	}); ok && predicateReader.CanSkipSelection(v.Conditions) {
+		return childExec
+	}
 	e := &SelectionExec{
 		selectionExecutorContext: newSelectionExecutorContext(b.sctx),
 		BaseExecutorV2:           exec.NewBaseExecutorV2(b.sctx.GetSessionVars(), v.Schema(), v.ID(), childExec),

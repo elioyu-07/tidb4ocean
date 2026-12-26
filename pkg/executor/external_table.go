@@ -155,6 +155,23 @@ func (e *ExternalTableReaderExec) SetResidualConditions(conditions []expression.
 	e.residualConditions = append(e.residualConditions[:0], conditions...)
 }
 
+// CanSkipSelection reports whether this reader already evaluates the exact
+// predicates carried by an upper Selection executor. External scans retain
+// every table predicate as residualConditions and evaluate it before rows
+// leave the reader (columnar VecEvalBool when possible, row fallback
+// otherwise), so running a second Selection would only repeat the work.
+func (e *ExternalTableReaderExec) CanSkipSelection(filters []expression.Expression) bool {
+	if e.evalContext == nil || len(filters) != len(e.residualConditions) {
+		return false
+	}
+	for i, filter := range filters {
+		if !e.residualConditions[i].Equal(e.evalContext, filter) {
+			return false
+		}
+	}
+	return len(filters) > 0
+}
+
 // SetEvalContext supplies the statement evaluation context for residual SQL
 // semantics (including NULL and collation behavior).
 func (e *ExternalTableReaderExec) SetEvalContext(evalContext expression.EvalContext) {

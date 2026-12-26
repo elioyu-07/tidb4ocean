@@ -107,6 +107,20 @@ func TestExternalTableReaderExecVectorizedResidualUsesSourceOffsetAfterPrune(t *
 	require.Equal(t, []int64{3, 4, 8}, []int64{batch.Columns[0][0].GetInt64(), batch.Columns[0][1].GetInt64(), batch.Columns[0][2].GetInt64()})
 }
 
+func TestExternalTableReaderExecCanSkipIdenticalSelection(t *testing.T) {
+	sctx := mock.NewContext()
+	column := &expression.Column{ID: 11, Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	constant := &expression.Constant{Value: types.NewIntDatum(3), RetType: types.NewFieldType(mysql.TypeLonglong)}
+	condition := expression.NewFunctionInternal(sctx, ast.GE, types.NewFieldType(mysql.TypeTiny), column, constant)
+	reader := newExternalTableReaderExec(sctx.GetSessionVars(), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	reader.SetEvalContext(sctx.GetExprCtx().GetEvalCtx())
+	reader.SetResidualConditions([]expression.Expression{condition})
+	require.True(t, reader.CanSkipSelection([]expression.Expression{condition}))
+	require.False(t, reader.CanSkipSelection(nil))
+	other := expression.NewFunctionInternal(sctx, ast.GT, types.NewFieldType(mysql.TypeTiny), column, constant)
+	require.False(t, reader.CanSkipSelection([]expression.Expression{other}))
+}
+
 type executorColumnarSumReader struct{ emitted bool }
 
 func (r *executorColumnarSumReader) Open(context.Context) error { return nil }
