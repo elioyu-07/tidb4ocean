@@ -30,12 +30,12 @@ func TestMixedJoinExplainInfo(t *testing.T) {
 
 	hash := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	hash.SetChildren(native, external)
-	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
+	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:index_join(stale_statistics), stale-statistics:true",
 		mixedJoinExplainInfo(&hash.basePhysicalJoin, "hash", 0))
 
 	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{}}
 	index.SetChildren(native, external)
-	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
+	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:index_join(stale_statistics), stale-statistics:true",
 		mixedJoinExplainInfo(&index.basePhysicalJoin, "index", 1))
 
 	nativeOnly := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}

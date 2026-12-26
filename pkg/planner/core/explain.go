@@ -796,8 +796,13 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	}
 	probeSide := 1 - buildSide
 	sides := [2]string{"left", "right"}
-	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:%t",
-		method, sides[buildSide], sides[probeSide], physicalPlanHasStaleStats(join))
+	staleStats := physicalPlanHasStaleStats(join)
+	rejected := "unrecorded"
+	if staleStats {
+		rejected = "index_join(stale_statistics)"
+	}
+	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:%s, stale-statistics:%t",
+		method, sides[buildSide], sides[probeSide], rejected, staleStats)
 }
 
 func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {
