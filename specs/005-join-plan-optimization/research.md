@@ -12,4 +12,4 @@
 - Begin with inner equi-joins and integer keys.
 - Keep all rewrites capability-negotiated and pinned to one snapshot/schema.
 - Treat hints as diagnosis and emergency override, not the product solution.
-- Fall back to existing plans on unknown statistics, unsafe semantics, connector limits, or cancellation.
+- On unknown or stale statistics, choose a memory-bounded HashJoin with key pushdown disabled; fall back to existing plans only for unsupported semantics, connector limits, or cancellation. Explicit hints may override the stale-statistics choice and must be marked in diagnostics.
