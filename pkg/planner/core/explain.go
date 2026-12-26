@@ -798,8 +798,13 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	sides := [2]string{"left", "right"}
 	staleStats := physicalPlanHasStaleStats(join)
 	rejected := "unrecorded"
-	if staleStats {
-		rejected = "index_join(stale_statistics)"
+	if len(join.RejectedAlternatives) > 0 {
+		rejected = strings.Join(join.RejectedAlternatives, ";")
+	} else if staleStats {
+		// Explicit INL hints may keep an IndexJoin even when the external
+		// statistics are stale. Keep the condition visible, but do not claim
+		// that a candidate was rejected when no candidate filtering happened.
+		rejected = "unrecorded"
 	}
 	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:%s, stale-statistics:%t",
 		method, sides[buildSide], sides[probeSide], rejected, staleStats)

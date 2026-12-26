@@ -1467,6 +1467,12 @@ type basePhysicalJoin struct {
 
 	LeftNAJoinKeys  []*expression.Column
 	RightNAJoinKeys []*expression.Column
+
+	// RejectedAlternatives records candidate implementations that were
+	// deliberately removed before cost-based selection.  It is intentionally
+	// kept on the physical plan so EXPLAIN remains truthful after plan-cache
+	// cloning and does not rely on a process-global side channel.
+	RejectedAlternatives []string
 }
 
 func (p *basePhysicalJoin) GetJoinType() logicalop.JoinType {
@@ -1503,6 +1509,7 @@ func (p *basePhysicalJoin) cloneForPlanCacheWithSelf(newCtx base.PlanContext, ne
 	}
 	cloned.LeftNAJoinKeys = util.CloneCols(p.LeftNAJoinKeys)
 	cloned.RightNAJoinKeys = util.CloneCols(p.RightNAJoinKeys)
+	cloned.RejectedAlternatives = append([]string(nil), p.RejectedAlternatives...)
 	return cloned, true
 }
 
@@ -1524,6 +1531,7 @@ func (p *basePhysicalJoin) cloneWithSelf(newCtx base.PlanContext, newSelf base.P
 	cloned.RightJoinKeys = util.CloneCols(p.RightJoinKeys)
 	cloned.LeftNAJoinKeys = util.CloneCols(p.LeftNAJoinKeys)
 	cloned.RightNAJoinKeys = util.CloneCols(p.RightNAJoinKeys)
+	cloned.RejectedAlternatives = append([]string(nil), p.RejectedAlternatives...)
 	for _, d := range p.DefaultValues {
 		cloned.DefaultValues = append(cloned.DefaultValues, *d.Clone())
 	}
@@ -1556,7 +1564,8 @@ func (p *basePhysicalJoin) MemoryUsage() (sum int64) {
 	sum = emptyBasePhysicalJoinSize + p.physicalSchemaProducer.MemoryUsage() + int64(cap(p.IsNullEQ))*size.SizeOfBool +
 		int64(cap(p.LeftConditions)+cap(p.RightConditions)+cap(p.OtherConditions))*size.SizeOfInterface +
 		int64(cap(p.OuterJoinKeys)+cap(p.InnerJoinKeys)+cap(p.LeftJoinKeys)+cap(p.RightNAJoinKeys)+cap(p.LeftNAJoinKeys)+
-			cap(p.RightNAJoinKeys))*size.SizeOfPointer + int64(cap(p.DefaultValues))*types.EmptyDatumSize
+			cap(p.RightNAJoinKeys))*size.SizeOfPointer + int64(cap(p.DefaultValues))*types.EmptyDatumSize +
+		int64(cap(p.RejectedAlternatives))*size.SizeOfString
 
 	for _, cond := range p.LeftConditions {
 		sum += cond.MemoryUsage()

@@ -30,13 +30,16 @@ func TestMixedJoinExplainInfo(t *testing.T) {
 
 	hash := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	hash.SetChildren(native, external)
-	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:index_join(stale_statistics), stale-statistics:true",
+	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
 		mixedJoinExplainInfo(&hash.basePhysicalJoin, "hash", 0))
 
 	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{}}
 	index.SetChildren(native, external)
-	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:index_join(stale_statistics), stale-statistics:true",
+	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
 		mixedJoinExplainInfo(&index.basePhysicalJoin, "index", 1))
+
+	hash.RejectedAlternatives = []string{"index_join(stale_statistics)"}
+	require.Contains(t, mixedJoinExplainInfo(&hash.basePhysicalJoin, "hash", 0), "rejected-alternatives:index_join(stale_statistics)")
 
 	nativeOnly := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	nativeOnly.SetChildren(native, &PhysicalTableScan{Table: &model.TableInfo{}})
@@ -77,4 +80,20 @@ func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
 
 	external.SetStats(&property.StatsInfo{StatsVersion: 1})
 	require.Len(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}), 1)
+}
+
+func TestFilterStaleExternalIndexJoinCandidatesRecordsReason(t *testing.T) {
+	native := &PhysicalTableScan{Table: &model.TableInfo{}}
+	external := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	index.SetChildren(native, external)
+	filtered, rejected := filterStaleExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index})
+	require.Empty(t, filtered)
+	require.Equal(t, []string{"index_join(stale_statistics)"}, rejected)
+
+	// Multiple rejected candidates collapse into one stable reason so EXPLAIN
+	// remains concise regardless of how many outer/inner paths were enumerated.
+	filtered, rejected = filterStaleExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index, index})
+	require.Empty(t, filtered)
+	require.Equal(t, []string{"index_join(stale_statistics)"}, rejected)
 }

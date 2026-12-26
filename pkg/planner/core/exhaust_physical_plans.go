@@ -1647,7 +1647,7 @@ func hasForceIndexJoinFamilyHint(p *logicalop.LogicalJoin) bool {
 }
 
 // tryToGetIndexJoin returns all available index join plans, and the second returned value indicates whether this plan is enforced by hints.
-func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty, enableRatioPrune bool) (indexJoins []base.PhysicalPlan, canForced bool) {
+func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty, enableRatioPrune bool) (indexJoins []base.PhysicalPlan, canForced bool, rejectedAlternatives []string) {
 	// supportLeftOuter and supportRightOuter indicates whether this type of join
 	// supports the left side or right side to be the outer side.
 	var supportLeftOuter, supportRightOuter bool
@@ -1670,7 +1670,7 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	// estimates unsafe. Keep explicit INL-family hints as an override, but use
 	// the conservative HashJoin alternatives by default.
 	if lakeexternal.LakeCapabilityEnabled() && !hasForceIndexJoinFamilyHint(p) {
-		candidates = filterStaleExternalIndexJoinCandidates(candidates)
+		candidates, rejectedAlternatives = filterStaleExternalIndexJoinCandidatesWithReasons(candidates)
 	}
 
 	// Handle hints and variables about index join.
@@ -1689,14 +1689,20 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 
 	candidates, canForced = handleForceIndexJoinHints(p, prop, candidates)
 	if canForced {
-		return candidates, canForced
+		return candidates, canForced, rejectedAlternatives
 	}
 	candidates = handleFilterIndexJoinHints(p, candidates)
-	return filterIndexJoinBySessionVars(p.SCtx(), candidates), false
+	return filterIndexJoinBySessionVars(p.SCtx(), candidates), false, rejectedAlternatives
 }
 
 func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []base.PhysicalPlan {
+	filtered, _ := filterStaleExternalIndexJoinCandidatesWithReasons(candidates)
+	return filtered
+}
+
+func filterStaleExternalIndexJoinCandidatesWithReasons(candidates []base.PhysicalPlan) ([]base.PhysicalPlan, []string) {
 	filtered := make([]base.PhysicalPlan, 0, len(candidates))
+	rejected := make([]string, 0, 1)
 	for _, candidate := range candidates {
 		innerIdx, _, ok := getIndexJoinSideAndMethod(candidate)
 		if !ok || innerIdx < 0 || innerIdx >= len(candidate.Children()) {
@@ -1705,11 +1711,14 @@ func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []ba
 		}
 		inner := candidate.Children()[innerIdx]
 		if physicalPlanHasExternalScan(inner) && physicalPlanHasStaleStats(inner) {
+			if !slices.Contains(rejected, "index_join(stale_statistics)") {
+				rejected = append(rejected, "index_join(stale_statistics)")
+			}
 			continue
 		}
 		filtered = append(filtered, candidate)
 	}
-	return filtered
+	return filtered, rejected
 }
 
 func handleFilterIndexJoinHints(p *logicalop.LogicalJoin, candidates []base.PhysicalPlan) []base.PhysicalPlan {
@@ -2142,7 +2151,7 @@ func exhaustPhysicalPlans4LogicalJoin(lp base.LogicalPlan, prop *property.Physic
 	p := lp.(*logicalop.LogicalJoin)
 	failpoint.Inject("MockOnlyEnableIndexHashJoin", func(val failpoint.Value) {
 		if val.(bool) && !p.SCtx().GetSessionVars().InRestrictedSQL {
-			indexJoins, _ := tryToGetIndexJoin(p, prop, false)
+			indexJoins, _, _ := tryToGetIndexJoin(p, prop, false)
 			failpoint.Return(indexJoins, true, nil)
 		}
 	})
@@ -2216,11 +2225,18 @@ func exhaustPhysicalPlans4LogicalJoin(lp base.LogicalPlan, prop *property.Physic
 		joins = append(joins, mergeJoins...)
 
 		enableRatioPrune := len(hashJoins) > 0 && !hasForceIndexJoinFamilyHint(p)
-		indexJoins, forced := tryToGetIndexJoin(p, prop, enableRatioPrune)
+		indexJoins, forced, rejectedAlternatives := tryToGetIndexJoin(p, prop, enableRatioPrune)
 		if forced {
 			return indexJoins, true, nil
 		}
 		joins = append(joins, indexJoins...)
+		if len(rejectedAlternatives) > 0 {
+			for _, candidate := range hashJoins {
+				if hashJoin, ok := candidate.(*PhysicalHashJoin); ok {
+					hashJoin.RejectedAlternatives = append([]string(nil), rejectedAlternatives...)
+				}
+			}
+		}
 	}
 
 	joins = append(joins, hashJoins...)
