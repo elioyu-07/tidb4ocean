@@ -796,7 +796,8 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	}
 	probeSide := 1 - buildSide
 	sides := [2]string{"left", "right"}
-	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan", method, sides[buildSide], sides[probeSide])
+	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:none, stale-statistics:%t",
+		method, sides[buildSide], sides[probeSide], physicalPlanHasStaleStats(join))
 }
 
 func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {
@@ -822,6 +823,36 @@ func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {
 	}
 	for _, child := range plan.Children() {
 		if physicalPlanHasExternalScan(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func physicalPlanHasStaleStats(plan base.PhysicalPlan) bool {
+	if plan == nil {
+		return true
+	}
+	stats := plan.StatsInfo()
+	if stats == nil || stats.StatsVersion == statistics.PseudoVersion {
+		return true
+	}
+	if reader, ok := plan.(*PhysicalTableReader); ok {
+		for _, child := range reader.TablePlans {
+			if physicalPlanHasStaleStats(child) {
+				return true
+			}
+		}
+	}
+	if reader, ok := plan.(*PhysicalIndexReader); ok {
+		for _, child := range reader.IndexPlans {
+			if physicalPlanHasStaleStats(child) {
+				return true
+			}
+		}
+	}
+	for _, child := range plan.Children() {
+		if physicalPlanHasStaleStats(child) {
 			return true
 		}
 	}

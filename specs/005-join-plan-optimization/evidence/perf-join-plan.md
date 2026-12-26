@@ -27,3 +27,12 @@ LIMIT 10;
 The hint isolates plan selection: HashJoin improves TiDB P50 by ~1.54x and P95
 by ~3.29x. The next measurements will evaluate default cost-based selection,
 join-key semi-join pushdown, and columnar join/aggregation without a hint.
+
+## Phase 1 observation contract
+
+For mixed plans, EXPLAIN now records the selected `join-method`, `build` and
+`probe` sides, whether source metrics come from the external scan recorder,
+`rejected-alternatives`, and the `stale-statistics` marker. Runtime source
+rows/bytes remain connector-neutral scan diagnostics rather than guessed plan
+values. The deterministic dimension fixture covers base, NULL, duplicate,
+empty, skewed, and 50,001-key oversized variants for the follow-up matrix.
