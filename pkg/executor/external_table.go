@@ -62,6 +62,11 @@ type ExternalTableReaderExec struct {
 	firstBatchAt        time.Time
 	firstBatchSet       bool
 	terminalError       error
+	columnarSumColumn   int
+	columnarSumEnabled  bool
+	columnarSumDone     bool
+	columnarSumSeen     bool
+	columnarSumValue    int64
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -142,6 +147,28 @@ func (e *ExternalTableReaderExec) SetEvalContext(evalContext expression.EvalCont
 	e.evalContext = evalContext
 }
 
+// SetColumnarSumColumn enables the narrow global SUM fast path. The parent
+// HashAgg still owns SQL finalization; this reader only emits one partial sum
+// row after scanning the columnar batches. Unsupported types are rejected by
+// the planner and continue through the normal row path.
+func (e *ExternalTableReaderExec) SetColumnarSumColumn(column int) {
+	e.columnarSumColumn = column
+	e.columnarSumEnabled = column >= 0
+}
+
+func (e *ExternalTableReaderExec) EnableColumnarSum(column int) bool {
+	if column < 0 {
+		return false
+	}
+	for _, source := range e.columnOffsets {
+		if source == column {
+			e.SetColumnarSumColumn(column)
+			return true
+		}
+	}
+	return false
+}
+
 // SetObjectContext installs the immutable Catalog-native context selected at
 // statement planning. A context must be set before opening this executor; when
 // absent, legacy External Table execution retains its existing provider path.
@@ -169,6 +196,9 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
 	e.terminalError = nil
+	e.columnarSumDone = false
+	e.columnarSumSeen = false
+	e.columnarSumValue = 0
 	e.diagnostic = external.ScanDiagnostic{}
 	e.diagnosticSet = false
 	if e.objectContext != nil {
@@ -258,6 +288,9 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		return err
 	}
 	req.GrowAndReset(e.MaxChunkSize())
+	if e.columnarSumEnabled {
+		return e.nextColumnarSum(ctx, req)
+	}
 	// Once the previous call consumed the reader's terminal EOF, the executor
 	// is drained. Do not reopen a new reader merely to produce the required
 	// empty chunk: doing so can start a fresh controller and make Close observe
@@ -369,6 +402,137 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 	}
 	e.publishMetrics()
 	e.publishRuntimeStats()
+	return nil
+}
+
+func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chunk.Chunk) error {
+	if e.columnarSumDone {
+		e.publishMetrics()
+		e.publishRuntimeStats()
+		return nil
+	}
+	if err := e.openReader(ctx); err != nil {
+		return err
+	}
+	for {
+		batch, err := e.reader.Next(ctx)
+		if err == io.EOF {
+			e.eof = true
+			closeStarted := time.Now()
+			closeErr := e.reader.Close()
+			e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(closeStarted))
+			e.reader = nil
+			if closeErr != nil {
+				return closeErr
+			}
+			e.columnarSumDone = true
+			if !e.columnarSumSeen {
+				e.publishMetrics()
+				e.publishRuntimeStats()
+				return nil
+			}
+			for output := range e.columnOffsets {
+				value := types.NewDatum(nil)
+				if e.columnOffsets[output] == e.columnarSumColumn {
+					value = types.NewIntDatum(e.columnarSumValue)
+				}
+				req.AppendDatum(output, &value)
+			}
+			e.publishMetrics()
+			e.publishRuntimeStats()
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if batch.Columnar != nil {
+			e.metrics.Bytes += batch.Bytes
+			if len(e.residualConditions) > 0 {
+				optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
+				if filterErr != nil {
+					return filterErr
+				}
+				if !optimized {
+					batch.Rows, err = batch.MaterializeRows()
+					if err != nil {
+						return err
+					}
+					batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
+					if err != nil {
+						return err
+					}
+					batch.Columnar.Release()
+					batch.Columnar = nil
+				}
+			}
+			if batch.Columnar != nil {
+				column := e.sourceColumnValues(batch.Columnar)
+				if column != nil {
+					e.metrics.Rows += int64(batch.Columnar.RowCount)
+					for _, value := range column {
+						if value.IsNull() {
+							continue
+						}
+						e.columnarSumValue += value.GetInt64()
+						e.columnarSumSeen = true
+					}
+					batch.Columnar.Release()
+					continue
+				}
+			}
+			if batch.Rows == nil {
+				batch.Rows, err = batch.MaterializeRows()
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if batch.Rows != nil {
+			e.metrics.Rows += int64(len(batch.Rows))
+			for _, row := range batch.Rows {
+				for _, value := range row {
+					e.metrics.Bytes += value.EstimatedMemUsage()
+				}
+			}
+		}
+		for _, row := range batch.Rows {
+			projected, projectErr := e.projectRow(row)
+			if projectErr != nil {
+				return projectErr
+			}
+			if value, ok := e.aggregateValueFromProjectedRow(projected); ok && !value.IsNull() {
+				e.columnarSumValue += value.GetInt64()
+				e.columnarSumSeen = true
+			}
+		}
+	}
+}
+
+func (e *ExternalTableReaderExec) aggregateValueFromProjectedRow(row []types.Datum) (types.Datum, bool) {
+	for output, source := range e.columnOffsets {
+		if source == e.columnarSumColumn && output < len(row) {
+			return row[output], true
+		}
+	}
+	return types.Datum{}, false
+}
+
+func (e *ExternalTableReaderExec) sourceColumnValues(batch *external.ColumnarBatch) []types.Datum {
+	projection := e.acceptedProjection
+	if len(projection) == 0 {
+		projection = batch.Projection
+	}
+	if len(projection) == 0 {
+		if e.columnarSumColumn < len(batch.Columns) {
+			return batch.Columns[e.columnarSumColumn]
+		}
+		return nil
+	}
+	for batchColumn, sourceColumn := range projection {
+		if sourceColumn == e.columnarSumColumn && batchColumn < len(batch.Columns) {
+			return batch.Columns[batchColumn]
+		}
+	}
 	return nil
 }
 

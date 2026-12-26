@@ -2094,6 +2094,19 @@ func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *
 			e.DefaultVal.AppendDatum(i, &value)
 		}
 	}
+	// A global SUM over one integer external column can be computed while the
+	// Arrow batches are still columnar. The reader emits one partial row and
+	// the regular HashAgg remains responsible for SQL finalization (including
+	// NULL on an empty input). Unsupported aggregate shapes keep the normal
+	// row-oriented path.
+	if len(v.GroupByItems) == 0 && len(v.AggFuncs) == 1 && len(v.AggFuncs[0].Args) == 1 &&
+		v.AggFuncs[0].Name == ast.AggFuncSum && !v.AggFuncs[0].HasDistinct && len(v.AggFuncs[0].OrderByItems) == 0 {
+		if column, ok := v.AggFuncs[0].Args[0].(*expression.Column); ok {
+			if externalReader, ok := childExec.(interface{ EnableColumnarSum(int) bool }); ok {
+				externalReader.EnableColumnarSum(column.Index)
+			}
+		}
+	}
 
 	executor_metrics.ExecutorCounterHashAggExec.Inc()
 	return e
@@ -2195,6 +2208,7 @@ func (b *executorBuilder) buildProjection(v *plannercore.PhysicalProjection) exe
 		numWorkers:                int64(b.sctx.GetSessionVars().ProjectionConcurrency()),
 		evaluatorSuit:             expression.NewEvaluatorSuite(v.Exprs, v.AvoidColumnEvaluator),
 		calculateNoDelay:          v.CalculateNoDelay,
+		exprs:                     v.Exprs,
 	}
 
 	// If the calculation row count for this Projection operator is smaller

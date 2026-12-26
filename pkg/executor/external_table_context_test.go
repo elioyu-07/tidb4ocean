@@ -81,6 +81,46 @@ func TestExternalTableReaderExecVectorizedColumnarResidual(t *testing.T) {
 	require.Equal(t, []int64{3, 4, 8}, []int64{batch.Columns[0][0].GetInt64(), batch.Columns[0][1].GetInt64(), batch.Columns[0][2].GetInt64()})
 }
 
+type executorColumnarSumReader struct{ emitted bool }
+
+func (r *executorColumnarSumReader) Open(context.Context) error { return nil }
+func (r *executorColumnarSumReader) Next(context.Context) (external.ExternalBatch, error) {
+	if r.emitted {
+		return external.ExternalBatch{}, io.EOF
+	}
+	r.emitted = true
+	return external.ExternalBatch{Columnar: &external.ColumnarBatch{
+		RowCount: 3, Columns: [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(2), types.NewIntDatum(3)}},
+	}}, nil
+}
+func (r *executorColumnarSumReader) Close() error { return nil }
+
+func TestExternalTableReaderExecColumnarSumFastPath(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	exec.SetColumnarSumColumn(0)
+	exec.reader = &executorColumnarSumReader{}
+	req := chunk.New([]*types.FieldType{column.RetType}, 2, 2)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	require.Equal(t, int64(6), req.GetRow(0).GetInt64(0))
+	req.Reset()
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Zero(t, req.NumRows())
+}
+
+func TestColumnarSumSourceColumnAcceptsIntegerCast(t *testing.T) {
+	sctx := mock.NewContext()
+	column := &expression.Column{Index: 2, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	cast, err := expression.NewFunction(sctx.GetExprCtx(), ast.Cast, types.NewFieldType(mysql.TypeNewDecimal), column)
+	require.NoError(t, err)
+	source, ok := columnarSumSourceColumn(cast)
+	require.True(t, ok)
+	require.Equal(t, column, source)
+}
+
 func TestExternalTableReaderExecDoesNotReopenAfterTerminalEOF(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })

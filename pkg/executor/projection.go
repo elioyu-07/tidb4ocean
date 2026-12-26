@@ -25,6 +25,8 @@ import (
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/parser/ast"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx"
 	"github.com/pingcap/tidb/pkg/util"
 	"github.com/pingcap/tidb/pkg/util/chunk"
@@ -99,6 +101,45 @@ type ProjectionExec struct {
 
 	calculateNoDelay bool
 	prepared         bool
+	exprs            []expression.Expression
+}
+
+// EnableColumnarSum forwards a safe direct-column/cast projection to an
+// external reader. The projection itself remains in the plan, but the reader
+// can emit one partial SUM row instead of materializing every input row.
+func (e *ProjectionExec) EnableColumnarSum(column int) bool {
+	if column < 0 || column >= len(e.exprs) {
+		return false
+	}
+	source, ok := columnarSumSourceColumn(e.exprs[column])
+	if !ok {
+		return false
+	}
+	child, ok := e.Children(0).(interface{ EnableColumnarSum(int) bool })
+	if !ok {
+		return false
+	}
+	return child.EnableColumnarSum(source.Index)
+}
+
+func columnarSumSourceColumn(expr expression.Expression) (*expression.Column, bool) {
+	if column, ok := expr.(*expression.Column); ok {
+		return column, true
+	}
+	scalar, ok := expr.(*expression.ScalarFunction)
+	if !ok || scalar.FuncName.L != ast.Cast || len(scalar.GetArgs()) != 1 {
+		return nil, false
+	}
+	column, ok := scalar.GetArgs()[0].(*expression.Column)
+	if !ok || column.RetType == nil {
+		return nil, false
+	}
+	switch column.RetType.GetType() {
+	case mysql.TypeTiny, mysql.TypeShort, mysql.TypeLong, mysql.TypeLonglong, mysql.TypeInt24:
+		return column, true
+	default:
+		return nil, false
+	}
 }
 
 // Open implements the Executor Open interface.

@@ -255,3 +255,23 @@ is reduced to roughly 2.5–4x, while selective equality remains faster in TiDB
 because row-group pruning reads one row group. The TiKV lookup-join case is
 retained in the earlier hybrid table; its temporary fixture was cleaned up
 after the previous run and was not silently replaced with a different dataset.
+
+## Columnar global SUM fast path 2026-12-26
+
+The first aggregate optimization is now wired through the executor builder for
+the narrow shape `SELECT SUM(integer_column) FROM external_table` (one global
+SUM, no `DISTINCT`, `ORDER BY`, or `GROUP BY`). A projection containing only a
+direct integer column or an exact integer-to-decimal cast is forwarded to the
+external reader. The reader accumulates Arrow column values and emits one
+partial row; the normal HashAgg still performs SQL finalization and preserves
+NULL for an empty input. Other aggregate shapes do not opt in.
+
+On the same snapshot and five-run protocol, the previous columnar-only binary
+(`bd1e9a0`) had full `SUM(id)` P50 **0.84s**; the fast-path binary had P50
+**0.67s** (about **20% faster**). `EXPLAIN ANALYZE` now shows one row through
+the external scan (`loops:2`) instead of 2,000,005 rows (`loops:1955`), and the
+projection/hash-aggregate memory drops from roughly 415/546 KiB to 14/14 KiB.
+The external bytes read are unchanged: this optimization removes row
+materialization and aggregate update overhead, not Parquet I/O. `COUNT(*)`,
+`GROUP BY`, decimal/float sums, and unsupported projections remain on the
+existing path until their own semantics-preserving fast paths are implemented.
