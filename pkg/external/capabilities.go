@@ -7,6 +7,7 @@ package external
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -26,6 +27,16 @@ const (
 	// only advertise this when it can prove an exact count for the pinned
 	// snapshot; callers fall back to a normal scan otherwise.
 	CapabilityRowCount
+	// CapabilityJoinKeyCollection allows a connector to apply a bounded,
+	// deduplicated integer key set as a source-side collection predicate.
+	CapabilityJoinKeyCollection
+)
+
+const (
+	// MaxJoinKeySetValues and MaxJoinKeySetBytes bound one collection-predicate
+	// request. Exceeding either limit triggers whole-request fallback.
+	MaxJoinKeySetValues = 50_000
+	MaxJoinKeySetBytes  = 4 << 20
 )
 
 // FilterOperation is a connector-declared, SQL-semantics-preserving predicate
@@ -69,7 +80,74 @@ const (
 	FallbackRowCountUnsupported FallbackReason = "row_count_unsupported"
 	FallbackRowCountUnavailable FallbackReason = "row_count_unavailable"
 	FallbackSnapshotInvalid     FallbackReason = "snapshot_invalid"
+	FallbackJoinKeyUnsupported  FallbackReason = "join_key_collection_unsupported"
+	FallbackJoinKeyTooManyKeys  FallbackReason = "join_key_collection_too_many_keys"
+	FallbackJoinKeyTooManyBytes FallbackReason = "join_key_collection_too_many_bytes"
+	FallbackJoinKeyDuplicate    FallbackReason = "join_key_collection_not_deduplicated"
+	FallbackJoinKeyNull         FallbackReason = "join_key_collection_null_key"
 )
+
+// JoinKeySet is the connector-neutral, bounded integer key vector used by
+// source-side collection predicate pushdown. Values are sorted and
+// deduplicated by NewJoinKeySet; NULL join keys are tracked separately because
+// SQL inner-join equality does not match NULL.
+type JoinKeySet struct {
+	Values          []int64
+	DistinctCount   int
+	Bytes           int
+	NullCount       int
+	SnapshotContext *externalscan.PinnedSnapshotContext
+}
+
+// NewJoinKeySet constructs a deterministic key set by sorting and removing
+// duplicate values. The caller supplies the number of NULL keys encountered on
+// the build side; NULLs are never serialized into Values.
+func NewJoinKeySet(values []int64, nullCount int, snapshotContext *externalscan.PinnedSnapshotContext) JoinKeySet {
+	unique := append([]int64(nil), values...)
+	sort.Slice(unique, func(i, j int) bool { return unique[i] < unique[j] })
+	write := 0
+	for _, value := range unique {
+		if write == 0 || unique[write-1] != value {
+			unique[write] = value
+			write++
+		}
+	}
+	unique = unique[:write]
+	return JoinKeySet{
+		Values:          unique,
+		DistinctCount:   len(unique),
+		Bytes:           len(unique) * 8,
+		NullCount:       nullCount,
+		SnapshotContext: snapshotContext,
+	}
+}
+
+func (k JoinKeySet) validate() FallbackReason {
+	if k.SnapshotContext == nil {
+		return FallbackSnapshotInvalid
+	}
+	if err := k.SnapshotContext.Validate(); err != nil {
+		return FallbackSnapshotInvalid
+	}
+	if k.NullCount < 0 {
+		return FallbackJoinKeyNull
+	}
+	if k.DistinctCount != len(k.Values) {
+		return FallbackJoinKeyDuplicate
+	}
+	for i := 1; i < len(k.Values); i++ {
+		if k.Values[i-1] >= k.Values[i] {
+			return FallbackJoinKeyDuplicate
+		}
+	}
+	if k.DistinctCount > MaxJoinKeySetValues {
+		return FallbackJoinKeyTooManyKeys
+	}
+	if k.Bytes > MaxJoinKeySetBytes {
+		return FallbackJoinKeyTooManyBytes
+	}
+	return ""
+}
 
 // CapabilitySet is published by a Connector and consumed during planning.
 type CapabilitySet struct {
@@ -123,6 +201,7 @@ type PushdownRequest struct {
 	// RowCount requests an exact source-side COUNT(*). It is accepted only for
 	// an unfiltered scan; COUNT with predicates must retain SQL evaluation.
 	RowCount        bool
+	JoinKeySet      *JoinKeySet
 	SnapshotContext *externalscan.PinnedSnapshotContext
 }
 
@@ -141,6 +220,8 @@ type NegotiatedPushdown struct {
 	LimitAccepted      bool
 	RowCountRequested  bool
 	RowCountAccepted   bool
+	JoinKeySetAccepted bool
+	JoinKeySet         *JoinKeySet
 	ResidualFilter     string
 	FallbackReason     FallbackReason
 	FallbackReasons    []FallbackReason
@@ -200,6 +281,18 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 			} else {
 				result.addFallback(FallbackRowCountUnavailable)
 			}
+		}
+	}
+	if request.JoinKeySet != nil {
+		result.JoinKeySet = request.JoinKeySet
+		if !capabilities.Supports(CapabilityJoinKeyCollection) {
+			result.addFallback(FallbackJoinKeyUnsupported)
+		} else if reason := request.JoinKeySet.validate(); reason != "" {
+			result.addFallback(reason)
+		} else if request.SnapshotContext == nil || request.JoinKeySet.SnapshotContext != request.SnapshotContext {
+			result.addFallback(FallbackSnapshotInvalid)
+		} else {
+			result.JoinKeySetAccepted = true
 		}
 	}
 	return result

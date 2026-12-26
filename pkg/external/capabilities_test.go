@@ -120,3 +120,48 @@ func TestCapabilityNegotiationRejectsMetadataRowCountWithFilter(t *testing.T) {
 	require.False(t, negotiated.RowCountAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackRowCountUnavailable)
 }
+
+func TestJoinKeyCollectionNegotiationDeduplicatesAndPinsSnapshot(t *testing.T) {
+	context := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	keySet := external.NewJoinKeySet([]int64{3, 1, 3, 2}, 1, context)
+	require.Equal(t, []int64{1, 2, 3}, keySet.Values)
+	require.Equal(t, 3, keySet.DistinctCount)
+	require.Equal(t, 24, keySet.Bytes)
+
+	negotiated := external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
+		external.PushdownRequest{JoinKeySet: &keySet, SnapshotContext: context},
+	)
+	require.True(t, negotiated.JoinKeySetAccepted)
+}
+
+func TestJoinKeyCollectionNegotiationFallsBackDeterministically(t *testing.T) {
+	context := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	unsupported := external.NewJoinKeySet([]int64{1}, 0, context)
+	negotiated := external.Negotiate(external.CapabilitySet{}, external.PushdownRequest{JoinKeySet: &unsupported, SnapshotContext: context})
+	require.False(t, negotiated.JoinKeySetAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackJoinKeyUnsupported)
+
+	overSized := external.NewJoinKeySet([]int64{1}, 0, context)
+	overSized.Bytes = external.MaxJoinKeySetBytes + 1
+	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &overSized, SnapshotContext: context})
+	require.False(t, negotiated.JoinKeySetAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackJoinKeyTooManyBytes)
+
+	otherContext := *context
+	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &unsupported, SnapshotContext: &otherContext})
+	require.False(t, negotiated.JoinKeySetAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackSnapshotInvalid)
+}

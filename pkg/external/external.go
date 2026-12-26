@@ -789,6 +789,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	if request.RowCount {
 		requested = append(requested, "row_count")
 	}
+	if request.JoinKeySet != nil {
+		requested = append(requested, "join_key_collection")
+	}
 	if len(negotiated.AcceptedProjection) > 0 {
 		accepted = append(accepted, "projection")
 	}
@@ -800,6 +803,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	}
 	if negotiated.RowCountAccepted {
 		accepted = append(accepted, "row_count")
+	}
+	if negotiated.JoinKeySetAccepted {
+		accepted = append(accepted, "join_key_collection")
 	}
 	fallbacks := make(map[string]int64, len(negotiated.FallbackReasons))
 	for _, reason := range negotiated.FallbackReasons {
