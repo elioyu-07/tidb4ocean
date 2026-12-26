@@ -430,3 +430,51 @@ The safe follow-up is an explicit source-offset-to-child-index map propagated
 through planner resolution and the external reader. It must cover aggregate
 arguments, residual predicates, and GROUP BY expressions before enabling
 projection pruning in production.
+
+## Projection pruning implementation and residual-selection fusion 2026-12-26
+
+The source-offset map is now implemented on `main` (`05aa383`). External
+column pruning is enabled again, but source projection still uses stable
+`ColumnInfo.ID -> source offset` values while planner expressions use compact
+child-chunk indexes. Residual predicates use the same map in both the
+columnar/vectorized and row fallback paths. Regression coverage includes a
+source-offset-1 `payload` column selected alone, `SUM(payload)`, and a residual
+predicate on the pruned column.
+
+On the same real Iceberg snapshot used above, the rebuilt binary reported the
+following decoded TiDB Datum memory (the `bytes` field is not a raw S3 wire-byte
+counter):
+
+| Query | Rows | External bytes | Result |
+|---|---:|---:|---:|
+| `SUM(id)` | 2,000,005 | 137.3 MB | 2,000,009,000,011 |
+| `COUNT(payload)` | 2,000,005 | 171.7 MB | 2,000,005 |
+
+The pre-pruning run decoded the full logical schema at approximately 324 MB.
+The differing byte totals, plus the source-offset regression results, confirm
+that projection is no longer silently decoding the full schema. Remote object
+bytes were not inferred from this metric.
+
+The next commit (`d4e0ae3`) removes a second execution of the same table
+predicate: `ExternalTableReaderExec` already applies every residual condition
+before delivery, so `buildSelection` now elides only an upper Selection whose
+expressions are exactly equal to that reader predicate. Non-identical or
+post-scan filters keep the normal Selection executor. Real query:
+
+```sql
+SELECT id % 10 AS bucket, COUNT(*) AS c, SUM(id) AS s
+FROM lake.analytics.cancel_orders
+WHERE id >= 50000
+GROUP BY id % 10 ORDER BY bucket;
+```
+
+| Build | P50 wall time | External bytes | Rows/results |
+|---|---:|---:|---|
+| before duplicate-selection elision (`05aa383`) | 702 ms | 133.9 MB | 10 groups |
+| after (`d4e0ae3`) | 520 ms | 133.9 MB | 10 groups, identical values |
+
+This is one host/snapshot evidence, not a universal speedup claim. Focused
+external/planner tests, executor compile checks, and `-tags=intest` external
+regressions passed for both commits. The remaining operator time is split
+between scan/decode and the Projection→HashAgg boundary; grouped partial fast
+path work is not yet claimed complete.
