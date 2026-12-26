@@ -478,3 +478,23 @@ external/planner tests, executor compile checks, and `-tags=intest` external
 regressions passed for both commits. The remaining operator time is split
 between scan/decode and the Projection→HashAgg boundary; grouped partial fast
 path work is not yet claimed complete.
+
+## Direct integer residual predicate fast path 2026-12-26
+
+The residual path now recognizes only the conservative shape
+`integer_column <op> integer_constant` (`=`, `>`, `>=`, `<`, `<=`). It filters
+the decoded column buffers in place and keeps the existing `VecEvalBool` path
+for all other expressions, types, NULL/conversion edge cases, or missing
+projection columns. This avoids constructing a temporary row-oriented chunk
+for the common range/equality residual while preserving the fail-safe fallback.
+
+The same real snapshot/query as the previous section was rerun after local
+commit `b9c90b6`:
+
+| Build | P50 wall time | External bytes | Result |
+|---|---:|---:|---|
+| `d4e0ae3` (vectorized residual + selection elision) | 520 ms | 133.9 MB | 10 groups |
+| `b9c90b6` (direct integer residual) | 442 ms | 133.9 MB | 10 groups, identical values |
+
+This is a single host/snapshot signal, not a universal claim. Focused unit,
+external, planner compile, and `-tags=intest` executor regressions passed.
