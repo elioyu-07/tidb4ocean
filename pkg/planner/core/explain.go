@@ -28,6 +28,7 @@ import (
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
+	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
 	"github.com/pingcap/tidb/pkg/planner/property"
 	"github.com/pingcap/tidb/pkg/planner/util"
@@ -657,6 +658,9 @@ func (p *PhysicalIndexJoin) explainInfo(normalized bool, isIndexMergeJoin bool) 
 		buffer.WriteString(", other cond:")
 		buffer.Write(sortedExplainExpressionList(evalCtx, p.OtherConditions))
 	}
+	if diagnostic := mixedJoinExplainInfo(&p.basePhysicalJoin, "index", p.InnerChildIdx); diagnostic != "" {
+		buffer.WriteString(diagnostic)
+	}
 	return buffer.String()
 }
 
@@ -768,7 +772,60 @@ func (p *PhysicalHashJoin) explainInfo(normalized bool) string {
 			buffer.WriteString(runtimeFilter.ExplainInfo(true))
 		}
 	}
+	buildSide := 0
+	if p.RightIsBuildSide() {
+		buildSide = 1
+	}
+	if diagnostic := mixedJoinExplainInfo(&p.basePhysicalJoin, "hash", buildSide); diagnostic != "" {
+		buffer.WriteString(diagnostic)
+	}
 	return buffer.String()
+}
+
+// mixedJoinExplainInfo adds stable plan-selection facts for joins that include
+// an external source. Native-only plans intentionally keep their historical
+// ExplainInfo text unchanged. Runtime source rows/bytes continue to come from
+// the external scan diagnostic recorder; this string only identifies the
+// selected method and build/probe sides.
+func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) string {
+	if join == nil || !physicalPlanHasExternalScan(join) || len(join.Children()) < 2 {
+		return ""
+	}
+	if buildSide < 0 || buildSide >= len(join.Children()) {
+		return ""
+	}
+	probeSide := 1 - buildSide
+	sides := [2]string{"left", "right"}
+	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan", method, sides[buildSide], sides[probeSide])
+}
+
+func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {
+	if plan == nil {
+		return false
+	}
+	if scan, ok := plan.(*PhysicalTableScan); ok {
+		return scan.Table != nil && scan.Table.IsExternal
+	}
+	if reader, ok := plan.(*PhysicalTableReader); ok {
+		for _, child := range reader.TablePlans {
+			if physicalPlanHasExternalScan(child) {
+				return true
+			}
+		}
+	}
+	if reader, ok := plan.(*PhysicalIndexReader); ok {
+		for _, child := range reader.IndexPlans {
+			if physicalPlanHasExternalScan(child) {
+				return true
+			}
+		}
+	}
+	for _, child := range plan.Children() {
+		if physicalPlanHasExternalScan(child) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExplainInfo implements Plan interface.
