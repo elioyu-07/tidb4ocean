@@ -2,7 +2,9 @@ package aggregate
 
 import (
 	"testing"
+	"unsafe"
 
+	"github.com/pingcap/tidb/pkg/executor/aggfuncs"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -38,4 +40,28 @@ func TestFastModuloGroupKeyMatchesEncodedValues(t *testing.T) {
 	for i := range keys {
 		require.Equal(t, expected[i], keys[i])
 	}
+}
+
+func TestGroupRowsByPartialResultPreservesOrder(t *testing.T) {
+	input := chunk.NewChunkWithCapacity([]*types.FieldType{types.NewFieldType(mysql.TypeLonglong)}, 4)
+	for value := int64(0); value < 4; value++ {
+		datum := types.NewIntDatum(value)
+		input.AppendDatum(0, &datum)
+	}
+	var first, second int
+	firstResult := aggfuncs.PartialResult(unsafe.Pointer(&first))
+	secondResult := aggfuncs.PartialResult(unsafe.Pointer(&second))
+	rows := [][]aggfuncs.PartialResult{
+		{firstResult},
+		{secondResult},
+		{firstResult},
+		{secondResult},
+	}
+
+	groups := groupRowsByPartialResult(input, rows)
+	require.Len(t, groups, 2)
+	require.Equal(t, firstResult, groups[0].partialResults[0])
+	require.Equal(t, secondResult, groups[1].partialResults[0])
+	require.Equal(t, []int64{0, 2}, []int64{groups[0].rows[0].GetInt64(0), groups[0].rows[1].GetInt64(0)})
+	require.Equal(t, []int64{1, 3}, []int64{groups[1].rows[0].GetInt64(0), groups[1].rows[1].GetInt64(0)})
 }

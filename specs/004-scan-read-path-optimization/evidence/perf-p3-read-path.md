@@ -323,3 +323,43 @@ faster**). This is intentionally a small first step: the dominant remaining
 cost is per-row aggregate state updates. The next P1.5 change should add
 split-local partial aggregation rather than overstate this key-calculation
 gain.
+
+## Split-local partial aggregation 2026-12-26
+
+The next step batches rows by the already-built local group state inside each
+HashAgg partial worker. For every input chunk, rows sharing one partial result
+are collected in input order and passed to `AggFunc.UpdatePartialResult` in one
+call; the final worker still merges the partial states exactly as before.
+This removes per-row interface dispatch/evaluator setup while preserving
+order-sensitive aggregate semantics. It is an executor-side optimization and
+does not change the source predicate, projection, or benchmark protocol.
+
+Focused regression: `go test ./pkg/executor/aggregate` (PASS).
+
+The same real Iceberg snapshot was queried through the same TiKV-backed setup
+with one warmup and seven executions on one persistent SQL connection for the
+table below. P95 is the empirical nearest-rank 95th percentile of the timed
+samples. The
+comparison isolates this change: pre-change binary `2742319` (modulo key
+micro-optimization only) versus the current split-local implementation. Query:
+
+```sql
+SELECT id % 10 AS bucket, COUNT(*) AS cnt, SUM(id) AS sum_id
+FROM lake.analytics.cancel_orders
+WHERE id >= 50000
+GROUP BY id % 10 ORDER BY bucket;
+```
+
+| Binary | P50 | P95 | Rows | Result equivalent |
+|---|---:|---:|---:|---|
+| `2742319` (before split-local batching) | 1.10s | 1.18s | 10 | yes |
+| current split-local batching | 0.91s | 0.98s | 10 | yes |
+
+This paired run is a local end-to-end signal (about 17% lower P50). A second
+10-run repeat on the same host produced 1.31s for the current binary versus
+0.96s for `2742319`, demonstrating that object-store/TiKV scheduling variance
+is still larger than this CPU-side change. It is therefore not presented as a
+universal speedup; the correctness and reduced per-row dispatch are the
+guaranteed parts of this change.
+The full eight-scenario Spark table above remains based on `72c2fc0`; this
+split-local change has not been folded into a new Spark matrix yet.

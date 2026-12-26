@@ -264,15 +264,17 @@ func (w *HashAggPartialWorker) updatePartialResult(ctx sessionctx.Context, chk *
 
 	partialResultOfEachRow := w.getPartialResultsOfEachRow(w.groupKeyBuf, finalConcurrency)
 
-	numRows := chk.NumRows()
-	rows := make([]chunk.Row, 1)
+	// Aggregate all rows belonging to the same local group in one call. The
+	// AggFunc contract explicitly accepts a slice of rows for one group, but the
+	// old path invoked it once per row.  Keeping the row order inside each slice
+	// preserves order-sensitive aggregates while removing per-row interface
+	// dispatch and repeated evaluator setup.  This is the split-local partial
+	// aggregation step; the final worker still merges the resulting states.
 	allMemDelta := int64(0)
 	exprCtx := ctx.GetExprCtx()
-	for i := 0; i < numRows; i++ {
-		partialResult := partialResultOfEachRow[i]
-		rows[0] = chk.GetRow(i)
+	for _, group := range groupRowsByPartialResult(chk, partialResultOfEachRow) {
 		for j, af := range w.aggFuncs {
-			memDelta, err := af.UpdatePartialResult(exprCtx.GetEvalCtx(), rows, partialResult[j])
+			memDelta, err := af.UpdatePartialResult(exprCtx.GetEvalCtx(), group.rows, group.partialResults[j])
 			if err != nil {
 				return err
 			}
@@ -282,6 +284,30 @@ func (w *HashAggPartialWorker) updatePartialResult(ctx sessionctx.Context, chk *
 	w.memTracker.Consume(allMemDelta)
 	w.partialResultsMapMem.Add(allMemDelta)
 	return nil
+}
+
+type partialResultGroup struct {
+	partialResults []aggfuncs.PartialResult
+	rows           []chunk.Row
+}
+
+func groupRowsByPartialResult(chk *chunk.Chunk, partialResultsOfEachRow [][]aggfuncs.PartialResult) []partialResultGroup {
+	groups := make([]partialResultGroup, 0, len(partialResultsOfEachRow))
+	groupIndex := make(map[aggfuncs.PartialResult]int, len(partialResultsOfEachRow))
+	for rowIdx, partialResults := range partialResultsOfEachRow {
+		if len(partialResults) == 0 {
+			continue
+		}
+		partialResult := partialResults[0]
+		idx, ok := groupIndex[partialResult]
+		if !ok {
+			idx = len(groups)
+			groupIndex[partialResult] = idx
+			groups = append(groups, partialResultGroup{partialResults: partialResults})
+		}
+		groups[idx].rows = append(groups[idx].rows, chk.GetRow(rowIdx))
+	}
+	return groups
 }
 
 func (w *HashAggPartialWorker) shuffleIntermData(finalConcurrency int) {
