@@ -99,3 +99,33 @@ func TestPushdownDiagnosticNeverIncludesProviderPayloadsOrCredentials(t *testing
 		}
 	}
 }
+
+func TestScanDiagnosticCalibrateUsesOnlyObservedCounters(t *testing.T) {
+	diagnostic := ScanDiagnostic{
+		Rows:           100,
+		Bytes:          1000,
+		RemoteRequests: 4,
+		PhaseTimings: map[string]time.Duration{
+			"decode":   20 * time.Millisecond,
+			"read":     40 * time.Millisecond,
+			"manifest": 3 * time.Millisecond,
+			"footer":   2 * time.Millisecond,
+		},
+	}
+	calibration, ok := diagnostic.Calibrate()
+	if !ok || calibration.Rows != 100 || calibration.Bytes != 1000 {
+		t.Fatalf("unexpected calibration: %#v, ok=%v", calibration, ok)
+	}
+	if calibration.DecodeNanosPerRow != float64(200*time.Microsecond) ||
+		calibration.ReadNanosPerByte != float64(40*time.Microsecond) ||
+		calibration.ReadNanosPerReq != float64(10*time.Millisecond) ||
+		calibration.ManifestNanos != float64(3*time.Millisecond) ||
+		calibration.FooterNanos != float64(2*time.Millisecond) {
+		t.Fatalf("unexpected calibration rates: %#v", calibration)
+	}
+
+	missing, ok := (ScanDiagnostic{PhaseTimings: map[string]time.Duration{"read": time.Millisecond}}).Calibrate()
+	if ok || missing.DecodeNanosPerRow != 0 || missing.ReadNanosPerByte != 0 {
+		t.Fatalf("incomplete diagnostic must not calibrate: %#v, ok=%v", missing, ok)
+	}
+}

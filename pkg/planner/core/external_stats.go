@@ -63,7 +63,7 @@ func externalScanStatsQuality(scan *PhysicalTableScan, joinKeys []*expression.Co
 			}
 		}
 	}
-	if scan.Schema() != nil && len(scan.Schema().Columns) > 0 {
+	if stats != nil && scan.Schema() != nil && len(scan.Schema().Columns) > 0 {
 		quality.rowWidthKnown = getAvgRowSize(stats, scan.Schema().Columns) > 0
 	}
 	if scan.Table.ID != 0 {
