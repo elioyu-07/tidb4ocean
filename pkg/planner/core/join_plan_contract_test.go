@@ -36,7 +36,9 @@ func TestHashJoinHintPlanEquivalence(t *testing.T) {
 	query := "select l.id, l.weight + r.payload from join_left l join join_right r on l.id = r.id order by l.id"
 	defaultRows := tk.MustQuery(query).Rows()
 	hashRows := tk.MustQuery("select /*+ HASH_JOIN(l, r) */ l.id, l.weight + r.payload from join_left l join join_right r on l.id = r.id order by l.id").Rows()
+	indexRows := tk.MustQuery("select /*+ INL_JOIN(l, r) */ l.id, l.weight + r.payload from join_left l join join_right r on l.id = r.id order by l.id").Rows()
 	require.Equal(t, defaultRows, hashRows)
+	require.Equal(t, defaultRows, indexRows)
 
 	plan := tk.MustQuery("explain select /*+ HASH_JOIN(l, r) */ l.id, l.weight + r.payload from join_left l join join_right r on l.id = r.id").Rows()
 	planText := make([]string, 0, len(plan))
@@ -46,4 +48,12 @@ func TestHashJoinHintPlanEquivalence(t *testing.T) {
 		}
 	}
 	require.Contains(t, strings.Join(planText, "\n"), "HashJoin")
+	indexPlan := tk.MustQuery("explain select /*+ INL_JOIN(l, r) */ l.id, l.weight + r.payload from join_left l join join_right r on l.id = r.id").Rows()
+	indexPlanText := make([]string, 0, len(indexPlan))
+	for _, row := range indexPlan {
+		for _, value := range row {
+			indexPlanText = append(indexPlanText, value.(string))
+		}
+	}
+	require.Contains(t, strings.Join(indexPlanText, "\n"), "IndexJoin")
 }
