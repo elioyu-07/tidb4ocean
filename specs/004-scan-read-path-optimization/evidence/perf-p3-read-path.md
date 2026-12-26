@@ -363,3 +363,29 @@ universal speedup; the correctness and reduced per-row dispatch are the
 guaranteed parts of this change.
 The full eight-scenario Spark table above remains based on `72c2fc0`; this
 split-local change has not been folded into a new Spark matrix yet.
+
+## Latest Spark comparison after split-local batching 2026-12-26
+
+The matrix was rerun after `425dfbe` against the same six-file MinIO/Iceberg
+snapshot and real TiKV-backed listener. Spark 3.5.3 used `local[2]`, Hadoop
+S3A, vectorized Parquet, filter pushdown, code generation, and local
+aggregation; aggregate pushdown stayed disabled. Each side used one warmup and
+five timed runs; P95 is the maximum sample. Result values and row counts were
+identical in all eight scenarios.
+
+| Scenario | TiDB `425dfbe` P50/P95 | Spark P50/P95 | Faster |
+|---|---:|---:|---|
+| equality `id = 2000004` | 0.051s / 0.053s | 205 / 264ms | TiDB (4.0x) |
+| range `id >= 50000` | 0.904s / 1.112s | 240 / 315ms | Spark (3.8x) |
+| selective range `id >= 1500000` | 0.458s / 0.652s | 190 / 223ms | Spark (2.4x) |
+| full `SUM(id)` | 0.558s / 0.704s | 189 / 221ms | Spark (2.9x) |
+| projection `SUM(id)` | 0.559s / 0.749s | 176 / 197ms | Spark (3.2x) |
+| `LIMIT 100` | 0.495s / 0.701s | 170 / 229ms | Spark (2.9x) |
+| residual `(id + 0) >= 50000` | 0.948s / 1.024s | 188 / 320ms | Spark (5.0x) |
+| `GROUP BY id % 10` + `COUNT/SUM` | 0.908s / 0.949s | 248 / 303ms | Spark (3.7x) |
+
+This is the first complete Spark matrix whose TiDB side contains the
+split-local batching change. The mechanism improves the GROUP BY path only in
+some runs; the remaining gap is still dominated by scan/decode cost and TiDB's
+row-oriented aggregate state updates. No benchmark feature was disabled on
+Spark or hidden on TiDB.
