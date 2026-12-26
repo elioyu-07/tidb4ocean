@@ -458,9 +458,9 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 			return err
 		}
 		if batch.Columnar != nil {
-			e.metrics.Bytes += batch.Bytes
 			if e.columnarCountEnabled && len(e.residualConditions) == 0 {
 				e.metrics.Rows += int64(batch.Columnar.RowCount)
+				e.metrics.Bytes += batch.Bytes
 				e.columnarSumValue += int64(batch.Columnar.RowCount)
 				batch.Columnar.Release()
 				continue
@@ -486,6 +486,7 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 			if batch.Columnar != nil {
 				if e.columnarCountEnabled {
 					e.metrics.Rows += int64(batch.Columnar.RowCount)
+					e.metrics.Bytes += batch.Bytes
 					e.columnarSumValue += int64(batch.Columnar.RowCount)
 					batch.Columnar.Release()
 					continue
@@ -493,6 +494,7 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 				column := e.sourceColumnValues(batch.Columnar)
 				if column != nil {
 					e.metrics.Rows += int64(batch.Columnar.RowCount)
+					e.metrics.Bytes += batch.Bytes
 					for _, value := range column {
 						if value.IsNull() {
 							continue
