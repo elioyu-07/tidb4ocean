@@ -16,7 +16,7 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 
 - [ ] T004 [P] Add planner tests for IndexJoin vs HashJoin alternatives and hint-equivalence.
 - [ ] T005 [P] Add statistics freshness/unknown-cost tests for external scan bytes, row counts, NDV, and row width.
-- [ ] T006 [P] Define bounded `JoinKeySet` (`distinct_count` ≤ 50,000; serialized `bytes` ≤ 4 MiB) and connector collection-pushdown request contracts with pinned snapshot/schema identity.
+- [x] T006 [P] Define bounded `JoinKeySet` (`distinct_count` ≤ 50,000; serialized `bytes` ≤ 4 MiB) and connector collection-pushdown request contracts with pinned snapshot/schema identity.
 - [ ] T007 [P] Add contract tests for NULL, duplicates, empty sets, over-budget sets, unsupported connectors, cancellation, and fallback reasons.
 
 ## Phase 3 - Default plan selection (P1)
