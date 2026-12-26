@@ -282,3 +282,29 @@ that value (including zero for an empty scan) without starting aggregate
 workers. Against the earlier full-count reference (**2.68s P50**), the new
 path measured **0.54s P50** over five runs (about **80% faster**); the returned
 count remained `2,000,005`.
+
+## Final Spark comparison on latest code 2026-12-26
+
+After the SUM/COUNT work, the latest checkout `72c2fc0` was rebuilt and rerun
+against the same MinIO/Iceberg snapshot and real TiKV setup. Spark 3.5.3 used
+the same `local[2]` Hadoop S3A configuration, with aggregate pushdown disabled
+but vectorized Parquet, filter pushdown, code generation, and local aggregation
+left enabled. Each side used one warm-up plus five timed runs; all result values
+and row counts matched.
+
+| Scenario | TiDB `72c2fc0` P50/P95 | Spark P50/P95 | Faster |
+|---|---:|---:|---|
+| equality `id = 2000004` | 0.05s / 0.05s | 217 / 256ms | TiDB (4.3x) |
+| range `id >= 50000` | 0.98s / 1.09s | 231 / 296ms | Spark (4.2x) |
+| selective range `id >= 1500000` | 0.35s / 0.41s | 181 / 196ms | Spark (1.9x) |
+| full `SUM(id)` | 0.64s / 0.79s | 179 / 203ms | Spark (3.6x) |
+| projection `SUM(id)` | 0.64s / 1.03s | 173 / 200ms | Spark (3.7x) |
+| `LIMIT 100` | 0.50s / 0.80s | 129 / 145ms | Spark (3.9x) |
+| residual `(id + 0) >= 50000` | 1.29s / 1.48s | 204 / 215ms | Spark (6.3x) |
+| `GROUP BY id % 10` | 1.18s / 1.31s | 279 / 299ms | Spark (4.2x) |
+
+The equality case remains TiDB's clear win because it reads one row group
+(167 B, `selected=1/pruned=6`). Non-selective range reads all seven groups and
+301.3 MB, so Spark's fused vectorized scan/aggregate remains faster. This table
+is the current comparison limit: unlike the earlier `e570ebe` table, it
+includes the latest SUM/COUNT fast paths.
