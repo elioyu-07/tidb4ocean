@@ -796,7 +796,7 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	}
 	probeSide := 1 - buildSide
 	sides := [2]string{"left", "right"}
-	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:none, stale-statistics:%t",
+	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:%t",
 		method, sides[buildSide], sides[probeSide], physicalPlanHasStaleStats(join))
 }
 
