@@ -144,3 +144,33 @@ The mixed plan remains visible: the build side is `IcebergTableFullScan`, while 
 ## Cleanup
 
 The temporary 4400/4401 TiDB listeners and the `hybrid_perf` fixture are test-only. Stop both listeners and remove the temporary catalog/database after collecting evidence; do not include credentials or object URLs in committed evidence.
+
+## Spark comparison 2026-12-26 — same MinIO Parquet data
+
+Spark 3.5.3 (`local[2]`, Hadoop S3A, vectorized Parquet) and the latest TiDB
+binary at `cb55a83` read the same six Parquet files from the same MinIO bucket.
+Each scenario used one warm-up followed by five timed executions; P50 is the
+median and P95 is the maximum of those five samples. TiDB uses two bounded
+external split workers; Spark uses two local executor slots. Result counts and
+aggregate values were identical in every case.
+
+| Scenario | TiDB P50/P95 | Spark P50/P95 | Faster engine |
+|---|---:|---:|---|
+| equality `id = 2000004` | 0.05s / 0.05s | 183 / 268ms | TiDB (3.7×) |
+| range `id >= 50000` | 5.61s / 6.72s | 217 / 294ms | Spark (25.8×) |
+| selective range `id >= 1500000` | 1.77s / 2.91s | 175 / 184ms | Spark (10.1×) |
+| full `COUNT(*)` | 2.68s / 4.01s | 102 / 139ms | Spark (26.2×) |
+| projection `COUNT(id)` | 2.55s / 3.51s | 172 / 229ms | Spark (14.8×) |
+| `LIMIT 100` | 0.66s / 1.30s | 122 / 146ms | Spark (5.4×) |
+| residual `(id + 0) >= 50000` | 4.25s / 6.34s | 197 / 203ms | Spark (21.6×) |
+| aggregation `GROUP BY id % 10` | 4.08s / 4.83s | 260 / 292ms | Spark (15.7×) |
+| TiKV-style lookup join + aggregate | 4.17s / 5.32s | 1.47s / 1.62s | Spark (2.8×) |
+
+Spark's physical plan shows `Batched: true` and Parquet `PushedFilters` for the
+simple equality/range predicates; the residual expression only pushes
+`IsNotNull(id)`. TiDB's equality plan reports `selected_row_groups=1`,
+`pruned_row_groups=6`, `read_files=1`; the non-selective range reports all seven
+row groups selected. The comparison is intentionally scoped to this local
+MinIO/S3A setup: Spark's vectorized reader and TiDB's row-oriented executor
+have different conversion costs, so the numbers are engine/connector evidence,
+not a universal production benchmark.
