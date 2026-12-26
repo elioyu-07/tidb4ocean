@@ -81,6 +81,32 @@ func TestExternalTableReaderExecVectorizedColumnarResidual(t *testing.T) {
 	require.Equal(t, []int64{3, 4, 8}, []int64{batch.Columns[0][0].GetInt64(), batch.Columns[0][1].GetInt64(), batch.Columns[0][2].GetInt64()})
 }
 
+func TestExternalTableReaderExecVectorizedResidualUsesSourceOffsetAfterPrune(t *testing.T) {
+	sctx := mock.NewContext()
+	vars := variable.NewSessionVars(nil)
+	// payload is source column offset 1, but appears at compact child index 0
+	// after pruning id. The residual expression must still read payload.
+	payload := &expression.Column{ID: 11, Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	constant := &expression.Constant{Value: types.NewIntDatum(3), RetType: types.NewFieldType(mysql.TypeLonglong)}
+	condition := expression.NewFunctionInternal(sctx, ast.GE, types.NewFieldType(mysql.TypeTiny), payload, constant)
+	tableInfo := &model.TableInfo{Columns: []*model.ColumnInfo{
+		{ID: 10, Offset: 0, FieldType: *types.NewFieldType(mysql.TypeLonglong)},
+		{ID: 11, Offset: 1, FieldType: *types.NewFieldType(mysql.TypeLonglong)},
+	}}
+	reader := newExternalTableReaderExec(vars, expression.NewSchema(payload), 1, tableInfo, []*expression.Column{payload}, 0)
+	reader.SetEvalContext(sctx.GetExprCtx().GetEvalCtx())
+	reader.SetResidualConditions([]expression.Expression{condition})
+	reader.acceptedProjection = []int{1}
+	batch := &external.ColumnarBatch{RowCount: 5, Projection: []int{1}, Columns: [][]types.Datum{{
+		types.NewIntDatum(1), types.NewIntDatum(3), types.NewIntDatum(4), types.NewIntDatum(2), types.NewIntDatum(8),
+	}}}
+	optimized, err := reader.applyColumnarResidual(context.Background(), batch)
+	require.NoError(t, err)
+	require.True(t, optimized)
+	require.Equal(t, 3, batch.RowCount)
+	require.Equal(t, []int64{3, 4, 8}, []int64{batch.Columns[0][0].GetInt64(), batch.Columns[0][1].GetInt64(), batch.Columns[0][2].GetInt64()})
+}
+
 type executorColumnarSumReader struct{ emitted bool }
 
 func (r *executorColumnarSumReader) Open(context.Context) error { return nil }

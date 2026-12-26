@@ -171,6 +171,12 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Contains(t, analyzed[2][5], "external_task:{")
 	require.Contains(t, analyzed[2][5], "rows:2")
 	tk.MustQuery("SELECT COUNT(*) FROM orders").Check(testkit.Rows("2"))
+	// The source offset for amount is 1, but the pruned child schema for these
+	// queries contains only amount at chunk index 0. Keep this regression here
+	// so projection pruning cannot silently read id instead of amount.
+	tk.MustQuery("SELECT amount FROM orders ORDER BY amount").Check(testkit.Rows("10", "20"))
+	tk.MustQuery("SELECT SUM(amount) FROM orders").Check(testkit.Rows("30"))
+	tk.MustQuery("SELECT amount FROM orders WHERE amount = 20").Check(testkit.Rows("20"))
 	explain := tk.MustQuery("EXPLAIN SELECT COUNT(*) FROM orders").Rows()
 	require.Equal(t, "root", explain[0][2])
 	tk.MustQuery("SELECT id FROM orders LIMIT 1").Check(testkit.Rows("1"))

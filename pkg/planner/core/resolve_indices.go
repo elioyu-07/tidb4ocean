@@ -396,7 +396,23 @@ func (p *PhysicalTableReader) ResolveIndices() error {
 	if err != nil {
 		return err
 	}
-	return p.tablePlan.ResolveIndices()
+	if err := p.tablePlan.ResolveIndices(); err != nil {
+		return err
+	}
+	// External table scans may prune the logical source schema. Their reader
+	// still negotiates projection by source offsets, while parent expressions
+	// must use the compact child-chunk indexes. Remap the reader output columns
+	// after the child plan resolves so COUNT(arg), filters, and GROUP BY keep
+	// pointing at the right child column.
+	if scan, ok := p.tablePlan.(*PhysicalTableScan); ok && scan.Table != nil && scan.Table.IsExternal {
+		childSchema := p.tablePlan.Schema()
+		for _, column := range p.schema.Columns {
+			if index := childSchema.ColumnIndex(column); index >= 0 {
+				column.Index = index
+			}
+		}
+	}
+	return nil
 }
 
 // ResolveIndices implements Plan interface.

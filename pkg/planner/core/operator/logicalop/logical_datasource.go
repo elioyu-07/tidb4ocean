@@ -290,13 +290,10 @@ func (ds *DataSource) PredicatePushDown(predicates []expression.Expression, opt 
 
 // PruneColumns implements base.LogicalPlan.<2nd> interface.
 func (ds *DataSource) PruneColumns(parentUsedCols []*expression.Column, opt *optimizetrace.LogicalOptimizeOp) (base.LogicalPlan, error) {
-	// External readers currently return rows in the authoritative Iceberg
-	// schema order. Keep the full logical schema so predicate columns retain
-	// their original offsets; pruning here would reindex a filter column while
-	// the executor still projects against the source row layout.
-	if ds.TableInfo != nil && ds.TableInfo.IsExternal {
-		return ds, nil
-	}
+	// External readers carry source offsets separately from the child chunk
+	// indexes. PhysicalTableReader.ResolveIndices remaps its output columns
+	// after this pruning pass, so external scans can use normal column pruning
+	// without decoding unused payload columns.
 	used := expression.GetUsedList(ds.SCtx().GetExprCtx().GetEvalCtx(), parentUsedCols, ds.Schema())
 
 	exprCols := expression.ExtractColumnsFromExpressions(nil, ds.AllConds, nil)

@@ -82,15 +82,7 @@ func newExternalTableReaderExec(
 ) *ExternalTableReaderExec {
 	columnOffsets := make([]int, len(columns))
 	for i, column := range columns {
-		// A non-primary-key TiDB table may carry the synthetic _tidb_rowid in
-		// the scan schema. External sources do not expose that virtual column;
-		// projectRow supplies a deterministic placeholder instead of indexing
-		// past the source row.
-		if column.ID == model.ExtraHandleID {
-			columnOffsets[i] = -1
-		} else {
-			columnOffsets[i] = column.Index
-		}
+		columnOffsets[i] = sourceOffsetForColumn(tableInfo, column)
 	}
 	reader := &ExternalTableReaderExec{
 		BaseExecutorV2: exec.NewBaseExecutorV2(vars, schema, id),
@@ -105,6 +97,27 @@ func newExternalTableReaderExec(
 		reader.scanStats = vars.StmtCtx.RuntimeStatsColl.GetBasicRuntimeStats(scanPlanID)
 	}
 	return reader
+}
+
+// sourceOffsetForColumn returns the stable source offset for a planner column.
+// Column.Index is deliberately not used here: after column pruning it is the
+// compact child-chunk index, while the external reader negotiates projection
+// using the source table's offsets. Column IDs survive pruning and are shared
+// by the scan schema, parent expressions, and table metadata.
+func sourceOffsetForColumn(tableInfo *model.TableInfo, column *expression.Column) int {
+	if column == nil || column.ID == model.ExtraHandleID {
+		return -1
+	}
+	if tableInfo != nil {
+		for _, info := range tableInfo.Columns {
+			if info.ID == column.ID {
+				return info.Offset
+			}
+		}
+	}
+	// Legacy/mock plans may not carry table metadata. Preserve their existing
+	// behavior as a safe fallback.
+	return column.Index
 }
 
 func newExternalTableReaderExecFromPlan(
@@ -281,13 +294,22 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 }
 
 // Next returns one chunk of mock External Source rows.
-func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) error {
+func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (retErr error) {
 	start := time.Now()
 	if !e.firstBatchSet {
 		e.firstBatchAt = start
 	}
 	ctx = external.WithScanRuntimeRecorder(ctx, e.runtime)
 	defer func() {
+		// A reader error invalidates the whole statement. Do not expose rows
+		// fetched before that error, and do not publish them as a successful
+		// scan in the fail-closed metrics surface.
+		if retErr != nil {
+			req.Reset()
+			e.metrics.Rows = 0
+			e.metrics.Bytes = 0
+			e.publishMetrics()
+		}
 		if e.scanStats != nil {
 			e.scanStats.Record(time.Since(start), req.NumRows())
 		}
@@ -657,17 +679,19 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 	if len(columns) == 0 {
 		return false, nil
 	}
-	maxOffset := -1
+	maxIndex := -1
+	columnSources := make(map[int]int, len(columns))
 	fieldTypes := make([]*types.FieldType, 0)
 	for _, column := range columns {
-		if column.Index > maxOffset {
-			maxOffset = column.Index
+		if column.Index > maxIndex {
+			maxIndex = column.Index
 		}
+		columnSources[column.Index] = sourceOffsetForColumn(e.tableInfo, column)
 	}
-	if maxOffset < 0 {
+	if maxIndex < 0 {
 		return false, nil
 	}
-	fieldTypes = make([]*types.FieldType, maxOffset+1)
+	fieldTypes = make([]*types.FieldType, maxIndex+1)
 	for i := range fieldTypes {
 		fieldTypes[i] = types.NewFieldType(mysql.TypeLonglong)
 	}
@@ -694,7 +718,7 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 		}
 	}
 	for _, column := range columns {
-		if _, ok := sourceToBatch[column.Index]; !ok {
+		if _, ok := sourceToBatch[columnSources[column.Index]]; !ok {
 			return false, nil
 		}
 	}
@@ -705,7 +729,11 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 	}
 
 	input := chunk.NewChunkWithCapacity(fieldTypes, batch.RowCount)
-	for source := 0; source <= maxOffset; source++ {
+	for index := 0; index <= maxIndex; index++ {
+		// A column index not present in the residual expression list is a
+		// planner gap. Keep it as NULL so VecEvalBool cannot accidentally read
+		// an unrelated projected column.
+		source, hasSource := columnSources[index]
 		batchColumn, ok := sourceToBatch[source]
 		for row := 0; row < batch.RowCount; row++ {
 			if row&1023 == 0 {
@@ -714,12 +742,12 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 				}
 			}
 			var value types.Datum
-			if ok && batchColumn < len(batch.Columns) && row < len(batch.Columns[batchColumn]) {
+			if hasSource && ok && batchColumn < len(batch.Columns) && row < len(batch.Columns[batchColumn]) {
 				value = batch.Columns[batchColumn][row]
 			} else {
 				value = types.NewDatum(nil)
 			}
-			input.AppendDatum(source, &value)
+			input.AppendDatum(index, &value)
 		}
 	}
 	vecEnabled := true
@@ -770,7 +798,7 @@ func (e *ExternalTableReaderExec) sourceProjection() []int {
 	}
 	for _, condition := range e.residualConditions {
 		for _, column := range expression.ExtractColumns(condition) {
-			add(column.Index)
+			add(sourceOffsetForColumn(e.tableInfo, column))
 		}
 	}
 	slices.Sort(projection)
@@ -778,19 +806,34 @@ func (e *ExternalTableReaderExec) sourceProjection() []int {
 }
 
 func (e *ExternalTableReaderExec) rowForResidual(row []types.Datum) []types.Datum {
-	if len(e.acceptedProjection) == 0 {
-		return row
+	maxIndex := -1
+	columns := make([]*expression.Column, 0)
+	for _, condition := range e.residualConditions {
+		columns = append(columns, expression.ExtractColumns(condition)...)
 	}
-	maxOffset := -1
-	for _, offset := range e.acceptedProjection {
-		if offset > maxOffset {
-			maxOffset = offset
+	for _, column := range columns {
+		if column.Index > maxIndex {
+			maxIndex = column.Index
 		}
 	}
-	full := make([]types.Datum, maxOffset+1)
-	for i, offset := range e.acceptedProjection {
-		if i < len(row) && offset >= 0 {
-			full[offset] = row[i]
+	if maxIndex < 0 {
+		return row
+	}
+	full := make([]types.Datum, maxIndex+1)
+	for _, column := range columns {
+		source := sourceOffsetForColumn(e.tableInfo, column)
+		rowOffset := source
+		if len(e.acceptedProjection) > 0 {
+			rowOffset = -1
+			for projectedOffset, sourceOffset := range e.acceptedProjection {
+				if sourceOffset == source {
+					rowOffset = projectedOffset
+					break
+				}
+			}
+		}
+		if column.Index >= 0 && rowOffset >= 0 && rowOffset < len(row) {
+			full[column.Index] = row[rowOffset]
 		}
 	}
 	return full
