@@ -24,6 +24,7 @@ import (
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	lakeexternal "github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -1668,7 +1669,7 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	// Missing or pseudo statistics on an external inner side make lookup cost
 	// estimates unsafe. Keep explicit INL-family hints as an override, but use
 	// the conservative HashJoin alternatives by default.
-	if !hasForceIndexJoinFamilyHint(p) {
+	if lakeexternal.LakeCapabilityEnabled() && !hasForceIndexJoinFamilyHint(p) {
 		candidates = filterStaleExternalIndexJoinCandidates(candidates)
 	}
 
