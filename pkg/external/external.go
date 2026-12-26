@@ -661,6 +661,7 @@ func PinnedSnapshotContextForObject(objectContext ExternalObjectContext) externa
 // NewReaderWithPushdown negotiates source operations once and passes the
 // immutable object context to a connector without reloading Catalog metadata.
 func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, objectContext ExternalObjectContext, request PushdownRequest) (BatchReader, NegotiatedPushdown, error) {
+	request.Context = ctx
 	if err := validateReaderRequest(tableInfo); err != nil {
 		return nil, NegotiatedPushdown{}, err
 	}

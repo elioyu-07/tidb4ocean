@@ -6,6 +6,7 @@
 package external_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
@@ -26,7 +27,7 @@ func TestCapabilityNegotiationLeavesUnsupportedFilterResidual(t *testing.T) {
 }
 
 func TestCapabilityNegotiationPreservesPinnedSnapshotContext(t *testing.T) {
-	context := &scan.PinnedSnapshotContext{
+	snapshot := &scan.PinnedSnapshotContext{
 		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
 		VirtualObjectID:   1,
 		SchemaFingerprint: "schema",
@@ -35,9 +36,9 @@ func TestCapabilityNegotiationPreservesPinnedSnapshotContext(t *testing.T) {
 	}
 	negotiated := external.Negotiate(
 		external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter},
-		external.PushdownRequest{Projection: []int{1}, Filter: "id = 1", SnapshotContext: context},
+		external.PushdownRequest{Projection: []int{1}, Filter: "id = 1", SnapshotContext: snapshot},
 	)
-	require.Same(t, context, negotiated.SnapshotContext)
+	require.Same(t, snapshot, negotiated.SnapshotContext)
 	require.Equal(t, "id = 1", negotiated.AcceptedFilter)
 	require.Empty(t, negotiated.ResidualFilter)
 }
@@ -122,21 +123,21 @@ func TestCapabilityNegotiationRejectsMetadataRowCountWithFilter(t *testing.T) {
 }
 
 func TestJoinKeyCollectionNegotiationDeduplicatesAndPinsSnapshot(t *testing.T) {
-	context := &scan.PinnedSnapshotContext{
+	snapshot := &scan.PinnedSnapshotContext{
 		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
 		VirtualObjectID:   1,
 		SchemaFingerprint: "schema",
 		SnapshotID:        "snapshot",
 		ManifestList:      "manifest",
 	}
-	keySet := external.NewJoinKeySet([]int64{3, 1, 3, 2}, 1, context)
+	keySet := external.NewJoinKeySet([]int64{3, 1, 3, 2}, 1, snapshot)
 	require.Equal(t, []int64{1, 2, 3}, keySet.Values)
 	require.Equal(t, 3, keySet.DistinctCount)
 	require.Equal(t, 24, keySet.Bytes)
 
 	negotiated := external.Negotiate(
 		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
-		external.PushdownRequest{JoinKeySet: &keySet, SnapshotContext: context},
+		external.PushdownRequest{JoinKeySet: &keySet, SnapshotContext: snapshot},
 	)
 	require.True(t, negotiated.JoinKeySetAccepted)
 }
@@ -164,4 +165,23 @@ func TestJoinKeyCollectionNegotiationFallsBackDeterministically(t *testing.T) {
 	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &unsupported, SnapshotContext: &otherContext})
 	require.False(t, negotiated.JoinKeySetAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackSnapshotInvalid)
+}
+
+func TestJoinKeyCollectionNegotiationHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	snapshot := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	keySet := external.NewJoinKeySet([]int64{1}, 0, snapshot)
+	negotiated := external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
+		external.PushdownRequest{Context: ctx, JoinKeySet: &keySet, SnapshotContext: snapshot},
+	)
+	require.False(t, negotiated.JoinKeySetAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackCancelled)
 }

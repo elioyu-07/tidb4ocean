@@ -6,6 +6,7 @@
 package external
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -85,6 +86,7 @@ const (
 	FallbackJoinKeyTooManyBytes FallbackReason = "join_key_collection_too_many_bytes"
 	FallbackJoinKeyDuplicate    FallbackReason = "join_key_collection_not_deduplicated"
 	FallbackJoinKeyNull         FallbackReason = "join_key_collection_null_key"
+	FallbackCancelled           FallbackReason = "cancelled"
 )
 
 // JoinKeySet is the connector-neutral, bounded integer key vector used by
@@ -195,6 +197,7 @@ func (s CapabilitySet) SupportsFilterOperation(operation FilterOperation) bool {
 // context is immutable statement metadata shared by Catalog resolution and the
 // scan; connectors must not replace it with a fresh lookup.
 type PushdownRequest struct {
+	Context    context.Context
 	Projection []int
 	Filter     string
 	Limit      int64
@@ -232,6 +235,9 @@ type NegotiatedPushdown struct {
 // partially accepted predicates remain available as a complete residual filter.
 func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPushdown {
 	result := NegotiatedPushdown{SnapshotContext: request.SnapshotContext}
+	if request.Context != nil && request.Context.Err() != nil {
+		result.addFallback(FallbackCancelled)
+	}
 	if request.SnapshotContext != nil {
 		if err := request.SnapshotContext.Validate(); err != nil {
 			result.addFallback(FallbackSnapshotInvalid)
@@ -285,7 +291,10 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 	}
 	if request.JoinKeySet != nil {
 		result.JoinKeySet = request.JoinKeySet
-		if !capabilities.Supports(CapabilityJoinKeyCollection) {
+		if request.Context != nil && request.Context.Err() != nil {
+			// Keep the whole request rejected when cancellation wins the race
+			// with negotiation; callers must not start connector work.
+		} else if !capabilities.Supports(CapabilityJoinKeyCollection) {
 			result.addFallback(FallbackJoinKeyUnsupported)
 		} else if reason := request.JoinKeySet.validate(); reason != "" {
 			result.addFallback(reason)
