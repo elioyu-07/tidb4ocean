@@ -11,6 +11,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/external/scan"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -190,4 +191,21 @@ func TestJoinKeyCollectionNegotiationHonorsCancellation(t *testing.T) {
 	)
 	require.False(t, negotiated.JoinKeySetAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackCancelled)
+}
+
+func TestNewJoinKeySetFromDatumsExtractsNullsAndRejectsUnsupportedTypes(t *testing.T) {
+	snapshot := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	keySet, err := external.NewJoinKeySetFromDatums(types.MakeDatums(int64(3), nil, uint64(1), int64(3)), snapshot)
+	require.NoError(t, err)
+	require.Equal(t, []int64{1, 3}, keySet.Values)
+	require.Equal(t, 1, keySet.NullCount)
+
+	_, err = external.NewJoinKeySetFromDatums(types.MakeDatums("3"), snapshot)
+	require.Error(t, err)
 }
