@@ -778,6 +778,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{
 		Projection:         f.projection,
 		RowGroupPredicates: f.rowGroupPredicates,
+		PreserveColumnar:   true,
 	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil
 }
@@ -799,7 +800,11 @@ func (r parquetSplitReader) Next(ctx context.Context) (externalscan.ExternalBatc
 	if err != nil {
 		return externalscan.ExternalBatch{}, err
 	}
-	return externalscan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: batch.Rows}, nil
+	rows := any(batch.Rows)
+	if batch.Columnar != nil {
+		rows = batch.Columnar
+	}
+	return externalscan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: rows, Bytes: batch.Bytes}, nil
 }
 
 func (r parquetSplitReader) Close() error { return r.reader.Close() }

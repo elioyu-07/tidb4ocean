@@ -46,6 +46,8 @@ type ExternalTableReaderExec struct {
 	reader              external.BatchReader
 	rows                [][]types.Datum
 	rowIdx              int
+	columnar            *external.ColumnarBatch
+	columnarRowIdx      int
 	eof                 bool
 	columnOffsets       []int
 	metrics             external.ScanMetrics
@@ -161,6 +163,8 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	}
 	e.rows = e.rows[:0]
 	e.rowIdx = 0
+	e.columnar = nil
+	e.columnarRowIdx = 0
 	e.eof = false
 	e.metrics = external.ScanMetrics{}
 	e.terminalError = nil
@@ -271,6 +275,18 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 		requiredRows = e.MaxChunkSize()
 	}
 	for req.NumRows() < requiredRows {
+		for e.columnar != nil && e.columnarRowIdx < e.columnar.RowCount && req.NumRows() < requiredRows {
+			if err := e.appendColumnarRow(req, e.columnar, e.columnarRowIdx); err != nil {
+				e.terminalError = err
+				return err
+			}
+			e.columnarRowIdx++
+		}
+		if e.columnar != nil && e.columnarRowIdx >= e.columnar.RowCount {
+			e.columnar.Release()
+			e.columnar = nil
+			e.columnarRowIdx = 0
+		}
 		for e.rowIdx < len(e.rows) && req.NumRows() < requiredRows {
 			row, err := e.projectRow(e.rows[e.rowIdx])
 			if err != nil {
@@ -307,6 +323,19 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			_ = e.Close()
 			return err
 		}
+		if batch.Columnar != nil && len(e.residualConditions) == 0 {
+			e.columnar = batch.Columnar
+			e.columnarRowIdx = 0
+			continue
+		}
+		if batch.Columnar != nil {
+			batch.Rows, err = batch.MaterializeRows()
+			if err != nil {
+				e.terminalError = err
+				_ = e.Close()
+				return err
+			}
+		}
 		batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
 		if err != nil {
 			e.terminalError = err
@@ -322,6 +351,41 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 	}
 	e.publishMetrics()
 	e.publishRuntimeStats()
+	return nil
+}
+
+// appendColumnarRow writes one source columnar row directly into the TiDB
+// chunk. This avoids constructing an intermediate [][]Datum row slice for
+// scans that have no residual predicate; the chunk remains column-oriented
+// while the source batch is consumed.
+func (e *ExternalTableReaderExec) appendColumnarRow(req *chunk.Chunk, batch *external.ColumnarBatch, row int) error {
+	if batch == nil || row < 0 || row >= batch.RowCount {
+		return errors.Errorf("invalid external columnar row %d", row)
+	}
+	for output, offset := range e.columnOffsets {
+		if offset == -1 {
+			datum := types.NewIntDatum(0)
+			req.AppendDatum(output, &datum)
+			continue
+		}
+		rowOffset := offset
+		if len(e.acceptedProjection) > 0 {
+			rowOffset = -1
+			for projectedOffset, sourceOffset := range e.acceptedProjection {
+				if sourceOffset == offset {
+					rowOffset = projectedOffset
+					break
+				}
+			}
+		}
+		if rowOffset < 0 || rowOffset >= len(batch.Columns) || row >= len(batch.Columns[rowOffset]) {
+			return errors.Errorf("external columnar batch has no source column offset %d", offset)
+		}
+		datum := batch.Columns[rowOffset][row]
+		req.AppendDatum(output, &datum)
+		e.metrics.Bytes += datum.EstimatedMemUsage()
+	}
+	e.metrics.Rows++
 	return nil
 }
 
@@ -439,6 +503,11 @@ func (e *ExternalTableReaderExec) Close() error {
 	e.publishRuntimeStats()
 	e.rows = nil
 	e.rowIdx = 0
+	if e.columnar != nil {
+		e.columnar.Release()
+	}
+	e.columnar = nil
+	e.columnarRowIdx = 0
 	e.eof = false
 	return err
 }

@@ -121,7 +121,7 @@ func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, pro
 		}
 		record := records.Record()
 		started := time.Now()
-		batch, err := recordBatchToExternal(record, d.Columnar)
+		batch, err := recordBatchToExternal(record, d.Columnar, projection)
 		external.RecordScanPhase(ctx, external.ScanPhaseConvert, time.Since(started))
 		if err != nil {
 			return nil, fmt.Errorf("convert Parquet batch for %s: %w", key, err)
@@ -167,7 +167,7 @@ func (d ArrowDecoder) ScanMetrics() external.ScanMetrics {
 	return *d.ReadStats
 }
 
-func recordBatchToExternal(record arrow.Record, columnar bool) (external.ExternalBatch, error) {
+func recordBatchToExternal(record arrow.Record, columnar bool, projection []int) (external.ExternalBatch, error) {
 	rowCount := int(record.NumRows())
 	columnCount := int(record.NumCols())
 	if columnar {
@@ -186,7 +186,7 @@ func recordBatchToExternal(record arrow.Record, columnar bool) (external.Externa
 			columns[col] = values
 		}
 		return external.ExternalBatch{
-			Columnar: &external.ColumnarBatch{RowCount: rowCount, Columns: columns, Bytes: bytes},
+			Columnar: &external.ColumnarBatch{RowCount: rowCount, Columns: columns, Projection: append([]int(nil), projection...), Bytes: bytes},
 			Bytes:    bytes,
 		}, nil
 	}

@@ -821,12 +821,13 @@ func (r *parallelBatchReader) Open(ctx context.Context) error {
 type parallelBatchConsumer struct{ results chan<- ExternalBatch }
 
 func (c parallelBatchConsumer) Consume(ctx context.Context, batch externalscan.ExternalBatch) error {
-	rows, ok := batch.Rows.([][]types.Datum)
-	if !ok {
+	rows, rowsOK := batch.Rows.([][]types.Datum)
+	columnar, columnarOK := batch.Rows.(*ColumnarBatch)
+	if !rowsOK && !columnarOK {
 		return fmt.Errorf("parallel external batch has unsupported rows type %T", batch.Rows)
 	}
 	select {
-	case c.results <- ExternalBatch{SplitID: batch.SplitID, SnapshotID: batch.SnapshotID, Rows: rows, Bytes: batch.Bytes}:
+	case c.results <- ExternalBatch{SplitID: batch.SplitID, SnapshotID: batch.SnapshotID, Rows: rows, Columnar: columnar, Bytes: batch.Bytes}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

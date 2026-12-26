@@ -409,7 +409,7 @@ func setupExternalConnector() {
 	external.SetLakeCapabilityEnabled(true)
 	icebergFactory := iceberg.NewConnectorFactoryWithReader(
 		&iceberg.RESTCatalog{BaseURL: catalogURL}, iceberg.AvroManifestLoader{Store: store}, store,
-		externalparquet.ArrowDecoder{Store: store, Retries: 2}, 2,
+		externalparquet.ArrowDecoder{Store: store, Retries: 2, BatchSize: 65536, Columnar: true}, 2,
 	)
 	external.RegisterConnector("iceberg", icebergFactory)
 	external.RegisterConnectorDisplayName("iceberg", "Iceberg")

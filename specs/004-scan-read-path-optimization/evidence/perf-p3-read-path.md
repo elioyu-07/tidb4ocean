@@ -174,3 +174,24 @@ row groups selected. The comparison is intentionally scoped to this local
 MinIO/S3A setup: Spark's vectorized reader and TiDB's row-oriented executor
 have different conversion costs, so the numbers are engine/connector evidence,
 not a universal production benchmark.
+
+## Columnar-path follow-up 2026-12-26
+
+To absorb the largest Spark advantage, the latest work keeps Arrow-decoded
+columnar batches through the split controller and appends them directly into
+TiDB chunks for scans without residual predicates. Arrow batches are bounded at
+65,536 rows to respect the query byte budget. On the same MinIO data, a forced
+decode diagnostic (`SUM(id)`, Spark aggregate pushdown disabled) measured:
+
+| Scenario | TiDB before columnar | TiDB with columnar path | Spark forced-decode |
+|---|---:|---:|---:|
+| full `SUM(id)` | not previously isolated (full `COUNT(*)`: 2.68s) | 0.84s P50 (3 runs) | 201ms P50 |
+| equality `SUM(id)` | 0.05s P50 | 0.05s P50 | 271ms P50 |
+| range `SUM(id)` | 5.61s P50 (`COUNT(*)`) | 4.33s P50 | 270ms P50 |
+| residual `(id+0)>=50000` + `SUM(id)` | 4.25s P50 (`COUNT(*)`) | 6.19s P50 | 207ms P50 |
+
+The columnar path removes most full-scan row materialization overhead (about
+3× improvement versus the earlier full-count reference), but residual row-wise
+expression evaluation remains the dominant range bottleneck. This is an honest
+intermediate result: next optimization target is vectorized evaluation of safe
+residual predicates, not hiding the remaining gap.
