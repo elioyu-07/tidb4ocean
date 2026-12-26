@@ -806,8 +806,60 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 		// that a candidate was rejected when no candidate filtering happened.
 		rejected = "unrecorded"
 	}
-	return fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:%s, stale-statistics:%t",
+	info := fmt.Sprintf(", join-method:%s, build:%s, probe:%s, source-metrics:external-scan, rejected-alternatives:%s, stale-statistics:%t",
 		method, sides[buildSide], sides[probeSide], rejected, staleStats)
+	if stats := join.StatsInfo(); stats != nil && stats.RowCount > 0 {
+		info += fmt.Sprintf(", join-est-rows:%g", stats.RowCount)
+	}
+	if rows, bytes, ok := externalJoinRuntimeMetrics(join); ok {
+		info += fmt.Sprintf(", source-rows:%d, source-bytes:%d", rows, bytes)
+	}
+	return info
+}
+
+// externalJoinRuntimeMetrics returns only metrics that were actually recorded
+// by the external scan. A missing diagnostic is intentionally not rendered as
+// zero: EXPLAIN must distinguish "not observed" from a zero-row scan.
+func externalJoinRuntimeMetrics(join *basePhysicalJoin) (rows, bytes int64, ok bool) {
+	if join == nil {
+		return 0, 0, false
+	}
+	ids := make(map[int64]struct{})
+	collectExternalScanTableIDs(join, ids)
+	for id := range ids {
+		diagnostic, found := lakeexternal.LastScanDiagnostic(id)
+		if !found {
+			continue
+		}
+		rows += diagnostic.Rows
+		bytes += diagnostic.Bytes
+		ok = true
+	}
+	return rows, bytes, ok
+}
+
+func collectExternalScanTableIDs(plan base.PhysicalPlan, ids map[int64]struct{}) {
+	if plan == nil {
+		return
+	}
+	if scan, ok := plan.(*PhysicalTableScan); ok {
+		if scan.Table != nil && scan.Table.IsExternal && scan.Table.ID != 0 {
+			ids[scan.Table.ID] = struct{}{}
+		}
+	}
+	if reader, ok := plan.(*PhysicalTableReader); ok {
+		for _, child := range reader.TablePlans {
+			collectExternalScanTableIDs(child, ids)
+		}
+	}
+	if reader, ok := plan.(*PhysicalIndexReader); ok {
+		for _, child := range reader.IndexPlans {
+			collectExternalScanTableIDs(child, ids)
+		}
+	}
+	for _, child := range plan.Children() {
+		collectExternalScanTableIDs(child, ids)
+	}
 }
 
 func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {

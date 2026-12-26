@@ -17,6 +17,7 @@ package core
 import (
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/property"
@@ -69,6 +70,19 @@ func TestMixedJoinExplainInfoTracksStaleStatistics(t *testing.T) {
 	right.SetStats(&property.StatsInfo{StatsVersion: statistics.PseudoVersion})
 	require.True(t, physicalPlanHasStaleStats(join))
 	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:true")
+}
+
+func TestMixedJoinExplainInfoIncludesRecordedSourceMetrics(t *testing.T) {
+	native := &PhysicalTableScan{Table: &model.TableInfo{ID: 1001}}
+	externalTable := &PhysicalTableScan{Table: &model.TableInfo{ID: 1002, IsExternal: true}}
+	external.SetScanDiagnostic(1002, external.ScanDiagnostic{Rows: 123, Bytes: 4567})
+	join := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
+	join.SetStats(&property.StatsInfo{RowCount: 10})
+	join.SetChildren(native, externalTable)
+
+	info := mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0)
+	require.Contains(t, info, "join-est-rows:10")
+	require.Contains(t, info, "source-rows:123, source-bytes:4567")
 }
 
 func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
