@@ -17,6 +17,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"io"
 	"runtime/trace"
 	"sync"
 	"sync/atomic"
@@ -25,9 +26,11 @@ import (
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/execdetails"
@@ -148,6 +151,67 @@ func columnarSumSourceColumn(expr expression.Expression) (*expression.Column, bo
 	default:
 		return nil, false
 	}
+}
+
+// NextColumnar and ColumnarValuesForOutput are used only by the narrow fused
+// grouped-aggregation path. Ordinary projection execution still uses the
+// evaluator suite and chunk contract.
+func (e *ProjectionExec) NextColumnar(ctx context.Context) (*external.ColumnarBatch, error) {
+	child, ok := e.Children(0).(interface {
+		NextColumnar(context.Context) (*external.ColumnarBatch, error)
+	})
+	if !ok {
+		return nil, io.EOF
+	}
+	return child.NextColumnar(ctx)
+}
+
+func (e *ProjectionExec) ColumnarValuesForOutput(batch *external.ColumnarBatch, output int) ([]types.Datum, bool) {
+	if output < 0 || output >= len(e.exprs) {
+		return nil, false
+	}
+	return e.columnarValuesForExpr(batch, e.exprs[output])
+}
+
+func (e *ProjectionExec) columnarValuesForExpr(batch *external.ColumnarBatch, expr expression.Expression) ([]types.Datum, bool) {
+	child, ok := e.Children(0).(interface {
+		ColumnarSourceColumn(*external.ColumnarBatch, *expression.Column) ([]types.Datum, bool)
+	})
+	if !ok {
+		return nil, false
+	}
+	if column, ok := expr.(*expression.Column); ok {
+		return child.ColumnarSourceColumn(batch, column)
+	}
+	scalar, ok := expr.(*expression.ScalarFunction)
+	if !ok || len(scalar.GetArgs()) != 2 || scalar.FuncName.L != ast.Mod {
+		if scalar, castOK := expr.(*expression.ScalarFunction); castOK && scalar.FuncName.L == ast.Cast && len(scalar.GetArgs()) == 1 {
+			return e.columnarValuesForExpr(batch, scalar.GetArgs()[0])
+		}
+		return nil, false
+	}
+	column, ok := scalar.GetArgs()[0].(*expression.Column)
+	constant, constantOK := scalar.GetArgs()[1].(*expression.Constant)
+	if !ok || !constantOK || constant.Value.IsNull() || constant.Value.Kind() != types.KindInt64 {
+		return nil, false
+	}
+	values, ok := child.ColumnarSourceColumn(batch, column)
+	if !ok {
+		return nil, false
+	}
+	modulus := constant.Value.GetInt64()
+	if modulus == 0 {
+		return nil, false
+	}
+	result := make([]types.Datum, len(values))
+	for i, value := range values {
+		if value.IsNull() {
+			result[i] = types.NewDatum(nil)
+		} else {
+			result[i] = types.NewIntDatum(value.GetInt64() % modulus)
+		}
+	}
+	return result, true
 }
 
 // Open implements the Executor Open interface.

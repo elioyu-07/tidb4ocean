@@ -455,6 +455,130 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (r
 	return nil
 }
 
+// NextColumnar exposes the filtered source batch to a tightly-scoped fused
+// executor. It is intentionally separate from Next: ordinary plans retain the
+// existing chunk contract, while the grouped columnar fast path can consume
+// Arrow/Datum columns without first materializing every row.
+func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.ColumnarBatch, error) {
+	if e.columnarSumEnabled {
+		return nil, errors.New("columnar aggregate fast path already enabled")
+	}
+	if e.eof {
+		return nil, io.EOF
+	}
+	if err := e.openReader(ctx); err != nil {
+		return nil, err
+	}
+	for {
+		batch, err := e.reader.Next(ctx)
+		if err == io.EOF {
+			e.eof = true
+			closeErr := e.reader.Close()
+			e.reader = nil
+			if closeErr != nil {
+				return nil, closeErr
+			}
+			e.publishMetrics()
+			e.publishRuntimeStats()
+			return nil, io.EOF
+		}
+		if err != nil {
+			_ = e.Close()
+			return nil, err
+		}
+		if batch.Columnar != nil {
+			if len(e.residualConditions) > 0 {
+				optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
+				if filterErr != nil {
+					_ = e.Close()
+					return nil, filterErr
+				}
+				if !optimized {
+					batch.Rows, err = batch.MaterializeRows()
+					if err != nil {
+						_ = e.Close()
+						return nil, err
+					}
+					batch.Columnar = nil
+				}
+			}
+			if batch.Columnar != nil {
+				if batch.Columnar.RowCount == 0 {
+					batch.Columnar.Release()
+					continue
+				}
+				e.metrics.Rows += int64(batch.Columnar.RowCount)
+				for _, values := range batch.Columnar.Columns {
+					for _, value := range values[:batch.Columnar.RowCount] {
+						e.metrics.Bytes += value.EstimatedMemUsage()
+					}
+				}
+				return batch.Columnar, nil
+			}
+		}
+		if batch.Rows == nil {
+			batch.Rows, err = batch.MaterializeRows()
+			if err != nil {
+				_ = e.Close()
+				return nil, err
+			}
+		}
+		batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
+		if err != nil {
+			_ = e.Close()
+			return nil, err
+		}
+		if len(batch.Rows) == 0 {
+			continue
+		}
+		// Preserve the source projection contract when a compatibility provider
+		// returns rows instead of Arrow columns.
+		columns := make([][]types.Datum, len(batch.Rows[0]))
+		for _, row := range batch.Rows {
+			for i, value := range row {
+				columns[i] = append(columns[i], value)
+			}
+		}
+		projection := append([]int(nil), e.acceptedProjection...)
+		if len(projection) == 0 {
+			projection = append(projection, e.columnOffsets...)
+		}
+		e.metrics.Rows += int64(len(batch.Rows))
+		for _, row := range batch.Rows {
+			for _, value := range row {
+				e.metrics.Bytes += value.EstimatedMemUsage()
+			}
+		}
+		return &external.ColumnarBatch{RowCount: len(batch.Rows), Columns: columns, Projection: projection}, nil
+	}
+}
+
+// ColumnarSourceColumn maps a planner column to its source column in a batch.
+func (e *ExternalTableReaderExec) ColumnarSourceColumn(batch *external.ColumnarBatch, column *expression.Column) ([]types.Datum, bool) {
+	if batch == nil || column == nil {
+		return nil, false
+	}
+	source := sourceOffsetForColumn(e.tableInfo, column)
+	projection := e.acceptedProjection
+	if len(projection) == 0 {
+		projection = batch.Projection
+	}
+	batchColumn := source
+	if len(projection) > 0 {
+		batchColumn = -1
+		for i, offset := range projection {
+			if offset == source {
+				batchColumn = i
+				break
+			}
+		}
+	}
+	if batchColumn < 0 || batchColumn >= len(batch.Columns) || len(batch.Columns[batchColumn]) < batch.RowCount {
+		return nil, false
+	}
+	return batch.Columns[batchColumn][:batch.RowCount], true
+}
+
 func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chunk.Chunk) error {
 	if e.columnarSumDone {
 		e.publishMetrics()

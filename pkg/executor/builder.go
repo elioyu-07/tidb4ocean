@@ -2017,7 +2017,84 @@ func (b *executorBuilder) buildHashAgg(v *plannercore.PhysicalHashAgg) exec.Exec
 	if b.err != nil {
 		return nil
 	}
+	if projection, ok := src.(*ProjectionExec); ok {
+		if spec, ok := columnarGroupAggSpecForPlan(v, projection); ok {
+			return newColumnarGroupAggExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), projection, spec)
+		}
+	}
 	return b.buildHashAggFromChildExec(src, v)
+}
+
+func columnarGroupAggSpecForPlan(v *plannercore.PhysicalHashAgg, projection *ProjectionExec) (columnarGroupAggSpec, bool) {
+	var spec columnarGroupAggSpec
+	if projection == nil || len(v.GroupByItems) != 1 || len(v.AggFuncs) == 0 {
+		return spec, false
+	}
+	if _, ok := projection.Children(0).(interface {
+		NextColumnar(context.Context) (*external.ColumnarBatch, error)
+	}); !ok {
+		return spec, false
+	}
+	groupColumn, ok := v.GroupByItems[0].(*expression.Column)
+	if !ok || groupColumn.Index < 0 || groupColumn.Index >= len(projection.exprs) {
+		return spec, false
+	}
+	groupExpr, ok := projection.exprs[groupColumn.Index].(*expression.ScalarFunction)
+	if !ok || groupExpr.FuncName.L != ast.Mod || len(groupExpr.GetArgs()) != 2 {
+		return spec, false
+	}
+	if _, ok := groupExpr.GetArgs()[0].(*expression.Column); !ok {
+		return spec, false
+	}
+	constant, ok := groupExpr.GetArgs()[1].(*expression.Constant)
+	if !ok || constant.Value.IsNull() || constant.Value.Kind() != types.KindInt64 || constant.Value.GetInt64() == 0 {
+		return spec, false
+	}
+	spec.groupInput = groupColumn.Index
+	countSeen, sumSeen, firstSeen := false, false, false
+	for index, agg := range v.AggFuncs {
+		if agg.HasDistinct || len(agg.OrderByItems) > 0 {
+			return columnarGroupAggSpec{}, false
+		}
+		switch agg.Name {
+		case ast.AggFuncCount:
+			if countSeen || (len(agg.Args) != 0 && (len(agg.Args) != 1 || func() bool { _, ok := agg.Args[0].(*expression.Constant); return !ok }())) {
+				return columnarGroupAggSpec{}, false
+			}
+			countSeen = true
+			spec.countOutput = index
+		case ast.AggFuncSum:
+			if sumSeen || len(agg.Args) != 1 {
+				return columnarGroupAggSpec{}, false
+			}
+			sumColumn, ok := agg.Args[0].(*expression.Column)
+			if !ok || sumColumn.Index < 0 || sumColumn.Index >= len(projection.exprs) || !columnarSumSourceColumnSupported(projection.exprs[sumColumn.Index]) {
+				return columnarGroupAggSpec{}, false
+			}
+			sumSeen = true
+			spec.sumInput = sumColumn.Index
+			spec.sumOutput = index
+		case ast.AggFuncFirstRow:
+			if firstSeen || len(agg.Args) != 1 {
+				return columnarGroupAggSpec{}, false
+			}
+			firstColumn, ok := agg.Args[0].(*expression.Column)
+			if !ok || firstColumn.Index < 0 || firstColumn.Index >= len(projection.exprs) {
+				return columnarGroupAggSpec{}, false
+			}
+			firstSeen = true
+			spec.firstInput = firstColumn.Index
+			spec.firstOutput = index
+		default:
+			return columnarGroupAggSpec{}, false
+		}
+	}
+	return spec, countSeen && sumSeen && firstSeen
+}
+
+func columnarSumSourceColumnSupported(expr expression.Expression) bool {
+	column, ok := columnarSumSourceColumn(expr)
+	return ok && column != nil && column.RetType != nil && column.RetType.EvalType() == types.ETInt
 }
 
 func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *plannercore.PhysicalHashAgg) *aggregate.HashAggExec {
