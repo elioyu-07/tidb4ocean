@@ -29,9 +29,11 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/aggfuncs"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/parser/terror"
 	"github.com/pingcap/tidb/pkg/sessionctx"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/codec"
@@ -117,6 +119,13 @@ func GetGroupKey(ctx sessionctx.Context, input *chunk.Chunk, groupKey [][]byte, 
 	exprCtx := ctx.GetExprCtx()
 	for _, item := range groupByItems {
 		tp := item.GetType(ctx.GetExprCtx().GetEvalCtx())
+		if fastKey, ok, fastErr := fastModuloGroupKey(ctx, input, groupKey, item, tp); ok {
+			if fastErr != nil {
+				return nil, fastErr
+			}
+			groupKey = fastKey
+			continue
+		}
 
 		buf, err := expression.GetColumn(tp.EvalType(), numRows)
 		if err != nil {
@@ -155,6 +164,46 @@ func GetGroupKey(ctx sessionctx.Context, input *chunk.Chunk, groupKey [][]byte, 
 		expression.PutColumn(buf)
 	}
 	return groupKey[:numRows], nil
+}
+
+// fastModuloGroupKey handles the common `integer_column % integer_constant`
+// grouping key without invoking the generic scalar-expression evaluator for
+// every row. It is deliberately restricted to integer return types; all other
+// expressions retain the existing codec/NULL semantics.
+func fastModuloGroupKey(ctx sessionctx.Context, input *chunk.Chunk, groupKey [][]byte, item expression.Expression, tp *types.FieldType) ([][]byte, bool, error) {
+	if tp == nil || tp.EvalType() != types.ETInt {
+		return groupKey, false, nil
+	}
+	scalar, ok := item.(*expression.ScalarFunction)
+	if !ok || scalar.FuncName.L != ast.Mod || len(scalar.GetArgs()) != 2 {
+		return groupKey, false, nil
+	}
+	column, ok := scalar.GetArgs()[0].(*expression.Column)
+	if !ok {
+		return groupKey, false, nil
+	}
+	constant, ok := scalar.GetArgs()[1].(*expression.Constant)
+	if !ok || constant.Value.IsNull() {
+		return groupKey, false, nil
+	}
+	modulus := constant.Value.GetInt64()
+	if modulus == 0 {
+		return groupKey, false, nil
+	}
+	values, err := expression.GetColumn(types.ETInt, input.NumRows())
+	if err != nil {
+		return groupKey, true, err
+	}
+	for row := 0; row < input.NumRows(); row++ {
+		if input.Column(column.Index).IsNull(row) {
+			values.AppendNull()
+			continue
+		}
+		values.AppendInt64(input.GetRow(row).GetInt64(column.Index) % modulus)
+	}
+	groupKey, err = codec.HashGroupKey(ctx.GetSessionVars().StmtCtx.TimeZone(), input.NumRows(), values, groupKey, tp)
+	expression.PutColumn(values)
+	return groupKey, true, err
 }
 
 // HashAggRuntimeStats record the HashAggExec runtime stat

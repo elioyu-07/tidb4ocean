@@ -308,3 +308,18 @@ The equality case remains TiDB's clear win because it reads one row group
 301.3 MB, so Spark's fused vectorized scan/aggregate remains faster. This table
 is the current comparison limit: unlike the earlier `e570ebe` table, it
 includes the latest SUM/COUNT fast paths.
+
+## GROUP BY key micro-optimization 2026-12-26
+
+As the first P1.5 step, `HashAgg` now recognizes the safe integer shape
+`column % integer_constant` when building group keys. It computes modulo
+values directly into a vector and reuses the normal group-key codec; NULL,
+zero-modulus, non-integer, and complex expressions use the existing fallback.
+A regression test compares encoded keys byte-for-byte with the general path.
+
+On the same real snapshot, `GROUP BY id % 10` with `COUNT` and `SUM` moved
+from **1.18s P50** on `72c2fc0` to **1.12s P50** in the new build (about **5%
+faster**). This is intentionally a small first step: the dominant remaining
+cost is per-row aggregate state updates. The next P1.5 change should add
+split-local partial aggregation rather than overstate this key-calculation
+gain.
