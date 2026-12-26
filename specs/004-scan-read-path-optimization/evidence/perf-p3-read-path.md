@@ -389,3 +389,28 @@ split-local batching change. The mechanism improves the GROUP BY path only in
 some runs; the remaining gap is still dominated by scan/decode cost and TiDB's
 row-oriented aggregate state updates. No benchmark feature was disabled on
 Spark or hidden on TiDB.
+
+## EXPLAIN ANALYZE bottleneck breakdown 2026-12-26
+
+The current TiDB binary (`425dfbe`) was inspected on the same snapshot. The
+operator times below are pipeline times (they must not be added together):
+
+| Query shape | Root time | External scan | Rows / bytes | Main observation |
+|---|---:|---:|---|---|
+| `id >= 50000` + `SUM` | 1.12s | 919.6ms | 1,950,005 / 301.3MB | scan/decode dominates; no row-group pruning |
+| `id % 10` + `COUNT/SUM` | 836ms | 703ms | 1,950,005 / 301.3MB | scan is ~84%; projection + row aggregation are secondary |
+| `(id + 0) >= 50000` + `SUM` | 848ms | 657.8ms | 1,950,005 / 301.3MB | residual scalar filter adds projection/selection CPU |
+| equality `id = 2000004` + `SUM` | 35.8ms | 35.7ms | 1 / 167B | one row group read, six pruned; TiDB wins |
+
+For the range and GROUP BY plans, `external_task` reports six files and seven
+selected row groups with `pruned_row_groups=0`; the 301.3MB payload is therefore
+the first-order cost. HashAgg partial-worker `tot_exec` is 437.7ms (range SUM)
+and 310.4ms (GROUP BY), but its wall time is gated by the scan pipeline. The
+split-local batching change removes repeated aggregate interface dispatch, yet
+it cannot remove row materialization or the cast/modulo projection.
+
+Spark's corresponding physical plan keeps `Batched: true` at the Parquet scan,
+pushes `GreaterThanOrEqual(id,50000)`, reads only `struct<id:bigint>`, and uses
+one `ColumnarToRow` boundary followed by whole-stage-codegen filtering and
+aggregation. That is the primary mechanism behind Spark's 2.4–5.0x advantage
+on non-selective scenarios; it is not an aggregate algorithm difference alone.
