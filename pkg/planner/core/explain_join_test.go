@@ -17,11 +17,14 @@ package core
 import (
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/property"
 	"github.com/pingcap/tidb/pkg/statistics"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,12 +34,12 @@ func TestMixedJoinExplainInfo(t *testing.T) {
 
 	hash := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	hash.SetChildren(native, external)
-	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
+	require.Equal(t, ", join-method:hash, build:left, probe:right, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true, external-cost:unknown:rows,bytes,ndv,row_width",
 		mixedJoinExplainInfo(&hash.basePhysicalJoin, "hash", 0))
 
 	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{}}
 	index.SetChildren(native, external)
-	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true",
+	require.Equal(t, ", join-method:index, build:right, probe:left, source-metrics:external-scan, rejected-alternatives:unrecorded, stale-statistics:true, external-cost:unknown:rows,bytes,ndv,row_width",
 		mixedJoinExplainInfo(&index.basePhysicalJoin, "index", 1))
 
 	hash.RejectedAlternatives = []string{"index_join(stale_statistics)"}
@@ -110,4 +113,29 @@ func TestFilterStaleExternalIndexJoinCandidatesRecordsReason(t *testing.T) {
 	filtered, rejected = filterStaleExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index, index})
 	require.Empty(t, filtered)
 	require.Equal(t, []string{"index_join(stale_statistics)"}, rejected)
+}
+
+func TestExternalScanStatsQualityTracksUnknownCostInputs(t *testing.T) {
+	key := &expression.Column{UniqueID: 11, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	scan := &PhysicalTableScan{Table: &model.TableInfo{ID: 2001, IsExternal: true}}
+	scan.SetSchema(expression.NewSchema(key))
+	scan.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100, ColNDVs: map[int64]float64{key.UniqueID: 80}})
+	external.SetScanDiagnostic(2001, external.ScanDiagnostic{Bytes: 4096})
+	quality := externalScanStatsQuality(scan, []*expression.Column{key})
+	require.True(t, quality.rowsKnown)
+	require.True(t, quality.bytesKnown)
+	require.True(t, quality.ndvKnown)
+	require.True(t, quality.rowWidthKnown)
+	require.Empty(t, quality.unknownReasons())
+
+	scan.SetStats(&property.StatsInfo{StatsVersion: statistics.PseudoVersion})
+	quality = externalScanStatsQuality(scan, []*expression.Column{key})
+	require.Equal(t, []string{"rows", "ndv"}, quality.unknownReasons())
+
+	// A scan with no schema cannot produce a trustworthy row-width estimate;
+	// absent runtime diagnostics also leave source bytes unknown.
+	missing := &PhysicalTableScan{Table: &model.TableInfo{ID: 2002, IsExternal: true}}
+	missing.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100})
+	quality = externalScanStatsQuality(missing, []*expression.Column{key})
+	require.Equal(t, []string{"bytes", "ndv", "row_width"}, quality.unknownReasons())
 }

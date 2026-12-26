@@ -811,6 +811,9 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	if stats := join.StatsInfo(); stats != nil && stats.RowCount > 0 {
 		info += fmt.Sprintf(", join-est-rows:%g", stats.RowCount)
 	}
+	if unknown := externalJoinUnknownCostReasons(join); len(unknown) > 0 {
+		info += ", external-cost:unknown:" + strings.Join(unknown, ",")
+	}
 	if rows, bytes, ok := externalJoinRuntimeMetrics(join); ok {
 		info += fmt.Sprintf(", source-rows:%d, source-bytes:%d", rows, bytes)
 	}
