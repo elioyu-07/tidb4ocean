@@ -135,6 +135,25 @@ func (r *executorColumnarSumReader) Next(context.Context) (external.ExternalBatc
 }
 func (r *executorColumnarSumReader) Close() error { return nil }
 
+type executorFilteredColumnarSumReader struct{ emitted bool }
+
+func (r *executorFilteredColumnarSumReader) Open(context.Context) error { return nil }
+func (r *executorFilteredColumnarSumReader) Next(context.Context) (external.ExternalBatch, error) {
+	if r.emitted {
+		return external.ExternalBatch{}, io.EOF
+	}
+	r.emitted = true
+	return external.ExternalBatch{Columnar: &external.ColumnarBatch{
+		// The residual filter compacts the first three values in place but the
+		// backing slice retains stale tail values. The SUM path must only scan
+		// ColumnarBatch.RowCount after compaction.
+		RowCount: 5, Projection: []int{0}, Columns: [][]types.Datum{{
+			types.NewIntDatum(1), types.NewIntDatum(3), types.NewIntDatum(4), types.NewIntDatum(2), types.NewIntDatum(8),
+		}},
+	}}, nil
+}
+func (r *executorFilteredColumnarSumReader) Close() error { return nil }
+
 type executorEmptyReader struct{}
 
 func (r *executorEmptyReader) Open(context.Context) error { return nil }
@@ -142,6 +161,17 @@ func (r *executorEmptyReader) Next(context.Context) (external.ExternalBatch, err
 	return external.ExternalBatch{}, io.EOF
 }
 func (r *executorEmptyReader) Close() error { return nil }
+
+type executorMetadataCountReader struct {
+	count int64
+}
+
+func (r *executorMetadataCountReader) Open(context.Context) error { return nil }
+func (r *executorMetadataCountReader) Next(context.Context) (external.ExternalBatch, error) {
+	return external.ExternalBatch{}, io.EOF
+}
+func (r *executorMetadataCountReader) Close() error                    { return nil }
+func (r *executorMetadataCountReader) MetadataRowCount() (int64, bool) { return r.count, true }
 
 func TestExternalTableReaderExecColumnarSumFastPath(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
@@ -157,6 +187,22 @@ func TestExternalTableReaderExecColumnarSumFastPath(t *testing.T) {
 	req.Reset()
 	require.NoError(t, exec.Next(context.Background(), req))
 	require.Zero(t, req.NumRows())
+}
+
+func TestExternalTableReaderExecColumnarSumFastPathHonorsResidualRowCount(t *testing.T) {
+	sctx := mock.NewContext()
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	constant := &expression.Constant{Value: types.NewIntDatum(3), RetType: types.NewFieldType(mysql.TypeLonglong)}
+	condition := expression.NewFunctionInternal(sctx, ast.GE, types.NewFieldType(mysql.TypeTiny), column, constant)
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	exec.SetEvalContext(sctx.GetExprCtx().GetEvalCtx())
+	exec.SetResidualConditions([]expression.Expression{condition})
+	exec.SetColumnarSumColumn(0)
+	exec.reader = &executorFilteredColumnarSumReader{}
+	req := chunk.New([]*types.FieldType{column.RetType}, 2, 2)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	require.Equal(t, int64(15), req.GetRow(0).GetInt64(0))
 }
 
 func TestExternalTableReaderExecColumnarCountFastPath(t *testing.T) {
@@ -183,6 +229,19 @@ func TestExternalTableReaderExecColumnarCountFastPathEmpty(t *testing.T) {
 	require.NoError(t, exec.Next(context.Background(), req))
 	require.Equal(t, 1, req.NumRows())
 	require.Zero(t, req.GetRow(0).GetInt64(0))
+}
+
+func TestExternalTableReaderExecMetadataCountFastPath(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	require.True(t, exec.EnableMetadataCount())
+	exec.reader = &executorMetadataCountReader{count: 10000005}
+	req := chunk.New([]*types.FieldType{column.RetType}, 2, 2)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	require.Equal(t, int64(10000005), req.GetRow(0).GetInt64(0))
 }
 
 func TestColumnarSumSourceColumnAcceptsIntegerCast(t *testing.T) {
@@ -364,12 +423,20 @@ func TestExternalTableReaderExecNegotiatesPushdownFromPinnedPlan(t *testing.T) {
 		&model.TableInfo{ID: 1004, ExternalConnector: "executor-pushdown"}, []*expression.Column{column}, 0, &objectContext)
 	require.NoError(t, err)
 	exec.SetPushdownFilter("id = 1 AND unsupported_fn(id)")
+	require.True(t, exec.SetExternalLimit(0, 100))
 	require.NoError(t, exec.openReader(context.Background()))
 	require.Equal(t, "id = 1", provider.request.AcceptedFilter)
 	require.Equal(t, "unsupported_fn(id)", provider.request.ResidualFilter)
+	require.Zero(t, provider.request.Limit)
 	exec.publishPushdownDiagnostic()
 	require.Equal(t, []string{"projection", "filter"}, exec.diagnostic.Pushdown.RequestedOperations)
 	require.Equal(t, []string{"projection", "filter"}, exec.diagnostic.Pushdown.AcceptedOperations)
+	require.NoError(t, exec.Close())
+
+	// With a fully accepted filter, the same source limit is safe to push.
+	exec.SetPushdownFilter("id = 1")
+	require.NoError(t, exec.openReader(context.Background()))
+	require.Equal(t, int64(100), provider.request.Limit)
 	require.NoError(t, exec.Close())
 
 	exec.SetPushdownFilter("unsupported_fn(id)")
@@ -386,7 +453,7 @@ func (p *executorPushdownProvider) NewReader(context.Context, *model.TableInfo) 
 }
 
 func (p *executorPushdownProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
-	return external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter, FilterOperations: []external.FilterOperation{external.FilterEqual}}, nil
+	return external.CapabilitySet{Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit, FilterOperations: []external.FilterOperation{external.FilterEqual}}, nil
 }
 
 func (p *executorPushdownProvider) NewReaderWithPushdown(_ context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {

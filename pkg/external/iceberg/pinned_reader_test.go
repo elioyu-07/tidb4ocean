@@ -95,6 +95,7 @@ func mustPinnedIdentity(t *testing.T, catalog string, namespace []string, table 
 
 var _ external.TableProvider = (*Provider)(nil)
 var _ external.PinnedTableProvider = (*Provider)(nil)
+var _ external.RowCountProvider = (*Provider)(nil)
 
 func TestProviderPlansStableFileSplitsFromPinnedContext(t *testing.T) {
 	provider := &Provider{
@@ -124,6 +125,48 @@ func TestProviderPlansStableFileSplitsFromPinnedContext(t *testing.T) {
 	require.Equal(t, "file", splits[0].Range.Kind())
 }
 
+func TestProviderRowCountUsesPinnedManifestRecordCounts(t *testing.T) {
+	provider := &Provider{
+		Namespace: "analytics",
+		Table:     "orders",
+		Manifests: staticManifestLoader{tasks: []ScanTask{{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"a.parquet"}, RecordCount: 7, RecordCountKnown: true}, {SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"b.parquet"}, RecordCount: 5, RecordCountKnown: true}}},
+	}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "iceberg-rest",
+	})
+	require.NoError(t, err)
+	count, exact, err := provider.RowCount(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.True(t, exact)
+	require.Equal(t, int64(12), count)
+}
+
+func TestProviderRowCountFallsBackWhenManifestCountUnknown(t *testing.T) {
+	provider := &Provider{
+		Namespace: "analytics",
+		Table:     "orders",
+		Manifests: staticManifestLoader{tasks: []ScanTask{{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"a.parquet"}}}},
+	}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "iceberg-rest",
+	})
+	require.NoError(t, err)
+	count, exact, err := provider.RowCount(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.False(t, exact)
+	require.Zero(t, count)
+}
+
+type staticManifestLoader struct{ tasks []ScanTask }
+
+func (l staticManifestLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
+	return append([]ScanTask(nil), l.tasks...), nil
+}
+
 func TestParsePartitionPredicatesFromNegotiatedFilter(t *testing.T) {
 	predicates := parsePartitionPredicates("region = 'us' AND id >= 100 AND deleted_at IS NULL")
 	require.Len(t, predicates, 3)
@@ -138,6 +181,7 @@ func TestProviderCapabilitiesIncludeSafeFilterAndMetadataPruning(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, caps.Supports(external.CapabilityProjection))
 	require.True(t, caps.Supports(external.CapabilityFilter))
+	require.True(t, caps.Supports(external.CapabilityLimit))
 	require.True(t, caps.Supports(external.CapabilityMetadataPruning))
 	require.True(t, caps.SupportsFilterOperation(external.FilterGreaterEqual))
 	require.True(t, caps.SupportsFilterOperation(external.FilterIsNull))
@@ -176,11 +220,12 @@ func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
 		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
 	})
 	require.NoError(t, err)
-	_, splits, factory, err := provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedFilter: "region = 'us'"})
+	_, splits, factory, err := provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedFilter: "region = 'us'", AcceptedLimit: 100, LimitAccepted: true})
 	require.NoError(t, err)
 	require.Len(t, splits, 1)
 	require.Equal(t, "us.parquet", splits[0].Range.(externalscan.FileRange).Path)
 	readerFactory, ok := factory.(icebergSplitReaderFactory)
 	require.True(t, ok)
 	require.Equal(t, []externalparquet.MetadataPredicate{{Column: 0, Operation: externalparquet.PredicateEqual, Value: "us"}}, readerFactory.rowGroupPredicates)
+	require.Equal(t, int64(100), readerFactory.limit)
 }

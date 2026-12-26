@@ -107,6 +107,16 @@ type ProjectionExec struct {
 	exprs            []expression.Expression
 }
 
+// SetExternalLimit forwards a safe row-count bound through a row-preserving
+// projection. The parent LimitExec still enforces the global result count.
+func (e *ProjectionExec) SetExternalLimit(offset, count uint64) bool {
+	child, ok := e.Children(0).(interface{ SetExternalLimit(uint64, uint64) bool })
+	if !ok {
+		return false
+	}
+	return child.SetExternalLimit(offset, count)
+}
+
 // EnableColumnarSum forwards a safe direct-column/cast projection to an
 // external reader. The projection itself remains in the plan, but the reader
 // can emit one partial SUM row instead of materializing every input row.
@@ -131,6 +141,17 @@ func (e *ProjectionExec) EnableColumnarCount() bool {
 		return false
 	}
 	return child.EnableColumnarCount()
+}
+
+// EnableMetadataCount forwards a pure COUNT(*) metadata fast path through a
+// row-preserving projection.  The projection itself remains in the plan; the
+// child connector still validates snapshot/deletion safety before accepting it.
+func (e *ProjectionExec) EnableMetadataCount() bool {
+	child, ok := e.Children(0).(interface{ EnableMetadataCount() bool })
+	if !ok {
+		return false
+	}
+	return child.EnableMetadataCount()
 }
 
 func columnarSumSourceColumn(expr expression.Expression) (*expression.Column, bool) {

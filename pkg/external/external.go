@@ -195,6 +195,21 @@ type PushdownTableProvider interface {
 	NewReaderWithPushdown(context.Context, ExternalObjectContext, NegotiatedPushdown) (BatchReader, error)
 }
 
+// RowCountProvider optionally answers an exact COUNT(*) from the immutable
+// statement snapshot.  The bool is false when connector metadata cannot prove
+// an exact value (for example, when delete files are present); callers must
+// then fall back to the regular scan path.
+type RowCountProvider interface {
+	RowCount(context.Context, ExternalObjectContext) (count int64, exact bool, err error)
+}
+
+// MetadataRowCountReader exposes a count obtained without opening data files.
+// ExternalTableReaderExec consumes it as one aggregate partial row while the
+// connector remains free to use its own metadata implementation.
+type MetadataRowCountReader interface {
+	MetadataRowCount() (count int64, exact bool)
+}
+
 // ParallelPushdownScanPlanProvider preserves bounded split execution while
 // applying the negotiated request to each connector-owned split reader.
 type ParallelPushdownScanPlanProvider interface {
@@ -676,6 +691,25 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 		}
 	}
 	negotiated := Negotiate(capabilities, request)
+	if negotiated.RowCountAccepted {
+		if rowCounter, ok := provider.(RowCountProvider); ok {
+			count, exact, err := rowCounter.RowCount(ctx, objectContext)
+			if err != nil {
+				return nil, negotiated, err
+			}
+			if exact && count >= 0 {
+				return &metadataRowCountReader{count: count}, negotiated, nil
+			}
+		}
+		// Capability is an opt-in claim, but a particular snapshot may still
+		// lack sufficient metadata.  Preserve correctness by falling back to a
+		// normal scan instead of returning a fabricated count.
+		negotiated.RowCountAccepted = false
+		negotiated.FallbackReasons = appendUniqueFallback(negotiated.FallbackReasons, FallbackRowCountUnavailable)
+		if negotiated.FallbackReason == "" {
+			negotiated.FallbackReason = FallbackRowCountUnavailable
+		}
+	}
 	if parallelProvider, ok := provider.(ParallelPushdownScanPlanProvider); ok {
 		snapshot, splits, factory, err := parallelProvider.PlanParallelScanWithPushdown(ctx, objectContext, negotiated)
 		if err != nil {
@@ -685,7 +719,14 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 		if !ok {
 			budget = externalscan.DefaultRuntime().NewQueryBudget()
 		}
-		reader := newParallelBatchReader(snapshot, splits, factory, 2, budget)
+		workers := 2
+		// A tiny source LIMIT does not benefit from opening every split. One
+		// bounded worker avoids fan-out/cancellation overhead; LimitExec still
+		// enforces the exact global result count.
+		if negotiated.LimitAccepted && negotiated.AcceptedLimit <= 1024 {
+			workers = 1
+		}
+		reader := newParallelBatchReader(snapshot, splits, factory, workers, budget)
 		reader.diagnostic.SetPushdownDiagnostic(pushdownDiagnosticFromNegotiated(request, negotiated))
 		return reader, negotiated, nil
 	}
@@ -700,6 +741,39 @@ func NewReaderWithPushdown(ctx context.Context, tableInfo *model.TableInfo, obje
 	return reader, negotiated, nil
 }
 
+type metadataRowCountReader struct {
+	count  int64
+	opened bool
+}
+
+func (r *metadataRowCountReader) Open(context.Context) error {
+	r.opened = true
+	return nil
+}
+
+func (r *metadataRowCountReader) Next(context.Context) (ExternalBatch, error) {
+	if !r.opened {
+		return ExternalBatch{}, errors.New("metadata row-count reader is not open")
+	}
+	return ExternalBatch{}, io.EOF
+}
+
+func (r *metadataRowCountReader) Close() error {
+	r.opened = false
+	return nil
+}
+
+func (r *metadataRowCountReader) MetadataRowCount() (int64, bool) { return r.count, true }
+
+func appendUniqueFallback(reasons []FallbackReason, reason FallbackReason) []FallbackReason {
+	for _, existing := range reasons {
+		if existing == reason {
+			return reasons
+		}
+	}
+	return append(reasons, reason)
+}
+
 func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated NegotiatedPushdown) externalscan.PushdownDiagnostic {
 	requested := make([]string, 0, 3)
 	accepted := make([]string, 0, 3)
@@ -712,6 +786,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	if request.Limit > 0 {
 		requested = append(requested, "limit")
 	}
+	if request.RowCount {
+		requested = append(requested, "row_count")
+	}
 	if len(negotiated.AcceptedProjection) > 0 {
 		accepted = append(accepted, "projection")
 	}
@@ -720,6 +797,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	}
 	if negotiated.LimitAccepted {
 		accepted = append(accepted, "limit")
+	}
+	if negotiated.RowCountAccepted {
+		accepted = append(accepted, "row_count")
 	}
 	fallbacks := make(map[string]int64, len(negotiated.FallbackReasons))
 	for _, reason := range negotiated.FallbackReasons {

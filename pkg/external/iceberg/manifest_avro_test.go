@@ -25,6 +25,7 @@ func TestAvroManifestLoaderPlansLiveDataFilesFromRealIcebergOCF(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []ScanTask{{
 		SnapshotID: "6822020834050607457", Manifest: "s3://warehouse/analytics/orders/metadata/bdcc99f1-8bd5-4f1a-b00a-ac97ff53c5bc-m0.avro", DataFiles: []string{"s3://warehouse/analytics/orders/data/00000-0-bdcc99f1-8bd5-4f1a-b00a-ac97ff53c5bc.parquet"},
+		RecordCount: 3, RecordCountKnown: true,
 	}}, tasks)
 }
 

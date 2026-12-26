@@ -21,6 +21,11 @@ const (
 	CapabilityFilter
 	CapabilityLimit
 	CapabilityMetadataPruning
+	// CapabilityRowCount allows a connector to answer a pure COUNT(*) from
+	// statement-pinned metadata without opening data files.  The connector must
+	// only advertise this when it can prove an exact count for the pinned
+	// snapshot; callers fall back to a normal scan otherwise.
+	CapabilityRowCount
 )
 
 // FilterOperation is a connector-declared, SQL-semantics-preserving predicate
@@ -58,10 +63,12 @@ const (
 	FallbackProjectionUnsupported FallbackReason = "projection_unsupported"
 	FallbackFilterUnsupported     FallbackReason = "filter_unsupported"
 	// FallbackUnsupportedFilter is kept as a readable alias for callers.
-	FallbackUnsupportedFilter FallbackReason = FallbackFilterUnsupported
-	FallbackPartialFilter     FallbackReason = "filter_partial"
-	FallbackLimitUnsupported  FallbackReason = "limit_unsupported"
-	FallbackSnapshotInvalid   FallbackReason = "snapshot_invalid"
+	FallbackUnsupportedFilter   FallbackReason = FallbackFilterUnsupported
+	FallbackPartialFilter       FallbackReason = "filter_partial"
+	FallbackLimitUnsupported    FallbackReason = "limit_unsupported"
+	FallbackRowCountUnsupported FallbackReason = "row_count_unsupported"
+	FallbackRowCountUnavailable FallbackReason = "row_count_unavailable"
+	FallbackSnapshotInvalid     FallbackReason = "snapshot_invalid"
 )
 
 // CapabilitySet is published by a Connector and consumed during planning.
@@ -110,9 +117,12 @@ func (s CapabilitySet) SupportsFilterOperation(operation FilterOperation) bool {
 // context is immutable statement metadata shared by Catalog resolution and the
 // scan; connectors must not replace it with a fresh lookup.
 type PushdownRequest struct {
-	Projection      []int
-	Filter          string
-	Limit           int64
+	Projection []int
+	Filter     string
+	Limit      int64
+	// RowCount requests an exact source-side COUNT(*). It is accepted only for
+	// an unfiltered scan; COUNT with predicates must retain SQL evaluation.
+	RowCount        bool
 	SnapshotContext *externalscan.PinnedSnapshotContext
 }
 
@@ -129,6 +139,8 @@ type NegotiatedPushdown struct {
 	AcceptedFilter     string
 	AcceptedLimit      int64
 	LimitAccepted      bool
+	RowCountRequested  bool
+	RowCountAccepted   bool
 	ResidualFilter     string
 	FallbackReason     FallbackReason
 	FallbackReasons    []FallbackReason
@@ -163,12 +175,31 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 	}
 
 	if request.Limit > 0 {
-		if capabilities.Supports(CapabilityLimit) {
+		// A source limit is only semantics-preserving when the source also
+		// accepted the complete filter. If a residual predicate remains in
+		// TiDB, limiting raw source rows could return fewer than the requested
+		// SQL rows after residual evaluation.
+		if residual == "" && capabilities.Supports(CapabilityLimit) {
 			result.AcceptedLimit = request.Limit
 			result.Limit = request.Limit
 			result.LimitAccepted = true
 		} else {
 			result.addFallback(FallbackLimitUnsupported)
+		}
+	}
+	if request.RowCount {
+		result.RowCountRequested = true
+		// A metadata row count is exact only for a pure unfiltered scan.  Any
+		// residual or accepted filter changes the qualifying-row count and must
+		// remain on the normal scan path.
+		if strings.TrimSpace(request.Filter) == "" && residual == "" && capabilities.Supports(CapabilityRowCount) {
+			result.RowCountAccepted = true
+		} else {
+			if !capabilities.Supports(CapabilityRowCount) {
+				result.addFallback(FallbackRowCountUnsupported)
+			} else {
+				result.addFallback(FallbackRowCountUnavailable)
+			}
 		}
 	}
 	return result

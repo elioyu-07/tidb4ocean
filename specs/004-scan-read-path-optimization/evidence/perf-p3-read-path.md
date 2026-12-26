@@ -526,3 +526,233 @@ P50 root `EXPLAIN ANALYZE` time of **334.3 ms**, while `fe7e407` measured
 local signal rather than a universal speedup claim. The final plan's static
 Projection/Selection/TableReader nodes show zero execution rows because the
 fused executor owns the source; external decoded bytes remain **133.9 MB**.
+
+## Latest main versus Spark re-run 2026-12-26
+
+The latest executable code was rebuilt from `6d9ea86` (the current `main` after
+`9676ba8`; the latter is documentation-only). Spark 3.5.3 used `local[2]` with
+Hadoop S3A 3.3.4. Both engines read the same six Parquet files from the same
+MinIO endpoint and Iceberg snapshot. Each scenario had one warm-up and five
+timed executions; P50 is the median and P95 is the maximum sample. Aggregate
+pushdown stayed disabled in Spark; vectorized Parquet, filter pushdown, code
+generation, and local aggregation stayed enabled. Every result value and row
+count matched between engines.
+
+| Scenario | TiDB `6d9ea86` P50/P95 | Spark P50/P95 | Faster by P50 |
+|---|---:|---:|---|
+| equality `id = 2000004` | 38.4 / 40.6 ms | 196.2 / 251.9 ms | TiDB 5.1x |
+| range `id >= 50000` | 227.3 / 267.6 ms | 232.4 / 293.2 ms | TiDB 1.02x (near tie) |
+| selective range `id >= 1500000` | 123.2 / 142.2 ms | 174.9 / 197.4 ms | TiDB 1.42x |
+| full `SUM(id)` | 195.7 / 201.6 ms | 211.8 / 274.0 ms | TiDB 1.08x |
+| projection `SUM(id)` | 221.7 / 298.0 ms | 174.0 / 197.8 ms | Spark 1.27x |
+| `LIMIT 100` | 484.3 / 656.5 ms | 126.7 / 182.8 ms | Spark 3.83x |
+| residual `(id + 0) >= 50000` | 393.4 / 561.7 ms | 183.1 / 214.3 ms | Spark 2.15x |
+| `GROUP BY id % 10` + `COUNT/SUM` | 361.6 / 445.8 ms | 252.0 / 307.6 ms | Spark 1.44x |
+
+The equality and selective-range wins come from row-group pruning; the equality
+plan reads one row group and prunes six. Projection, LIMIT, residual-expression,
+and grouped cases still expose Spark's lower-overhead vectorized/code-generated
+pipeline. These are same-host measurements with observable object-store/cache
+variance, so they are directional evidence rather than a universal production
+ratio.
+
+During this re-run a correctness issue was found and fixed before recording the
+table: the SUM fast path was summing stale tail values after an in-place residual
+compaction. `6d9ea86` bounds the source slice by `ColumnarBatch.RowCount` and
+adds a regression test; `SUM(id)` now matches `COUNT(*)+SUM(id)` for filtered
+scans.
+
+## LIMIT 100 plan analysis 2026-12-26
+
+The initial Spark row in the latest matrix used `base.limit(100).count()` after
+the comparison script had already executed `base.count()` as a schema/cache
+warm-up. That row is useful for the observed application shape, but it is not a
+strict apples-to-apples comparison with TiDB's
+`COUNT(*) FROM (SELECT id ... LIMIT 100)` statement.
+
+The fair Spark shape (`base.select("id").limit(100).count()`) was rerun with one
+warm-up and five timed executions. Spark P50/P95 were **232.8/281.3 ms**. The
+same SQL shape on TiDB `6d9ea86` measured **464.5/501.2 ms**. Thus the fair gap
+is about 2.0x, rather than the 3.83x shown by the original mixed-shape row.
+
+Spark's physical plan is:
+
+```text
+HashAggregate
+└─ GlobalLimit 100
+   └─ Exchange SinglePartition
+      └─ LocalLimit 100
+         └─ Scan parquet (Batched: true, Output: [], ReadSchema: struct<>)
+```
+
+The outer count lets Spark remove the `id` projection entirely; the vectorized
+Parquet scan only needs row cardinality and the local limit stops each task
+early. TiDB's corresponding `EXPLAIN ANALYZE` is:
+
+```text
+HashAgg
+└─ Limit 100
+   └─ TableReader
+      └─ IcebergTableFullScan
+```
+
+The external scan took roughly **470–650 ms** in repeated plans, with six files
+planned at concurrency two and terminal state `cancelled`. The metrics report
+zero rows/bytes because cancellation deliberately clears partial delivery; the
+time is spent starting split readers, opening the first Parquet batch, and
+cleaning up after the upper Limit stops consumption. `ExternalTableReaderExec`
+currently does not populate `PushdownRequest.Limit`, even though the Parquet
+decoder already exposes `DecodeWithLimit`. This leaves the source LIMIT above
+the external scan and is the main remaining cause of the gap. A follow-up should
+propagate `PhysicalLimit(offset+count)` into connector `PushdownOptions.Limit`
+and reduce split fan-out for very small limits.
+
+## External LIMIT pushdown follow-up 2026-12-26
+
+Commit `2313686` wires the safe direct-scan LIMIT path. `PhysicalLimit` now
+passes `OFFSET+COUNT` through `PushdownRequest.Limit`; Iceberg negotiates the
+capability, passes it to each Parquet split decoder, and uses one bounded worker
+for very small limits. The SQL Limit executor remains authoritative for global
+offset/count semantics, while connectors that do not advertise LIMIT simply
+fall back to the old path.
+
+On the same snapshot, `COUNT(*) FROM (SELECT id ... LIMIT 100)` changed from
+the pre-pushdown P50 **464.5 ms** to **107.4 ms** (five runs; P95 **130.9 ms**).
+`EXPLAIN ANALYZE` now reports `concurrency:1`, `state:succeeded`, `rows:100`,
+and approximately **7.03 KB** decoded bytes instead of a cancelled scan with
+zero published rows/bytes. `LIMIT 50,100` also returns exactly 100 rows and
+pushes a source bound of 150; the outer Limit still applies the offset.
+
+The fair Spark shape remained **232.8 ms P50**, so TiDB is now faster for this
+LIMIT case. This result is a local signal; the important guarantee is that the
+source reads only the requested prefix and unsupported connector/plan shapes
+retain the previous correctness-preserving fallback.
+
+Commit `bae7a7b` adds the residual-filter guard: if any predicate remains to be
+evaluated in TiDB, LIMIT is not accepted by negotiation, preventing a source
+prefix from being truncated before residual filtering.
+
+## Large-table full matrix 2026-12-26
+
+The `analytics.cancel_orders` Iceberg table was extended to **10,000,005 rows**
+across 14 Parquet files (latest pinned snapshot `2937385032606762685`). The
+latest TiDB executable includes the LIMIT pushdown and residual-filter guard;
+Spark is 3.5.3 with `local[2]`, Hadoop S3A 3.3.4, vectorized Parquet, filter
+pushdown, code generation, and local aggregation. Both engines read the same
+files and used identical SQL semantics. Each case used one warm-up plus three
+timed runs; P50 is the median and P95 the maximum. All result values and row
+counts matched.
+
+| Case | TiDB P50/P95 ms | Spark P50/P95 ms | Winner by P50 |
+|---|---:|---:|---|
+| equality hit | 145.6 / 152.6 | 367.5 / 410.8 | TiDB 2.5x |
+| equality miss | 78.3 / 78.4 | 216.4 / 294.9 | TiDB 2.8x |
+| selective range `id>=9000000` | 225.4 / 243.3 | 278.8 / 296.3 | TiDB 1.24x |
+| medium range `4M..6M` | 370.5 / 433.1 | 248.7 / 325.3 | Spark 1.49x |
+| broad range `id>=50000` | 780.0 / 849.2 | 496.7 / 520.0 | Spark 1.57x |
+| full `SUM(id)` | 660.0 / 762.1 | 407.5 / 424.3 | Spark 1.62x |
+| full `COUNT(*)` | 1,811.5 / 1,872.9 | 137.6 / 145.8 | Spark 13.2x |
+| projection `SUM(id)` | 872.9 / 982.9 | 391.6 / 397.9 | Spark 2.23x |
+| `LIMIT 100` count | 115.7 / 139.2 | 128.5 / 128.6 | TiDB 1.11x |
+| `LIMIT 1000` count | 94.2 / 97.8 | 153.1 / 155.4 | TiDB 1.63x |
+| residual `(id+0)>=9000000` | 1,104.5 / 1,182.5 | 441.5 / 479.2 | Spark 2.50x |
+| `GROUP BY id%10` | 1,274.4 / 1,391.0 | 694.3 / 765.5 | Spark 1.84x |
+| `GROUP BY id%100` | 1,301.7 / 1,428.7 | 703.0 / 716.7 | Spark 1.85x |
+| `COUNT(payload)` wide projection | 2,655.1 / 3,282.2 | 1,094.1 / 1,512.5 | Spark 2.43x |
+| `SUM(LENGTH(payload))` | 3,099.9 / 3,235.9 | 1,456.2 / 1,496.9 | Spark 2.13x |
+
+The plans explain the split: equality and selective ranges benefit from
+row-group pruning (equality reads one row-group); broad scans, residual scalar
+expressions, wide payload decoding, and grouped aggregation remain dominated by
+scan/decode and TiDB row materialization. Spark's full `COUNT(*)` is especially
+strong because its plan can use a vectorized/metadata-oriented count path,
+whereas TiDB still decodes the full external scan (about **1.51 GB** in
+`EXPLAIN ANALYZE`). The new source LIMIT path is now production-positive on
+small limits and does not regress the large-table correctness checks.
+
+## Generic metadata COUNT fast path 2026-12-26
+
+Commit `e16913e` adds a connector-neutral `CapabilityRowCount` /
+`RowCountProvider` contract. A pure `COUNT(*)` with no residual predicate asks
+the connector for an exact count tied to the statement's pinned snapshot. If
+the connector does not support the capability, lacks complete metadata, sees
+Iceberg delete files, or detects an overflow, negotiation rejects the request
+and the existing Parquet scan remains the correctness path. `COUNT(column)`,
+filtered counts, joins, grouping, and distinct counts are not covered by this
+fast path.
+
+The Iceberg implementation sums live data-file `record_count` values from the
+current snapshot manifests. When accepted, the executor emits one aggregate
+input row and avoids opening or decoding data files. Capability negotiation,
+manifest parsing, provider fallback, and executor behavior are covered by
+regression tests; the post-implementation wall-clock rerun is recorded below.
+
+### Post-implementation COUNT(*) rerun
+
+The rerun used the same pinned snapshot `2937385032606762685`, 10,000,005-row
+`analytics.cancel_orders` table, one warm-up plus three timed runs, and a
+persistent client per engine. TiDB ran the newly built `e16913e` image on the
+lake endpoint; Spark 3.5.3 used the Iceberg REST Catalog with vectorized
+Parquet enabled. Results and row counts matched:
+
+| Query | TiDB P50/P95 ms | Spark P50/P95 ms | Winner |
+|---|---:|---:|---|
+| `SELECT COUNT(*) FROM lake.analytics.cancel_orders` | **62.8 / 64.8** | 201.8 / 280.5 | TiDB 3.21x (P50) |
+
+TiDB `EXPLAIN ANALYZE` now reports `rows=10000005`, `bytes=0`,
+`selected_files=0`, `read_files=0`, and ~71.5 ms manifest time; no Parquet
+file is opened. Spark's formatted plan reduces the scan to two hash aggregates
+over a `LocalTableScan` (the Iceberg metadata count is materialized locally),
+so the remaining ~202 ms P50 is primarily Spark session/query overhead. The
+previous TiDB P50 was 1,811.5 ms; the metadata path cuts this case by about
+28.8x while also moving TiDB ahead of Spark on the same snapshot.
+
+### Mixed TiKV + Iceberg query rerun
+
+To avoid overstating the pure metadata-count result, the next case combines a
+local TiKV dimension table with the 10M-row Iceberg fact table and exercises
+join, filter, wide-column expression, `COUNT`, `GROUP BY`, `ORDER BY`, and
+`LIMIT` in one statement:
+
+```sql
+SELECT d.grp, COUNT(*) AS cnt,
+       SUM(e.id * d.weight) AS weighted_id,
+       SUM(LENGTH(e.payload)) AS payload_bytes
+FROM hybrid_perf.dim_lookup d
+JOIN lake.analytics.cancel_orders e ON e.id = d.id
+WHERE e.id >= 1 AND e.id < 10000000
+GROUP BY d.grp
+ORDER BY cnt DESC, weighted_id DESC
+LIMIT 10;
+```
+
+The TiDB dimension table contains 10,000 rows (`id = i*1000+1`, 100 groups,
+same values supplied to Spark as a local DataFrame). One warm-up plus three
+timed runs produced identical 10-row results:
+
+| Engine | P50/P95 ms | Notes |
+|---|---:|---|
+| TiDB latest | **4,504 / 9,945** | 9,999,999 external rows, 1.51 GB, 14 files; IndexJoin + row HashAgg + TopN |
+| Spark 3.5.3 | **1,128 / 1,298** | BroadcastHashJoin + vectorized BatchScan + HashAggregate + TakeOrderedAndProject |
+
+Spark is about **3.99x faster by P50** here. This confirms that the metadata
+`COUNT(*)` path does not address mixed joins/grouping: TiDB's dominant costs are
+full external decode/materialization and row-oriented join/aggregation. These
+are the next optimization targets, not additional COUNT special cases.
+
+### Join-plan hint isolation
+
+To separate execution-plan choice from connector mechanics, the mixed query was
+rerun with `/*+ NO_INDEX_JOIN(d,e) HASH_JOIN(d,e) */`. Results stayed identical,
+but TiDB switched from `IndexJoin` to `HashJoin`:
+
+| TiDB plan | P50/P95 ms |
+|---|---:|
+| Default `IndexJoin` | 4,504 / 9,945 |
+| Hint-forced `HashJoin` | **2,920 / 3,023** |
+| Spark `BroadcastHashJoin` | 1,128 / 1,298 |
+
+The hint alone improves TiDB P50 by 1.54x and P95 by 3.29x, confirming that
+plan selection is the first bottleneck. The remaining gap is source-side:
+TiDB still decodes 1.51 GB and performs row-oriented aggregation; it does not
+yet turn the small TiKV key set into a source semi-join/`IN` filter.

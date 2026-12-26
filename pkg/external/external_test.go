@@ -87,6 +87,47 @@ func TestNewReaderFallsBackToServerConnectorFactory(t *testing.T) {
 	require.NoError(t, reader.Close())
 }
 
+type metadataCountProvider struct{}
+
+func (metadataCountProvider) NewReader(context.Context, *model.TableInfo) (external.BatchReader, error) {
+	return nil, errors.New("metadata count provider should use pushdown")
+}
+
+func (metadataCountProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityRowCount}, nil
+}
+
+func (metadataCountProvider) RowCount(context.Context, external.ExternalObjectContext) (int64, bool, error) {
+	return 42, true, nil
+}
+
+func TestNewReaderWithPushdownUsesMetadataRowCount(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	external.RegisterConnector("metadata-count", func(context.Context, *model.TableInfo) (external.TableProvider, error) {
+		return metadataCountProvider{}, nil
+	})
+	t.Cleanup(func() { external.UnregisterConnector("metadata-count") })
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema-v1",
+		MetadataLocation: "metadata.json", SnapshotID: 101, ManifestList: "manifest-101", Provider: "metadata-count",
+	})
+	require.NoError(t, err)
+	snapshot := external.PinnedSnapshotContextForObject(objectContext)
+	reader, negotiated, err := external.NewReaderWithPushdown(context.Background(), &model.TableInfo{ExternalConnector: "metadata-count"}, objectContext, external.PushdownRequest{
+		RowCount: true, SnapshotContext: &snapshot,
+	})
+	require.NoError(t, err)
+	require.True(t, negotiated.RowCountAccepted)
+	metadataReader, ok := reader.(external.MetadataRowCountReader)
+	require.True(t, ok)
+	count, exact := metadataReader.MetadataRowCount()
+	require.True(t, exact)
+	require.Equal(t, int64(42), count)
+}
+
 func TestValidateRegistrationResolvesNamedProfiles(t *testing.T) {
 	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{
 		Name: "catalog-test", Endpoint: "https://catalog.invalid", Warehouse: "warehouse",

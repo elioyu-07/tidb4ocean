@@ -39,12 +39,14 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 		return nil, fmt.Errorf("decode Iceberg manifest list: %w", err)
 	}
 	tasks := make([]ScanTask, 0, len(listRecords))
+	deleteFilesPresent := false
 	for _, listRecord := range listRecords {
 		content, err := optionalInt(listRecord["content"])
 		if err != nil {
 			return nil, fmt.Errorf("manifest-list content: %w", err)
 		}
 		if content != 0 { // v2+ delete manifests are not data scan inputs.
+			deleteFilesPresent = true
 			continue
 		}
 		manifestPath, ok := listRecord["manifest_path"].(string)
@@ -75,6 +77,10 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 			if !ok || filePath == "" {
 				return nil, fmt.Errorf("manifest %s has no data_file.file_path", manifestPath)
 			}
+			recordCount, recordCountKnown, err := optionalRecordCount(dataFile["record_count"])
+			if err != nil {
+				return nil, fmt.Errorf("manifest %s record_count: %w", manifestPath, err)
+			}
 			partitionValues := make(map[string]any)
 			lowerBounds := make(map[string]any)
 			upperBounds := make(map[string]any)
@@ -94,10 +100,30 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 				upperBounds = nil
 			}
 			tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifestPath, DataFiles: []string{filePath},
+				RecordCount: recordCount, RecordCountKnown: recordCountKnown,
 				PartitionValues: partitionValues, LowerBounds: lowerBounds, UpperBounds: upperBounds})
 		}
 	}
+	if deleteFilesPresent {
+		for i := range tasks {
+			tasks[i].DeleteFilesPresent = true
+		}
+	}
 	return tasks, nil
+}
+
+func optionalRecordCount(value any) (int64, bool, error) {
+	if value == nil {
+		return 0, false, nil
+	}
+	count, err := optionalInt(value)
+	if err != nil {
+		return 0, false, err
+	}
+	if count < 0 {
+		return 0, false, fmt.Errorf("negative record count %d", count)
+	}
+	return int64(count), true, nil
 }
 
 func mergeMetadataMap(target map[string]any, value any) {

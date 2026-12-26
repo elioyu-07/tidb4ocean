@@ -19,7 +19,8 @@ func TestCapabilityNegotiationLeavesUnsupportedFilterResidual(t *testing.T) {
 		external.PushdownRequest{Projection: []int{1}, Filter: "id = 1", Limit: 10},
 	)
 	require.Equal(t, []int{1}, negotiated.Projection)
-	require.Equal(t, int64(10), negotiated.Limit)
+	require.Zero(t, negotiated.Limit)
+	require.False(t, negotiated.LimitAccepted)
 	require.Equal(t, "", negotiated.Filter)
 	require.Equal(t, "id = 1", negotiated.ResidualFilter)
 }
@@ -99,4 +100,23 @@ func TestCapabilityNegotiationNormalizesPlannerComparisonText(t *testing.T) {
 	negotiated := external.Negotiate(capabilities, external.PushdownRequest{Filter: "[ge(analytics.orders.id, 50000)]"})
 	require.Equal(t, "analytics.orders.id >= 50000", negotiated.AcceptedFilter)
 	require.Empty(t, negotiated.ResidualFilter)
+}
+
+func TestCapabilityNegotiationAcceptsPureMetadataRowCount(t *testing.T) {
+	negotiated := external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityRowCount},
+		external.PushdownRequest{RowCount: true},
+	)
+	require.True(t, negotiated.RowCountRequested)
+	require.True(t, negotiated.RowCountAccepted)
+}
+
+func TestCapabilityNegotiationRejectsMetadataRowCountWithFilter(t *testing.T) {
+	negotiated := external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityRowCount | external.CapabilityFilter},
+		external.PushdownRequest{RowCount: true, Filter: "id >= 10"},
+	)
+	require.True(t, negotiated.RowCountRequested)
+	require.False(t, negotiated.RowCountAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackRowCountUnavailable)
 }

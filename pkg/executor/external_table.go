@@ -66,9 +66,11 @@ type ExternalTableReaderExec struct {
 	columnarSumColumn    int
 	columnarSumEnabled   bool
 	columnarCountEnabled bool
+	metadataCountEnabled bool
 	columnarSumDone      bool
 	columnarSumSeen      bool
 	columnarSumValue     int64
+	externalLimit        int64
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -150,6 +152,21 @@ func (e *ExternalTableReaderExec) SetPushdownFilter(filter string) {
 	e.pushdownFilter = filter
 }
 
+// SetExternalLimit records a source LIMIT propagated by a direct parent
+// PhysicalLimit. The value includes OFFSET+COUNT; the SQL Limit executor still
+// applies the exact offset/count semantics after the source stops early.
+func (e *ExternalTableReaderExec) SetExternalLimit(offset, count uint64) bool {
+	const maxInt64 = uint64(^uint64(0) >> 1)
+	if count == 0 || offset > maxInt64 || count > maxInt64-offset {
+		return false
+	}
+	limit := int64(offset + count)
+	if e.externalLimit == 0 || limit < e.externalLimit {
+		e.externalLimit = limit
+	}
+	return true
+}
+
 // SetResidualConditions installs the complete TiDB predicate list. Source
 // pushdown is only an optimization; these conditions remain authoritative.
 func (e *ExternalTableReaderExec) SetResidualConditions(conditions []expression.Expression) {
@@ -205,6 +222,20 @@ func (e *ExternalTableReaderExec) EnableColumnarCount() bool {
 	if len(e.columnOffsets) == 0 {
 		return false
 	}
+	e.columnarCountEnabled = true
+	e.columnarSumEnabled = true
+	return true
+}
+
+// EnableMetadataCount asks a pinned external connector to answer a pure
+// COUNT(*) from exact snapshot metadata.  The connector negotiates this
+// independently and returns false-to-scan when metadata cannot prove the
+// result (filters, deletes, or unsupported formats).
+func (e *ExternalTableReaderExec) EnableMetadataCount() bool {
+	if len(e.columnOffsets) == 0 {
+		return false
+	}
+	e.metadataCountEnabled = true
 	e.columnarCountEnabled = true
 	e.columnarSumEnabled = true
 	return true
@@ -278,8 +309,13 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 		pinnedSnapshot := external.PinnedSnapshotContextForObject(*e.objectContext)
 		e.requestedProjection = e.sourceProjection()
 		request := external.PushdownRequest{
-			Projection:      e.requestedProjection,
-			Filter:          e.pushdownFilter,
+			Projection: e.requestedProjection,
+			Filter:     e.pushdownFilter,
+			Limit:      e.externalLimit,
+			// Residual conditions are authoritative even when no textual
+			// pushdown filter was negotiated; metadata COUNT is only valid when
+			// the complete scan is unfiltered.
+			RowCount:        e.metadataCountEnabled && len(e.residualConditions) == 0,
 			SnapshotContext: &pinnedSnapshot,
 		}
 		ctx = externalscan.WithBudget(ctx, queryBudget)
@@ -588,6 +624,33 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 	if err := e.openReader(ctx); err != nil {
 		return err
 	}
+	if e.metadataCountEnabled && len(e.residualConditions) == 0 {
+		if metadataReader, ok := e.reader.(external.MetadataRowCountReader); ok {
+			if count, exact := metadataReader.MetadataRowCount(); exact {
+				e.columnarSumValue = count
+				e.columnarSumSeen = true
+				e.metrics.Rows = count
+				closeStarted := time.Now()
+				closeErr := e.reader.Close()
+				e.runtime.RecordPhase(external.ScanPhaseClose, time.Since(closeStarted))
+				e.reader = nil
+				if closeErr != nil {
+					return closeErr
+				}
+				e.columnarSumDone = true
+				for output := range e.columnOffsets {
+					value := types.NewDatum(nil)
+					if output == 0 {
+						value = types.NewIntDatum(e.columnarSumValue)
+					}
+					req.AppendDatum(output, &value)
+				}
+				e.publishMetrics()
+				e.publishRuntimeStats()
+				return nil
+			}
+		}
+	}
 	for {
 		batch, err := e.reader.Next(ctx)
 		if err == io.EOF {
@@ -724,7 +787,11 @@ func (e *ExternalTableReaderExec) sourceColumnValues(batch *external.ColumnarBat
 	}
 	for batchColumn, sourceColumn := range projection {
 		if sourceColumn == e.columnarSumColumn && batchColumn < len(batch.Columns) {
-			return batch.Columns[batchColumn]
+			values := batch.Columns[batchColumn]
+			if len(values) < batch.RowCount {
+				return nil
+			}
+			return values[:batch.RowCount]
 		}
 	}
 	return nil

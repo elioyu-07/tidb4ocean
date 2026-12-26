@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -543,7 +544,7 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 // an optimization and never the correctness authority.
 func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
 	return external.CapabilitySet{
-		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityMetadataPruning,
+		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount,
 		FilterOperations: []external.FilterOperation{
 			external.FilterEqual,
 			external.FilterNotEqual,
@@ -560,6 +561,41 @@ func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext)
 			external.MetadataRowGroup,
 		},
 	}, nil
+}
+
+// RowCount returns an exact row count for the pinned Iceberg snapshot when
+// every live data file carries a manifest record_count and no delete files are
+// present.  Unknown/unsafe metadata deliberately returns exact=false so the
+// caller can fall back to a regular Parquet scan.
+func (p *Provider) RowCount(ctx context.Context, objectContext external.ExternalObjectContext) (count int64, exact bool, err error) {
+	if err := objectContext.Validate(); err != nil {
+		return 0, false, err
+	}
+	if p.Namespace != "" && !namespaceMatches(p.Namespace, objectContext.Identity.Namespace) {
+		return 0, false, fmt.Errorf("%w: namespace %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Namespace)
+	}
+	if p.Table != "" && p.Table != objectContext.Identity.Table {
+		return 0, false, fmt.Errorf("%w: table %q does not match pinned identity", external.ErrExternalObjectContextMismatch, p.Table)
+	}
+	if p.Manifests == nil {
+		return 0, false, nil
+	}
+	metadata := TableMetadata{MetadataLocation: objectContext.MetadataLocation, CurrentSnapshot: objectContext.SnapshotID,
+		ManifestLists: map[int64]string{objectContext.SnapshotID: objectContext.ManifestList}}
+	tasks, _, _, err := p.planTasks(ctx, metadata)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, task := range tasks {
+		if task.DeleteFilesPresent || !task.RecordCountKnown {
+			return 0, false, nil
+		}
+		if task.RecordCount < 0 || count > math.MaxInt64-task.RecordCount {
+			return 0, false, nil
+		}
+		count += task.RecordCount
+	}
+	return count, true, nil
 }
 
 // PlanParallelScanWithPushdown preserves bounded split execution while passing
@@ -580,6 +616,7 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	}
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
 	baseFactory.rowGroupPredicates = metadataPredicatesFromFilter(negotiated.AcceptedFilter, objectContext.SchemaColumns)
+	baseFactory.limit = negotiated.AcceptedLimit
 	return snapshot, splits, baseFactory, nil
 }
 
@@ -758,6 +795,7 @@ type icebergSplitReaderFactory struct {
 	files              map[string]string
 	projection         []int
 	rowGroupPredicates []externalparquet.MetadataPredicate
+	limit              int64
 }
 
 func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
@@ -778,6 +816,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{
 		Projection:         f.projection,
 		RowGroupPredicates: f.rowGroupPredicates,
+		Limit:              f.limit,
 		PreserveColumnar:   true,
 	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil
@@ -936,12 +975,15 @@ func selectedFileCount(tasks []ScanTask) int {
 
 // ScanTask is deterministic work derived from one fixed snapshot.
 type ScanTask struct {
-	SnapshotID      string         `json:"snapshot_id"`
-	Manifest        string         `json:"manifest"`
-	DataFiles       []string       `json:"data_files"`
-	PartitionValues map[string]any `json:"partition_values,omitempty"`
-	LowerBounds     map[string]any `json:"lower_bounds,omitempty"`
-	UpperBounds     map[string]any `json:"upper_bounds,omitempty"`
+	SnapshotID         string         `json:"snapshot_id"`
+	Manifest           string         `json:"manifest"`
+	DataFiles          []string       `json:"data_files"`
+	RecordCount        int64          `json:"record_count,omitempty"`
+	RecordCountKnown   bool           `json:"record_count_known,omitempty"`
+	DeleteFilesPresent bool           `json:"delete_files_present,omitempty"`
+	PartitionValues    map[string]any `json:"partition_values,omitempty"`
+	LowerBounds        map[string]any `json:"lower_bounds,omitempty"`
+	UpperBounds        map[string]any `json:"upper_bounds,omitempty"`
 }
 
 // ManifestLoader plans manifest-backed scan tasks. A production implementation

@@ -823,6 +823,12 @@ func (b *executorBuilder) buildLimit(v *plannercore.PhysicalLimit) exec.Executor
 	if b.err != nil {
 		return nil
 	}
+	// Push a LIMIT into a direct external scan when the child explicitly opts
+	// in. The source receives OFFSET+COUNT as an upper bound; LimitExec remains
+	// authoritative for the exact global result semantics.
+	if pusher, ok := childExec.(interface{ SetExternalLimit(uint64, uint64) bool }); ok {
+		pusher.SetExternalLimit(v.Offset, v.Count)
+	}
 	n := int(min(v.Count, uint64(b.sctx.GetSessionVars().MaxChunkSize)))
 	base := exec.NewBaseExecutor(b.sctx, v.Schema(), v.ID(), childExec)
 	base.SetInitCap(n)
@@ -2191,6 +2197,20 @@ func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *
 		if countReader, ok := childExec.(interface{ EnableColumnarCount() bool }); ok && countReader.EnableColumnarCount() {
 			e.ColumnarFastPath = true
 			e.ColumnarFastPathIndex = 0
+		}
+		metadataCountCandidate := len(v.AggFuncs[0].Args) == 0
+		if len(v.AggFuncs[0].Args) == 1 {
+			if constant, ok := v.AggFuncs[0].Args[0].(*expression.Constant); ok {
+				metadataCountCandidate = !constant.Value.IsNull()
+			}
+		}
+		if metadataCountCandidate {
+			if metadataReader, ok := childExec.(interface{ EnableMetadataCount() bool }); ok {
+				// Metadata count is an optional source optimization.  A connector
+				// that cannot prove an exact count leaves the regular columnar
+				// COUNT path enabled and returns identical SQL results.
+				metadataReader.EnableMetadataCount()
+			}
 		}
 	}
 
