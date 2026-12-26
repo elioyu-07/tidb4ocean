@@ -584,8 +584,36 @@ func (r *Reader) Open(ctx context.Context) error {
 	r.fileIdx = 0
 	r.delivered = 0
 	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files)), Fallbacks: make(map[string]int64)}
+	if len(r.rowGroupPredicates) > 0 {
+		r.metrics.PushedDown = "row_group_predicate"
+	}
 	r.opened = true
 	return nil
+}
+
+// ScanDiagnostic exposes the reader-local metadata pruning and range-read
+// counters to the bounded split controller.  The controller aggregates these
+// redacted facts across split readers; no object paths or credentials are
+// included here.
+func (r *Reader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	r.mu.Lock()
+	metrics := r.metrics
+	r.mu.Unlock()
+	return externalscan.ScanDiagnostic{
+		SelectedRowGroups:          metrics.SelectedRowGroups,
+		PrunedRowGroups:            metrics.PrunedRowGroups,
+		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+		RemoteRequests:             metrics.RemoteRequests,
+		RemoteBytes:                metrics.RemoteBytes,
+		Prefetches:                 metrics.Prefetches,
+		CacheHits:                  metrics.CacheHits,
+		CacheMisses:                metrics.CacheMisses,
+		CacheEvictions:             metrics.CacheEvictions,
+		MetadataWorkers:            metrics.MetadataWorkers,
+		MetadataThreshold:          metrics.MetadataThreshold,
+		Rows:                       metrics.Rows,
+		Bytes:                      metrics.Bytes,
+	}
 }
 
 func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {

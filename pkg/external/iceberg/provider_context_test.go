@@ -34,6 +34,7 @@ func TestProviderBuildsContextInputFromOnePinnedMetadataLoad(t *testing.T) {
 	require.Equal(t, "s3://warehouse/orders/metadata-101.json", input.MetadataLocation)
 	require.Equal(t, int64(101), input.SnapshotID)
 	require.Equal(t, "manifest-101", input.ManifestList)
+	require.Equal(t, []string{"id", "amount"}, input.SchemaColumns)
 	require.NotEmpty(t, input.SchemaFingerprint)
 	require.Equal(t, int64(1), catalog.loads)
 

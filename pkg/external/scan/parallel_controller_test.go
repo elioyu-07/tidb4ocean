@@ -62,6 +62,36 @@ func (f fakeFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitRe
 	return f.readers[split.SplitID], nil
 }
 
+type diagnosticSplitReader struct{ split ScanSplit }
+
+func (r *diagnosticSplitReader) Open(context.Context, ScanSplit) error { return nil }
+func (r *diagnosticSplitReader) Next(context.Context) (ExternalBatch, error) {
+	return ExternalBatch{}, io.EOF
+}
+func (r *diagnosticSplitReader) Close() error { return nil }
+func (r *diagnosticSplitReader) ScanDiagnostic() ScanDiagnostic {
+	return ScanDiagnostic{SelectedRowGroups: 2, PrunedRowGroups: 1, RetainedUncertainRowGroups: 3}
+}
+
+type diagnosticSplitFactory struct{}
+
+func (diagnosticSplitFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitReader, error) {
+	return &diagnosticSplitReader{split: split}, nil
+}
+
+func TestParallelControllerAggregatesSplitReaderDiagnostics(t *testing.T) {
+	split := testSplit("diagnostic")
+	cfg := testControllerConfig([]ScanSplit{split}, diagnosticSplitFactory{}, &collectingConsumer{})
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	controller, err := NewParallelController(cfg, 1)
+	require.NoError(t, err)
+	require.NoError(t, controller.Run(context.Background()))
+	diagnostic := cfg.Diagnostic.Snapshot()
+	require.Equal(t, int64(2), diagnostic.SelectedRowGroups)
+	require.Equal(t, int64(1), diagnostic.PrunedRowGroups)
+	require.Equal(t, int64(3), diagnostic.RetainedUncertainRowGroups)
+}
+
 type collectingConsumer struct {
 	mu  sync.Mutex
 	ids []string

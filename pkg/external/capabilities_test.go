@@ -90,3 +90,13 @@ func TestCapabilityNegotiationKeepsUnsafePredicateFormsResidual(t *testing.T) {
 	negotiated := external.Negotiate(capabilities, external.PushdownRequest{Filter: "deleted_at IS NULL"})
 	require.Equal(t, "deleted_at IS NULL", negotiated.AcceptedFilter)
 }
+
+func TestCapabilityNegotiationNormalizesPlannerComparisonText(t *testing.T) {
+	capabilities := external.CapabilitySet{
+		Bits:             external.CapabilityFilter,
+		FilterOperations: []external.FilterOperation{external.FilterGreaterEqual},
+	}
+	negotiated := external.Negotiate(capabilities, external.PushdownRequest{Filter: "[ge(analytics.orders.id, 50000)]"})
+	require.Equal(t, "analytics.orders.id >= 50000", negotiated.AcceptedFilter)
+	require.Empty(t, negotiated.ResidualFilter)
+}

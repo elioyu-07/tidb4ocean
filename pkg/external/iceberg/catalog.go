@@ -356,8 +356,20 @@ func ContextInputFromMetadata(metadata TableMetadata) (external.ExternalObjectCo
 	if err != nil {
 		return external.ExternalObjectContextInput{}, err
 	}
+	var schemaColumns []string
+	for _, schema := range metadata.Schemas {
+		if schema.SchemaID != metadata.CurrentSchemaID {
+			continue
+		}
+		schemaColumns = make([]string, 0, len(schema.Fields))
+		for _, field := range schema.Fields {
+			schemaColumns = append(schemaColumns, field.Name)
+		}
+		break
+	}
 	return external.ExternalObjectContextInput{
 		SchemaID:          metadata.CurrentSchemaID,
+		SchemaColumns:     schemaColumns,
 		SchemaFingerprint: fingerprint,
 		MetadataLocation:  metadata.MetadataLocation,
 		SnapshotID:        metadata.CurrentSnapshot,
@@ -525,11 +537,29 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 	return batchReader, nil
 }
 
-// Capabilities declares only projection as source-safe for the current
-// provider. SQL filters remain TiDB residual work until metadata conversion is
-// proven semantically equivalent.
+// Capabilities declares the connector-neutral simple predicates that can be
+// translated to Iceberg file/Parquet row-group metadata. TiDB still retains
+// the complete predicate as a residual condition, so source pushdown is only
+// an optimization and never the correctness authority.
 func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
-	return external.CapabilitySet{Bits: external.CapabilityProjection}, nil
+	return external.CapabilitySet{
+		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityMetadataPruning,
+		FilterOperations: []external.FilterOperation{
+			external.FilterEqual,
+			external.FilterNotEqual,
+			external.FilterLess,
+			external.FilterLessEqual,
+			external.FilterGreater,
+			external.FilterGreaterEqual,
+			external.FilterIsNull,
+			external.FilterIsNotNull,
+		},
+		MetadataPruning: []external.MetadataOperation{
+			external.MetadataPartition,
+			external.MetadataMinMax,
+			external.MetadataRowGroup,
+		},
+	}, nil
 }
 
 // PlanParallelScanWithPushdown preserves bounded split execution while passing
@@ -549,7 +579,62 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 		return snapshot, splits, factory, nil
 	}
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
+	baseFactory.rowGroupPredicates = metadataPredicatesFromFilter(negotiated.AcceptedFilter, objectContext.SchemaColumns)
 	return snapshot, splits, baseFactory, nil
+}
+
+func metadataPredicatesFromFilter(filter string, schemaColumns []string) []externalparquet.MetadataPredicate {
+	columns := make(map[string]int, len(schemaColumns))
+	for index, name := range schemaColumns {
+		columns[strings.ToLower(name)] = index
+	}
+	partitionPredicates := parsePartitionPredicates(filter)
+	result := make([]externalparquet.MetadataPredicate, 0, len(partitionPredicates))
+	for _, predicate := range partitionPredicates {
+		column := strings.ToLower(predicate.Column)
+		if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
+			column = column[dot+1:]
+		}
+		column = strings.Trim(column, "`")
+		index, ok := columns[column]
+		if !ok && strings.HasPrefix(column, "column#") {
+			if parsed, err := strconv.Atoi(strings.TrimPrefix(column, "column#")); err == nil && parsed >= 0 {
+				index, ok = parsed, true
+			}
+		}
+		if !ok {
+			continue
+		}
+		operation, ok := metadataPredicateOperation(predicate.Operation)
+		if !ok {
+			continue
+		}
+		result = append(result, externalparquet.MetadataPredicate{Column: index, Operation: operation, Value: predicate.Value})
+	}
+	return result
+}
+
+func metadataPredicateOperation(operation string) (externalparquet.PredicateOperation, bool) {
+	switch strings.ToLower(operation) {
+	case "equal":
+		return externalparquet.PredicateEqual, true
+	case "not_equal":
+		return externalparquet.PredicateNotEqual, true
+	case "less":
+		return externalparquet.PredicateLess, true
+	case "less_equal":
+		return externalparquet.PredicateLessEqual, true
+	case "greater":
+		return externalparquet.PredicateGreater, true
+	case "greater_equal":
+		return externalparquet.PredicateGreaterEqual, true
+	case "is_null":
+		return externalparquet.PredicateIsNull, true
+	case "is_not_null":
+		return externalparquet.PredicateIsNotNull, true
+	default:
+		return "", false
+	}
 }
 
 func parsePartitionPredicates(filter string) []PartitionPredicate {
@@ -574,7 +659,11 @@ func parsePartitionPredicates(filter string) []PartitionPredicate {
 			continue
 		}
 		value := parsePartitionLiteral(raw)
-		predicates = append(predicates, PartitionPredicate{Column: strings.Trim(column, "`"), Operation: operation, Value: value})
+		column = strings.Trim(column, "`")
+		if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
+			column = column[dot+1:]
+		}
+		predicates = append(predicates, PartitionPredicate{Column: column, Operation: operation, Value: value})
 	}
 	return predicates
 }
@@ -665,9 +754,10 @@ func stableSplitID(snapshot int64, manifest, path string, index int) string {
 }
 
 type icebergSplitReaderFactory struct {
-	provider   *Provider
-	files      map[string]string
-	projection []int
+	provider           *Provider
+	files              map[string]string
+	projection         []int
+	rowGroupPredicates []externalparquet.MetadataPredicate
 }
 
 func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
@@ -685,7 +775,10 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 	if f.provider.Store == nil || f.provider.Decoder == nil {
 		return nil, errors.New("Iceberg split reader requires object store and decoder")
 	}
-	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{Projection: f.projection}, f.provider.Decoder, f.provider.Retries)
+	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{
+		Projection:         f.projection,
+		RowGroupPredicates: f.rowGroupPredicates,
+	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil
 }
 
@@ -710,6 +803,32 @@ func (r parquetSplitReader) Next(ctx context.Context) (externalscan.ExternalBatc
 }
 
 func (r parquetSplitReader) Close() error { return r.reader.Close() }
+
+// ScanDiagnostic forwards split-local metadata pruning counters to the
+// bounded scan controller.  The underlying reader is optional; connectors
+// without diagnostics simply contribute zero counters.
+func (r parquetSplitReader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	if provider, ok := r.reader.(external.ScanDiagnosticProvider); ok {
+		return provider.ScanDiagnostic()
+	}
+	if provider, ok := r.reader.(external.ScanMetricsProvider); ok {
+		metrics := provider.ScanMetrics()
+		return externalscan.ScanDiagnostic{
+			SelectedRowGroups:          metrics.SelectedRowGroups,
+			PrunedRowGroups:            metrics.PrunedRowGroups,
+			RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+			RemoteRequests:             metrics.RemoteRequests,
+			RemoteBytes:                metrics.RemoteBytes,
+			Prefetches:                 metrics.Prefetches,
+			CacheHits:                  metrics.CacheHits,
+			CacheMisses:                metrics.CacheMisses,
+			CacheEvictions:             metrics.CacheEvictions,
+			MetadataWorkers:            metrics.MetadataWorkers,
+			MetadataThreshold:          metrics.MetadataThreshold,
+		}
+	}
+	return externalscan.ScanDiagnostic{}
+}
 
 func namespaceMatches(configured string, namespace []string) bool {
 	if len(namespace) == 1 {

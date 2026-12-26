@@ -202,6 +202,7 @@ func (n *NegotiatedPushdown) addFallback(reason FallbackReason) {
 }
 
 func negotiateFilter(capabilities CapabilitySet, filter string) (accepted, residual string, reason FallbackReason) {
+	filter = normalizeFilterExpression(filter)
 	filter = strings.TrimSpace(filter)
 	if filter == "" {
 		return "", "", ""
@@ -240,6 +241,132 @@ func negotiateFilter(capabilities CapabilitySet, filter string) (accepted, resid
 		reason = FallbackFilterUnsupported
 	}
 	return accepted, residual, reason
+}
+
+// normalizeFilterExpression accepts the compact expression text emitted by
+// TiDB's planner StringWithCtx (for example
+// `[ge(analytics.orders.id, 50000)]`) and converts the safe comparison forms
+// into the connector-neutral SQL-shaped vocabulary used by negotiation. Other
+// expression forms remain untouched and therefore stay residual.
+func normalizeFilterExpression(filter string) string {
+	filter = strings.TrimSpace(filter)
+	if len(filter) < 2 || filter[0] != '[' || filter[len(filter)-1] != ']' {
+		return filter
+	}
+	body := strings.TrimSpace(filter[1 : len(filter)-1])
+	if body == "" {
+		return ""
+	}
+	var parts []string
+	for offset := 0; offset < len(body); {
+		for offset < len(body) && (body[offset] == ' ' || body[offset] == '\t') {
+			offset++
+		}
+		if offset >= len(body) {
+			break
+		}
+		open := strings.IndexByte(body[offset:], '(')
+		if open < 1 {
+			return filter
+		}
+		open += offset
+		depth := 0
+		close := -1
+		for index := open; index < len(body); index++ {
+			switch body[index] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					close = index
+				}
+			}
+			if close >= 0 {
+				break
+			}
+		}
+		if close < 0 {
+			return filter
+		}
+		name := strings.ToLower(strings.TrimSpace(body[offset:open]))
+		args := splitFunctionArgs(body[open+1 : close])
+		if len(args) == 0 {
+			return filter
+		}
+		var normalized string
+		switch name {
+		case "eq", "equal":
+			if len(args) == 2 {
+				normalized = args[0] + " = " + args[1]
+			}
+		case "ne", "neq", "not_equal":
+			if len(args) == 2 {
+				normalized = args[0] + " <> " + args[1]
+			}
+		case "lt", "less":
+			if len(args) == 2 {
+				normalized = args[0] + " < " + args[1]
+			}
+		case "le", "less_equal":
+			if len(args) == 2 {
+				normalized = args[0] + " <= " + args[1]
+			}
+		case "gt", "greater":
+			if len(args) == 2 {
+				normalized = args[0] + " > " + args[1]
+			}
+		case "ge", "greater_equal":
+			if len(args) == 2 {
+				normalized = args[0] + " >= " + args[1]
+			}
+		case "isnull", "is_null":
+			if len(args) == 1 {
+				normalized = args[0] + " IS NULL"
+			}
+		case "isnotnull", "is_not_null":
+			if len(args) == 1 {
+				normalized = args[0] + " IS NOT NULL"
+			}
+		}
+		if normalized == "" {
+			return filter
+		}
+		parts = append(parts, normalized)
+		offset = close + 1
+	}
+	return strings.Join(parts, " AND ")
+}
+
+func splitFunctionArgs(value string) []string {
+	var result []string
+	start, depth := 0, 0
+	quote := byte(0)
+	for index := 0; index < len(value); index++ {
+		switch value[index] {
+		case '\'', '"':
+			if quote == 0 {
+				quote = value[index]
+			} else if quote == value[index] {
+				quote = 0
+			}
+		case '(':
+			if quote == 0 {
+				depth++
+			}
+		case ')':
+			if quote == 0 && depth > 0 {
+				depth--
+			}
+		case ',':
+			if quote == 0 && depth == 0 {
+				result = append(result, strings.TrimSpace(value[start:index]))
+				start = index + 1
+			}
+		}
+	}
+	result = append(result, strings.TrimSpace(value[start:]))
+	return result
 }
 
 func classifyFilterOperation(expression string) (FilterOperation, bool) {

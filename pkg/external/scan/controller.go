@@ -16,6 +16,16 @@ type SplitReader interface {
 	Close() error
 }
 
+// SplitReaderDiagnosticProvider is an optional split-reader seam for
+// connector-specific counters that are only known after the reader has
+// inspected source metadata.  The controller aggregates row-group pruning
+// and remote read counters without coupling the scan package to a connector
+// implementation.  Implementations must return redacted, statement-local
+// facts only.
+type SplitReaderDiagnosticProvider interface {
+	ScanDiagnostic() ScanDiagnostic
+}
+
 // SplitReaderFactory creates a reader for one split. The controller owns the
 // resulting reader lifecycle and closes it on every terminal path.
 type SplitReaderFactory interface {
@@ -237,6 +247,18 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 		if err == nil && closeErr != nil {
 			attempt.State = AttemptFailed
 			err = closeErr
+		}
+		// A split reader may discover row-group pruning and range/cache
+		// counters only while consuming the file.  Aggregate those counters
+		// after Close so the controller's diagnostics expose the real work.
+		// Do not count an attempt that failed and may be retried; successful
+		// attempts are the only source of completed-scan metrics.
+		if err == nil && p.config.Diagnostic != nil {
+			if provider, ok := reader.(SplitReaderDiagnosticProvider); ok {
+				diagnostic := provider.ScanDiagnostic()
+				p.config.Diagnostic.AddRowGroups(diagnostic.SelectedRowGroups, diagnostic.PrunedRowGroups, diagnostic.RetainedUncertainRowGroups)
+				p.config.Diagnostic.AddReadPathMetrics(diagnostic.RemoteRequests, diagnostic.RemoteBytes, diagnostic.Prefetches, diagnostic.CacheHits, diagnostic.CacheMisses, diagnostic.CacheEvictions, diagnostic.MetadataWorkers, diagnostic.MetadataThreshold)
+			}
 		}
 	}()
 	if err = reader.Open(ctx, split); err != nil {

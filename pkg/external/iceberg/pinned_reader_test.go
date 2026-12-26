@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +37,7 @@ func TestProviderUsesPinnedContextWithoutReloadingCatalog(t *testing.T) {
 	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
 	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
 		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		SchemaColumns:    []string{"region", "id"},
 		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
 		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
 	})
@@ -108,6 +110,7 @@ func TestProviderPlansStableFileSplitsFromPinnedContext(t *testing.T) {
 	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
 	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
 		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		SchemaColumns:    []string{"region", "id"},
 		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
 		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
 	})
@@ -129,6 +132,31 @@ func TestParsePartitionPredicatesFromNegotiatedFilter(t *testing.T) {
 	require.Equal(t, PartitionPredicate{Column: "deleted_at", Operation: "is_null", Value: nil}, predicates[2])
 }
 
+func TestProviderCapabilitiesIncludeSafeFilterAndMetadataPruning(t *testing.T) {
+	provider := &Provider{}
+	caps, err := provider.Capabilities(context.Background(), external.ExternalObjectContext{})
+	require.NoError(t, err)
+	require.True(t, caps.Supports(external.CapabilityProjection))
+	require.True(t, caps.Supports(external.CapabilityFilter))
+	require.True(t, caps.Supports(external.CapabilityMetadataPruning))
+	require.True(t, caps.SupportsFilterOperation(external.FilterGreaterEqual))
+	require.True(t, caps.SupportsFilterOperation(external.FilterIsNull))
+	require.True(t, caps.SupportsMetadataOperation(external.MetadataRowGroup))
+}
+
+func TestMetadataPredicatesFromFilterUsesPinnedSchemaColumns(t *testing.T) {
+	predicates := metadataPredicatesFromFilter("e.id >= 50000 AND payload IS NOT NULL", []string{"id", "payload"})
+	require.Equal(t, []externalparquet.MetadataPredicate{
+		{Column: 0, Operation: externalparquet.PredicateGreaterEqual, Value: int64(50000)},
+		{Column: 1, Operation: externalparquet.PredicateIsNotNull},
+	}, predicates)
+}
+
+func TestMetadataPredicatesFromPlannerColumnOrdinalWithoutSchema(t *testing.T) {
+	predicates := metadataPredicatesFromFilter("Column#0 >= 50000", nil)
+	require.Equal(t, []externalparquet.MetadataPredicate{{Column: 0, Operation: externalparquet.PredicateGreaterEqual, Value: int64(50000)}}, predicates)
+}
+
 type predicateManifestLoader struct{}
 
 func (predicateManifestLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
@@ -143,12 +171,16 @@ func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
 	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
 	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
 		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		SchemaColumns:    []string{"region", "id"},
 		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
 		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
 	})
 	require.NoError(t, err)
-	_, splits, _, err := provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedFilter: "region = 'us'"})
+	_, splits, factory, err := provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedFilter: "region = 'us'"})
 	require.NoError(t, err)
 	require.Len(t, splits, 1)
 	require.Equal(t, "us.parquet", splits[0].Range.(externalscan.FileRange).Path)
+	readerFactory, ok := factory.(icebergSplitReaderFactory)
+	require.True(t, ok)
+	require.Equal(t, []externalparquet.MetadataPredicate{{Column: 0, Operation: externalparquet.PredicateEqual, Value: "us"}}, readerFactory.rowGroupPredicates)
 }

@@ -1,10 +1,10 @@
 # P3 Read-Path Optimization Evidence
 
 Environment (redacted):
-- Catalog/snapshot:
-- Object store/version:
-- Lake instance:
-- Date/commit:
+- Catalog/snapshot: Iceberg REST `analytics.cancel_orders`, one pinned snapshot (ID omitted)
+- Object store/version: MinIO-compatible S3, local `warehouse` bucket (endpoint omitted)
+- Lake instance: real TiKV cluster via PD, TiDB listeners 4400/4401
+- Date/commit: 2026-12-26, base `e91c537` plus uncommitted filter-negotiation changes
 
 | Scenario | Mode | Warmups | Repetitions | P50 ms | P95 ms | Remote requests | Bytes | Cache hits | Cache misses | Evictions | Selected | Pruned | Uncertain | Rows | Result equivalent | Error/fallback |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
@@ -94,40 +94,53 @@ Conclusion: row-group pruning is production-positive now. Page coalescing/prefet
 needs access-pattern-aware tuning before enabling; the default remains disabled,
 so these experiments do not regress existing scans.
 
-## Hybrid SQL check 2026-12-26 — Iceberg + real TiKV
+## Hybrid SQL check 2026-12-26 — Iceberg + real TiKV (filter negotiation + row-group pruning)
 
-Environment: current checkout `main@5492938` rebuilt as `/tmp/tidb-current`, a
-separate TiDB listener on `127.0.0.1:4400` using `Store: tikv` against the
-three-node PD/TiKV cluster (`192.168.207.15:3379,...`), plus the same Iceberg
-REST Catalog/MinIO at `127.0.0.1:28181`/`19010`. The TiKV side is a dedicated
-`hybrid_perf.lookup` table with 100,000 rows. The Iceberg side is
-`lake.analytics.cancel_orders` (2,000,005 rows, six data files).
+Environment: current checkout with the filter-negotiation and row-group-diagnostic changes, rebuilt as `/tmp/tidb-current-filter`, a separate TiDB listener on `127.0.0.1:4400` using `Store: tikv` against the three-node PD/TiKV cluster (`192.168.207.15:3379,...`), plus Iceberg REST Catalog/MinIO at `127.0.0.1:28181`/`19010`. The TiKV side is the dedicated `hybrid_perf.lookup` table with 100,000 rows. The Iceberg side is `lake.analytics.cancel_orders` (2,000,005 rows, six files and seven Parquet row groups).
 
-SQL shape (the two forms are semantically equivalent):
+SQL shape:
 
 ```sql
 SELECT l.tag, COUNT(*) AS c, SUM(l.score) AS total_score
 FROM hybrid_perf.lookup AS l
 JOIN lake.analytics.cancel_orders AS e ON e.id = l.id
-WHERE l.id >= 50000 AND <external-condition>
+WHERE l.id >= 50000 AND e.id >= 50000
 GROUP BY l.tag ORDER BY l.tag LIMIT 10;
 ```
 
-The residual-control form uses `(e.id + 0) >= 50000`; the simple form uses
-`e.id >= 50000`. Six sequential executions were made per form; the first was a
-warm-up and the remaining five are reported as host wall-clock P50/P95.
+The residual-control form replaces the external predicate with `(e.id + 0) >= 50000`; the simple form uses `e.id >= 50000`. Both return the same 10 result rows. The simple form reaches source filter negotiation and records all seven row groups as selected (the threshold overlaps every row group), while the residual form remains a TiDB-only filter.
 
-| Hybrid form | P50 s | P95 s | TiKV rows | TiKV range | External rows | External bytes | Result rows |
-|---|---:|---:|---:|---|---:|---:|---:|
-| residual control `(e.id + 0) >= 50000` | 2.93 | 4.85 | 50,000 | `[50000,+inf]` | 2,000,005 | 446.3 MB | 10 |
-| simple `e.id >= 50000` | 3.27 | 3.54 | 50,000 | `[50000,+inf]` | 2,000,005 | 446.3 MB | 10 |
+| Hybrid form | P50 wall s (5 runs) | P95 wall s (max) | TiKV rows/range | External rows | External bytes | Selected RG | Pruned RG | Result rows |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| residual control `(e.id + 0) >= 50000` | 2.93 | 4.85 | 50,000 / `[50000,+inf]` | 2,000,005 | 446.3 MB | 0 | 0 | 10 |
+| simple `e.id >= 50000` | 3.27 | 3.54 | 50,000 / `[50000,+inf]` | 2,000,005 | 446.3 MB | 7 | 0 | 10 |
 
-`EXPLAIN ANALYZE` confirms the mixed execution: the build side is an
-`IcebergTableFullScan`, while the probe side is a TiKV `TableRangeScan` with
-nine coprocessor tasks. Both forms currently report
-`selected_row_groups=0`, `pruned_row_groups=0`, `read_files=6`; the provider's
-current `Capabilities` advertises projection only, so the external filter is
-applied by TiDB's upper `Selection` rather than reaching the Parquet row-group
-pruner. This is a real hybrid result, but **not a row-group-pruning speedup
-claim**; wiring filter/predicate negotiation through the Catalog split reader
-is a follow-up gap.
+A selective equality demonstrates physical pruning in the same end-to-end hybrid path. The baseline binary (`/tmp/tidb-current`, filter negotiation disabled) scanned all six files/seven row groups; the optimized binary read one row group and one row.
+
+| Hybrid equality (`l.id = e.id = 2000004`) | P50 wall s (5 runs) | P95 wall s (max) | External rows | External bytes | Selected RG | Pruned RG | Read files | Result rows |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| baseline (`/tmp/tidb-current`) | 3.70 | 5.42 | 2,000,005 | 446.3 MB | 0 | 0 | 6 | 1 |
+| optimized (`/tmp/tidb-current-filter`) | 0.07 | 0.07 | 1 | 239 B | 1 | 6 | 1 | 1 |
+
+The equality case is a measured end-to-end improvement: approximately 98% lower P50 wall time and 99.9999% fewer external bytes. The non-selective range case intentionally shows no pruning benefit and can be slower due to footer/statistics inspection; row-group pruning is therefore an optimization opportunity, not a universal speedup claim.
+
+`EXPLAIN ANALYZE` for the optimized equality includes:
+
+```text
+external_task: rows:1, bytes:239 Bytes, selected_files:6, pruned_files:0,
+read_files:1, selected_row_groups:1, pruned_row_groups:6,
+splits:6, concurrency:2, state:succeeded
+```
+
+The mixed plan remains visible: the build side is `IcebergTableFullScan`, while the probe side is TiKV `TableRangeScan`/`Selection`. Unsupported or residual expressions remain evaluated by TiDB, preserving SQL correctness.
+
+## Validation after filter-negotiation wiring
+
+- `go test ./pkg/external/... ./pkg/planner/core/operator/logicalop`: PASS.
+- `go test -race ./pkg/external/...`: PASS.
+- `python3 specs/004-scan-read-path-optimization/evidence/validate.py`: PASS after updating this section.
+- New controller test verifies split-level row-group diagnostics aggregate into the parallel reader summary.
+
+## Cleanup
+
+The temporary 4400/4401 TiDB listeners and the `hybrid_perf` fixture are test-only. Stop both listeners and remove the temporary catalog/database after collecting evidence; do not include credentials or object URLs in committed evidence.

@@ -459,8 +459,12 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 			metrics.PrunedRowGroups = sourceMetrics.PrunedRowGroups
 			metrics.RetainedUncertainRowGroups = sourceMetrics.RetainedUncertainRowGroups
 			metrics.Fallbacks = sourceMetrics.Fallbacks
-			metrics.PushedDown = sourceMetrics.PushedDown
-			metrics.Residual = sourceMetrics.Residual
+			if sourceMetrics.PushedDown != "" {
+				metrics.PushedDown = sourceMetrics.PushedDown
+			}
+			if sourceMetrics.Residual != "" {
+				metrics.Residual = sourceMetrics.Residual
+			}
 		}
 		e.captureDiagnostic()
 	}
