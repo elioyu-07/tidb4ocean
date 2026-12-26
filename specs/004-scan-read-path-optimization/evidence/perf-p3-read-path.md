@@ -414,3 +414,19 @@ pushes `GreaterThanOrEqual(id,50000)`, reads only `struct<id:bigint>`, and uses
 one `ColumnarToRow` boundary followed by whole-stage-codegen filtering and
 aggregation. That is the primary mechanism behind Spark's 2.4–5.0x advantage
 on non-selective scenarios; it is not an aggregate algorithm difference alone.
+
+## Projection-pruning investigation 2026-12-26
+
+The current external scan metrics report `BYTES` as decoded TiDB Datum memory,
+not remote S3 bytes. A real run showed the same `BYTES=324,000,833` for both
+`SUM(id)` and `COUNT(payload)`, indicating that the external logical schema is
+still being decoded in full. A local experiment enabling the normal logical
+column-pruning pass reduced `SUM(id)` to `BYTES=144,000,360` (about 55.6%
+lower), but `COUNT(payload)` failed with `index out of range` because external
+column expressions retain source offsets while the pruned child chunk was
+reindexed. The experiment was reverted; no broken pruning code is shipped.
+
+The safe follow-up is an explicit source-offset-to-child-index map propagated
+through planner resolution and the external reader. It must cover aggregate
+arguments, residual predicates, and GROUP BY expressions before enabling
+projection pruning in production.
