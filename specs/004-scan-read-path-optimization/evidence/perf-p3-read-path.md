@@ -229,3 +229,29 @@ as expected; their remaining cost is outside predicate evaluation. The next
 comparison should rerun Spark against this same snapshot and include the
 vectorized TiDB binary, rather than comparing against the older columnar-only
 numbers.
+
+## Latest TiDB-versus-Spark re-run 2026-12-26
+
+The requested re-run used the vectorized binary from `e570ebe` and Spark 3.5.3
+with Hadoop S3A (`local[2]`) against the same six Parquet files. Each side used
+one warm-up and five timed executions. Spark's P50/P95 values are from the
+`spark-submit --packages org.apache.hadoop:hadoop-aws:3.3.4` run; TiDB values
+are from the same real MinIO endpoint and real TiKV-backed listener. All sums,
+counts, and grouped rows matched.
+
+| Scenario | TiDB vectorized P50/P95 | Spark P50/P95 | Faster engine |
+|---|---:|---:|---|
+| equality `id = 2000004` | 0.06s / 0.06s | 209 / 273ms | TiDB (3.5x) |
+| range `id >= 50000` | 0.91s / 1.04s | 257 / 311ms | Spark (3.5x) |
+| selective range `id >= 1500000` | 0.47s / 0.53s | 190 / 216ms | Spark (2.5x) |
+| full `SUM(id)` | 0.84s / 0.93s | 210 / 254ms | Spark (4.0x) |
+| projection `SUM(id)` | 0.69s / 0.76s | 194 / 212ms | Spark (3.5x) |
+| `LIMIT 100` | 0.52s / 0.69s | 130 / 168ms | Spark (4.0x) |
+| residual `(id + 0) >= 50000` | 0.90s / 0.94s | 234 / 319ms | Spark (3.8x) |
+| `GROUP BY id % 10` | 0.84s / 0.97s | 298 / 324ms | Spark (2.8x) |
+
+This is the honest post-port comparison: the former 10–26x residual/range gap
+is reduced to roughly 2.5–4x, while selective equality remains faster in TiDB
+because row-group pruning reads one row group. The TiKV lookup-join case is
+retained in the earlier hybrid table; its temporary fixture was cleaned up
+after the previous run and was not silently replaced with a different dataset.
