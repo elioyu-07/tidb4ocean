@@ -122,6 +122,14 @@ func (e *ProjectionExec) EnableColumnarSum(column int) bool {
 	return child.EnableColumnarSum(source.Index)
 }
 
+func (e *ProjectionExec) EnableColumnarCount() bool {
+	child, ok := e.Children(0).(interface{ EnableColumnarCount() bool })
+	if !ok {
+		return false
+	}
+	return child.EnableColumnarCount()
+}
+
 func columnarSumSourceColumn(expr expression.Expression) (*expression.Column, bool) {
 	if column, ok := expr.(*expression.Column); ok {
 		return column, true

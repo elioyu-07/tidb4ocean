@@ -34,39 +34,40 @@ import (
 // behind external.TableProvider.
 type ExternalTableReaderExec struct {
 	exec.BaseExecutorV2
-	vars                *variable.SessionVars
-	tableInfo           *model.TableInfo
-	objectContext       *external.ExternalObjectContext
-	pushdownFilter      string
-	residualConditions  expression.CNFExprs
-	evalContext         expression.EvalContext
-	negotiatedPushdown  *external.NegotiatedPushdown
-	requestedProjection []int
-	acceptedProjection  []int
-	authorization       *external.CatalogAuthorizationBinding
-	reader              external.BatchReader
-	rows                [][]types.Datum
-	rowIdx              int
-	columnar            *external.ColumnarBatch
-	columnarRowIdx      int
-	eof                 bool
-	columnOffsets       []int
-	metrics             external.ScanMetrics
-	diagnostic          external.ScanDiagnostic
-	diagnosticSet       bool
-	scanStats           *execdetails.BasicRuntimeStats
-	scanPlanID          int
-	runtimeColl         *execdetails.RuntimeStatsColl
-	runtime             *externalScanRuntimeRecorder
-	runtimeGroup        *externalTaskRuntimeStats
-	firstBatchAt        time.Time
-	firstBatchSet       bool
-	terminalError       error
-	columnarSumColumn   int
-	columnarSumEnabled  bool
-	columnarSumDone     bool
-	columnarSumSeen     bool
-	columnarSumValue    int64
+	vars                 *variable.SessionVars
+	tableInfo            *model.TableInfo
+	objectContext        *external.ExternalObjectContext
+	pushdownFilter       string
+	residualConditions   expression.CNFExprs
+	evalContext          expression.EvalContext
+	negotiatedPushdown   *external.NegotiatedPushdown
+	requestedProjection  []int
+	acceptedProjection   []int
+	authorization        *external.CatalogAuthorizationBinding
+	reader               external.BatchReader
+	rows                 [][]types.Datum
+	rowIdx               int
+	columnar             *external.ColumnarBatch
+	columnarRowIdx       int
+	eof                  bool
+	columnOffsets        []int
+	metrics              external.ScanMetrics
+	diagnostic           external.ScanDiagnostic
+	diagnosticSet        bool
+	scanStats            *execdetails.BasicRuntimeStats
+	scanPlanID           int
+	runtimeColl          *execdetails.RuntimeStatsColl
+	runtime              *externalScanRuntimeRecorder
+	runtimeGroup         *externalTaskRuntimeStats
+	firstBatchAt         time.Time
+	firstBatchSet        bool
+	terminalError        error
+	columnarSumColumn    int
+	columnarSumEnabled   bool
+	columnarCountEnabled bool
+	columnarSumDone      bool
+	columnarSumSeen      bool
+	columnarSumValue     int64
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -167,6 +168,15 @@ func (e *ExternalTableReaderExec) EnableColumnarSum(column int) bool {
 		}
 	}
 	return false
+}
+
+func (e *ExternalTableReaderExec) EnableColumnarCount() bool {
+	if len(e.columnOffsets) == 0 {
+		return false
+	}
+	e.columnarCountEnabled = true
+	e.columnarSumEnabled = true
+	return true
 }
 
 // SetObjectContext installs the immutable Catalog-native context selected at
@@ -426,14 +436,16 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 				return closeErr
 			}
 			e.columnarSumDone = true
-			if !e.columnarSumSeen {
+			if !e.columnarSumSeen && !e.columnarCountEnabled {
 				e.publishMetrics()
 				e.publishRuntimeStats()
 				return nil
 			}
 			for output := range e.columnOffsets {
 				value := types.NewDatum(nil)
-				if e.columnOffsets[output] == e.columnarSumColumn {
+				if e.columnarCountEnabled && output == 0 {
+					value = types.NewIntDatum(e.columnarSumValue)
+				} else if !e.columnarCountEnabled && e.columnOffsets[output] == e.columnarSumColumn {
 					value = types.NewIntDatum(e.columnarSumValue)
 				}
 				req.AppendDatum(output, &value)
@@ -447,6 +459,12 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 		}
 		if batch.Columnar != nil {
 			e.metrics.Bytes += batch.Bytes
+			if e.columnarCountEnabled && len(e.residualConditions) == 0 {
+				e.metrics.Rows += int64(batch.Columnar.RowCount)
+				e.columnarSumValue += int64(batch.Columnar.RowCount)
+				batch.Columnar.Release()
+				continue
+			}
 			if len(e.residualConditions) > 0 {
 				optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
 				if filterErr != nil {
@@ -466,6 +484,12 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 				}
 			}
 			if batch.Columnar != nil {
+				if e.columnarCountEnabled {
+					e.metrics.Rows += int64(batch.Columnar.RowCount)
+					e.columnarSumValue += int64(batch.Columnar.RowCount)
+					batch.Columnar.Release()
+					continue
+				}
 				column := e.sourceColumnValues(batch.Columnar)
 				if column != nil {
 					e.metrics.Rows += int64(batch.Columnar.RowCount)
@@ -489,6 +513,10 @@ func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chun
 		}
 		if batch.Rows != nil {
 			e.metrics.Rows += int64(len(batch.Rows))
+			if e.columnarCountEnabled {
+				e.columnarSumValue += int64(len(batch.Rows))
+				continue
+			}
 			for _, row := range batch.Rows {
 				for _, value := range row {
 					e.metrics.Bytes += value.EstimatedMemUsage()

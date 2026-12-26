@@ -95,6 +95,14 @@ func (r *executorColumnarSumReader) Next(context.Context) (external.ExternalBatc
 }
 func (r *executorColumnarSumReader) Close() error { return nil }
 
+type executorEmptyReader struct{}
+
+func (r *executorEmptyReader) Open(context.Context) error { return nil }
+func (r *executorEmptyReader) Next(context.Context) (external.ExternalBatch, error) {
+	return external.ExternalBatch{}, io.EOF
+}
+func (r *executorEmptyReader) Close() error { return nil }
+
 func TestExternalTableReaderExecColumnarSumFastPath(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
@@ -109,6 +117,32 @@ func TestExternalTableReaderExecColumnarSumFastPath(t *testing.T) {
 	req.Reset()
 	require.NoError(t, exec.Next(context.Background(), req))
 	require.Zero(t, req.NumRows())
+}
+
+func TestExternalTableReaderExecColumnarCountFastPath(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	require.True(t, exec.EnableColumnarCount())
+	exec.reader = &executorColumnarSumReader{}
+	req := chunk.New([]*types.FieldType{column.RetType}, 2, 2)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	require.Equal(t, int64(3), req.GetRow(0).GetInt64(0))
+}
+
+func TestExternalTableReaderExecColumnarCountFastPathEmpty(t *testing.T) {
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	column := &expression.Column{Index: 0, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	exec := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(column), 1, &model.TableInfo{}, []*expression.Column{column}, 0)
+	require.True(t, exec.EnableColumnarCount())
+	exec.reader = &executorEmptyReader{}
+	req := chunk.New([]*types.FieldType{column.RetType}, 2, 2)
+	require.NoError(t, exec.Next(context.Background(), req))
+	require.Equal(t, 1, req.NumRows())
+	require.Zero(t, req.GetRow(0).GetInt64(0))
 }
 
 func TestColumnarSumSourceColumnAcceptsIntegerCast(t *testing.T) {

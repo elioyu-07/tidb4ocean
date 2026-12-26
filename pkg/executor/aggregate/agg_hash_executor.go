@@ -158,10 +158,17 @@ type HashAggExec struct {
 	invalidMemoryUsageForTrackingTest bool
 
 	FileNamePrefixForTest string
+	ColumnarFastPath      bool
+	ColumnarFastPathIndex int
+	columnarFastPathDone  bool
+	columnarFastPathChunk *chunk.Chunk
 }
 
 // Close implements the Executor Close interface.
 func (e *HashAggExec) Close() error {
+	if e.ColumnarFastPath {
+		e.columnarFastPathChunk = nil
+	}
 	if e.stats != nil {
 		defer e.Ctx().GetSessionVars().StmtCtx.RuntimeStatsColl.RegisterStats(e.ID(), e.stats)
 	}
@@ -250,6 +257,11 @@ func (e *HashAggExec) Open(ctx context.Context) error {
 // OpenSelf just opens the hash aggregation executor.
 func (e *HashAggExec) OpenSelf() error {
 	e.prepared.Store(false)
+	e.columnarFastPathDone = false
+	if e.ColumnarFastPath {
+		e.columnarFastPathChunk = exec.TryNewCacheChunk(e.Children(0))
+		return nil
+	}
 
 	if e.memTracker != nil {
 		e.memTracker.Reset()
@@ -440,10 +452,38 @@ func (e *HashAggExec) initForParallelExec(ctx sessionctx.Context) error {
 // Next implements the Executor Next interface.
 func (e *HashAggExec) Next(ctx context.Context, req *chunk.Chunk) error {
 	req.Reset()
+	if e.ColumnarFastPath {
+		return e.nextColumnarFastPath(ctx, req)
+	}
 	if e.IsUnparallelExec {
 		return e.unparallelExec(ctx, req)
 	}
 	return e.parallelExec(ctx, req)
+}
+
+func (e *HashAggExec) nextColumnarFastPath(ctx context.Context, req *chunk.Chunk) error {
+	if e.columnarFastPathDone {
+		return nil
+	}
+	if e.columnarFastPathChunk == nil {
+		e.columnarFastPathChunk = exec.TryNewCacheChunk(e.Children(0))
+	}
+	e.columnarFastPathChunk.Reset()
+	if err := exec.Next(ctx, e.Children(0), e.columnarFastPathChunk); err != nil {
+		return err
+	}
+	if e.columnarFastPathChunk.NumRows() == 0 {
+		e.columnarFastPathDone = true
+		return nil
+	}
+	index := e.ColumnarFastPathIndex
+	if index < 0 || index >= e.columnarFastPathChunk.NumCols() {
+		return errors.Errorf("invalid columnar aggregate output index %d", index)
+	}
+	value := e.columnarFastPathChunk.GetRow(0).GetDatum(index, e.Children(0).RetFieldTypes()[index])
+	req.AppendDatum(0, &value)
+	e.columnarFastPathDone = true
+	return nil
 }
 
 func (e *HashAggExec) fetchChildData(ctx context.Context, waitGroup *sync.WaitGroup) {

@@ -275,3 +275,10 @@ The external bytes read are unchanged: this optimization removes row
 materialization and aggregate update overhead, not Parquet I/O. `COUNT(*)`,
 `GROUP BY`, decimal/float sums, and unsupported projections remain on the
 existing path until their own semantics-preserving fast paths are implemented.
+
+The same narrow path now also handles `COUNT(*)`: the reader counts surviving
+rows in the column batch and emits one row, while a HashAgg fast-path forwards
+that value (including zero for an empty scan) without starting aggregate
+workers. Against the earlier full-count reference (**2.68s P50**), the new
+path measured **0.54s P50** over five runs (about **80% faster**); the returned
+count remained `2,000,005`.

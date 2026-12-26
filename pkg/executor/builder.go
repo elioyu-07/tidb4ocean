@@ -2107,6 +2107,15 @@ func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *
 			}
 		}
 	}
+	countStar := len(v.AggFuncs) == 1 && (len(v.AggFuncs[0].Args) == 0 ||
+		(len(v.AggFuncs[0].Args) == 1 && func() bool { _, ok := v.AggFuncs[0].Args[0].(*expression.Constant); return ok }()))
+	if len(v.GroupByItems) == 0 && countStar &&
+		v.AggFuncs[0].Name == ast.AggFuncCount && !v.AggFuncs[0].HasDistinct && len(v.AggFuncs[0].OrderByItems) == 0 {
+		if countReader, ok := childExec.(interface{ EnableColumnarCount() bool }); ok && countReader.EnableColumnarCount() {
+			e.ColumnarFastPath = true
+			e.ColumnarFastPathIndex = 0
+		}
+	}
 
 	executor_metrics.ExecutorCounterHashAggExec.Inc()
 	return e
