@@ -1665,6 +1665,12 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	if supportRightOuter {
 		candidates = append(candidates, getIndexJoinByOuterIdx(p, prop, 1, enableRatioPrune)...)
 	}
+	// Missing or pseudo statistics on an external inner side make lookup cost
+	// estimates unsafe. Keep explicit INL-family hints as an override, but use
+	// the conservative HashJoin alternatives by default.
+	if !hasForceIndexJoinFamilyHint(p) {
+		candidates = filterStaleExternalIndexJoinCandidates(candidates)
+	}
 
 	// Handle hints and variables about index join.
 	// The priority is: force hints like TIDB_INLJ > filter hints like NO_INDEX_JOIN > variables.
@@ -1686,6 +1692,23 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	}
 	candidates = handleFilterIndexJoinHints(p, candidates)
 	return filterIndexJoinBySessionVars(p.SCtx(), candidates), false
+}
+
+func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []base.PhysicalPlan {
+	filtered := make([]base.PhysicalPlan, 0, len(candidates))
+	for _, candidate := range candidates {
+		innerIdx, _, ok := getIndexJoinSideAndMethod(candidate)
+		if !ok || innerIdx < 0 || innerIdx >= len(candidate.Children()) {
+			filtered = append(filtered, candidate)
+			continue
+		}
+		inner := candidate.Children()[innerIdx]
+		if physicalPlanHasExternalScan(inner) && physicalPlanHasStaleStats(inner) {
+			continue
+		}
+		filtered = append(filtered, candidate)
+	}
+	return filtered
 }
 
 func handleFilterIndexJoinHints(p *logicalop.LogicalJoin, candidates []base.PhysicalPlan) []base.PhysicalPlan {

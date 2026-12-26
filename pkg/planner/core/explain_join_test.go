@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/property"
 	"github.com/pingcap/tidb/pkg/statistics"
 	"github.com/stretchr/testify/require"
@@ -65,4 +66,15 @@ func TestMixedJoinExplainInfoTracksStaleStatistics(t *testing.T) {
 	right.SetStats(&property.StatsInfo{StatsVersion: statistics.PseudoVersion})
 	require.True(t, physicalPlanHasStaleStats(join))
 	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:true")
+}
+
+func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
+	native := &PhysicalTableScan{Table: &model.TableInfo{}}
+	external := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	index.SetChildren(native, external)
+	require.Empty(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}))
+
+	external.SetStats(&property.StatsInfo{StatsVersion: 1})
+	require.Len(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}), 1)
 }
