@@ -8,8 +8,8 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 
 ## Phase 1 - Setup and baseline
 
-- [ ] T001 [P] Record the 10M + 10K mixed SQL, snapshot, environment, and default/Hint plans in `evidence/perf-join-plan.md`.
-- [ ] T002 [P] Add a deterministic TiKV dimension fixture with NULL, duplicate, empty, skewed, and oversized key variants.
+- [x] T001 [P] Record the 10M + 10K mixed SQL, snapshot, environment, and default/Hint plans in `evidence/perf-join-plan.md`.
+- [x] T002 [P] Add a deterministic TiKV dimension fixture with NULL, duplicate, empty, skewed, and oversized key variants.
 - [x] T003 [P] Add EXPLAIN/metrics fields for join method, build/probe side, estimated/actual rows, source bytes, rejected alternatives, and stale-statistics marker, citing `JoinDecision.rejected_alternatives` and `JoinDecision.stale_statistics`.
 
 ## Phase 2 - Contract tests and cost inputs
