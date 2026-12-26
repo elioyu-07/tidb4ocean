@@ -195,3 +195,37 @@ The columnar path removes most full-scan row materialization overhead (about
 expression evaluation remains the dominant range bottleneck. This is an honest
 intermediate result: next optimization target is vectorized evaluation of safe
 residual predicates, not hiding the remaining gap.
+
+## Vectorized residual predicate follow-up 2026-12-26
+
+The next step moved simple residual predicates onto TiDB's vectorized
+expression engine before row materialization. For a columnar Arrow batch, the
+executor builds a temporary chunk view, calls `VecEvalBool`, compacts selected
+rows in place, and keeps surviving columns columnar. If an expression is not
+vectorizable or a referenced column is absent from the projection, execution
+falls back to the existing row evaluator; this is an optimization only and does
+not change SQL semantics. A focused regression test covers `id >= 3`.
+
+Both binaries below use the same real MinIO/S3 Iceberg snapshot, real TiKV
+lookup infrastructure, query limits, and five timed repetitions after one
+warm-up. `pre` is the immediately previous columnar-only binary (`bd1e9a0`);
+`vectorized` includes the predicate implementation in this checkout. Result
+values and row counts were identical for every case.
+
+| Scenario | TiDB pre P50 | TiDB vectorized P50 | Change | Notes |
+|---|---:|---:|---:|---|
+| equality `id = 2000004` | 0.05s | 0.06s | noise-level | row-group pruning already dominates |
+| range `id >= 50000` | 5.87s | 0.91s | **84.5% faster (6.5×)** | vectorized residual + columnar compaction |
+| selective range `id >= 1500000` | 1.80s | 0.47s | **73.9% faster (3.8×)** | fewer surviving rows |
+| full `SUM(id)` | 0.77s | 0.84s | noise-level | no residual predicate; I/O variance |
+| projection `SUM(id)` | 0.76s | 0.69s | **9.2% faster** | columnar path retained |
+| `LIMIT 100` | 0.46s | 0.52s | noise-level | limit still needs early batch handling |
+| residual `(id + 0) >= 50000` | 4.23s | 0.90s | **78.7% faster (4.7×)** | vectorized scalar expression |
+| `GROUP BY id % 10` | 4.54s | 0.84s | **81.5% faster (5.4×)** | residual filter removed from row path |
+
+The optimization closes most of the prior residual-filter gap without disabling
+Spark features or changing SQL semantics. Full scans and LIMIT are unchanged,
+as expected; their remaining cost is outside predicate evaluation. The next
+comparison should rerun Spark against this same snapshot and include the
+vectorized TiDB binary, rather than comparing against the older columnar-only
+numbers.

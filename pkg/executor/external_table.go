@@ -21,6 +21,7 @@ import (
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
@@ -329,6 +330,23 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) er
 			continue
 		}
 		if batch.Columnar != nil {
+			optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
+			if filterErr != nil {
+				e.terminalError = filterErr
+				_ = e.Close()
+				return filterErr
+			}
+			if optimized {
+				if batch.Columnar.RowCount == 0 {
+					batch.Columnar.Release()
+					continue
+				}
+				e.columnar = batch.Columnar
+				e.columnarRowIdx = 0
+				continue
+			}
+		}
+		if batch.Columnar != nil {
 			batch.Rows, err = batch.MaterializeRows()
 			if err != nil {
 				e.terminalError = err
@@ -412,6 +430,134 @@ func (e *ExternalTableReaderExec) applyResidualConditions(ctx context.Context, r
 		}
 	}
 	return filtered, nil
+}
+
+// applyColumnarResidual evaluates residual predicates directly against a
+// columnar batch. It returns optimized=false when the batch cannot be mapped
+// to the expression schema; callers must then use the authoritative row
+// evaluator. Keeping that fallback makes this path an optimization only and
+// preserves SQL semantics for unusual projections or expression shapes.
+func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, batch *external.ColumnarBatch) (optimized bool, err error) {
+	if batch == nil || len(e.residualConditions) == 0 {
+		return false, nil
+	}
+	if batch.RowCount < 0 {
+		return false, nil
+	}
+	if e.evalContext == nil {
+		return false, errors.New("external residual evaluation context is missing")
+	}
+	for _, condition := range e.residualConditions {
+		if !condition.Vectorized() {
+			return false, nil
+		}
+	}
+
+	// Expressions retain the original table-column offsets. Build a chunk with
+	// those offsets (including null placeholders for gaps) and map the source
+	// projection into it, so VecEvalBool can execute without row materialization.
+	columns := make([]*expression.Column, 0)
+	for _, condition := range e.residualConditions {
+		columns = append(columns, expression.ExtractColumns(condition)...)
+	}
+	if len(columns) == 0 {
+		return false, nil
+	}
+	maxOffset := -1
+	fieldTypes := make([]*types.FieldType, 0)
+	for _, column := range columns {
+		if column.Index > maxOffset {
+			maxOffset = column.Index
+		}
+	}
+	if maxOffset < 0 {
+		return false, nil
+	}
+	fieldTypes = make([]*types.FieldType, maxOffset+1)
+	for i := range fieldTypes {
+		fieldTypes[i] = types.NewFieldType(mysql.TypeLonglong)
+	}
+	for _, column := range columns {
+		if column.RetType != nil {
+			fieldTypes[column.Index] = column.RetType
+		}
+	}
+
+	projection := e.acceptedProjection
+	if len(projection) == 0 {
+		projection = batch.Projection
+	}
+	sourceToBatch := make(map[int]int, len(projection))
+	if len(projection) == 0 {
+		for source := range batch.Columns {
+			sourceToBatch[source] = source
+		}
+	} else {
+		for batchColumn, source := range projection {
+			if batchColumn < len(batch.Columns) {
+				sourceToBatch[source] = batchColumn
+			}
+		}
+	}
+	for _, column := range columns {
+		if _, ok := sourceToBatch[column.Index]; !ok {
+			return false, nil
+		}
+	}
+	for _, batchColumn := range sourceToBatch {
+		if batchColumn < 0 || batchColumn >= len(batch.Columns) || len(batch.Columns[batchColumn]) < batch.RowCount {
+			return false, nil
+		}
+	}
+
+	input := chunk.NewChunkWithCapacity(fieldTypes, batch.RowCount)
+	for source := 0; source <= maxOffset; source++ {
+		batchColumn, ok := sourceToBatch[source]
+		for row := 0; row < batch.RowCount; row++ {
+			if row&1023 == 0 {
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+			}
+			var value types.Datum
+			if ok && batchColumn < len(batch.Columns) && row < len(batch.Columns[batchColumn]) {
+				value = batch.Columns[batchColumn][row]
+			} else {
+				value = types.NewDatum(nil)
+			}
+			input.AppendDatum(source, &value)
+		}
+	}
+	vecEnabled := true
+	if e.vars != nil {
+		vecEnabled = e.vars.EnableVectorizedExpression
+	}
+	selected, _, err := expression.VecEvalBool(e.evalContext, vecEnabled, e.residualConditions, input, nil, nil)
+	if err != nil {
+		return false, err
+	}
+	kept := 0
+	for _, ok := range selected {
+		if ok {
+			kept++
+		}
+	}
+	if kept == batch.RowCount {
+		return true, nil
+	}
+	for column := range batch.Columns {
+		values := batch.Columns[column]
+		write := 0
+		for row, ok := range selected {
+			if ok {
+				values[write] = values[row]
+				write++
+			}
+		}
+		batch.Columns[column] = values[:write]
+	}
+	batch.RowCount = kept
+	return true, nil
 }
 
 func (e *ExternalTableReaderExec) sourceProjection() []int {
