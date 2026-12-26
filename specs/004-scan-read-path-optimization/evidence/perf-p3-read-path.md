@@ -498,3 +498,31 @@ commit `b9c90b6`:
 
 This is a single host/snapshot signal, not a universal claim. Focused unit,
 external, planner compile, and `-tags=intest` executor regressions passed.
+
+## Grouped columnar final aggregation fusion 2026-12-26
+
+Commit `fe7e407` completes the safe grouped shape instead of only optimizing
+the predicate. When the physical shape is one integer modulo group key plus
+`COUNT(*)`, integer `SUM`, and the required `FIRST_ROW` group carrier, the
+builder installs `ColumnarGroupAggExec`. It consumes `ColumnarBatch` directly
+from the external reader, evaluates the projection expressions in columns,
+maintains local group states, and emits final aggregate rows. The existing
+HashAgg/Projection path remains the fallback for DISTINCT, other aggregate
+functions, unsupported expressions, or a non-columnar child.
+
+The real query and snapshot remain:
+
+```sql
+SELECT id % 10 AS bucket, COUNT(*) AS c, SUM(id) AS s
+FROM lake.analytics.cancel_orders
+WHERE id >= 50000
+GROUP BY id % 10 ORDER BY bucket;
+```
+
+All ten group counts and sums matched the pre-fusion result. In a seven-run
+repeat on the same host, the immediately previous build (`b9c90b6`) had a
+P50 root `EXPLAIN ANALYZE` time of **334.3 ms**, while `fe7e407` measured
+**305.9 ms** (about 8.5% lower). Scheduling variance is material, so this is a
+local signal rather than a universal speedup claim. The final plan's static
+Projection/Selection/TableReader nodes show zero execution rows because the
+fused executor owns the source; external decoded bytes remain **133.9 MB**.
