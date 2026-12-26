@@ -140,6 +140,12 @@ func TestJoinKeyCollectionNegotiationDeduplicatesAndPinsSnapshot(t *testing.T) {
 		external.PushdownRequest{JoinKeySet: &keySet, SnapshotContext: snapshot},
 	)
 	require.True(t, negotiated.JoinKeySetAccepted)
+	empty := external.NewJoinKeySet(nil, 0, snapshot)
+	negotiated = external.Negotiate(
+		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
+		external.PushdownRequest{JoinKeySet: &empty, SnapshotContext: snapshot},
+	)
+	require.True(t, negotiated.JoinKeySetAccepted)
 }
 
 func TestJoinKeyCollectionNegotiationFallsBackDeterministically(t *testing.T) {
