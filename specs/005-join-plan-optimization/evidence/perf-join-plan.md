@@ -77,3 +77,42 @@ The default (no hint) mixed plan now chooses HashJoin and reports
 silently selecting the unsafe IndexJoin. Explicit INL-family hints remain an
 override. This confirms the real-environment gap was in plan selection and
 source key-set selectivity, not the availability of the Catalog/S3/TiKV stack.
+
+## Real spot matrix: LIMIT and non-selective key distribution (2026-12-27)
+
+To extend the real-stack check beyond the grouped baseline, the same pinned
+snapshot and TiKV service were used for two additional shapes. These are
+single post-warm-up wall samples (not a replacement for the three-run P50/P95
+acceptance protocol); result hashes are recorded to prevent comparing different
+outputs.
+
+### Mixed join with `ORDER BY ... LIMIT 100`
+
+```sql
+SELECT d.id, d.grp, e.payload
+FROM hybrid_perf.dim_lookup_selective d
+JOIN lake.analytics.cancel_orders e ON e.id = d.id
+WHERE e.id >= 1 AND e.id < 10000000
+ORDER BY e.id
+LIMIT 100;
+```
+
+| Mode | Wall ms | Result SHA-256 | External rows/bytes |
+|---|---:|---|---|
+| HashJoin, key collection disabled (`legacy`) | 2,840 | `f7919600404e817834996e412c6d4d9b38fd76395a00cd04fc8e67f33c18a0b4` | 9,999,999 / 1.51 GB |
+| HashJoin, bounded key collection (`optimized`) | 480 | same | 65,535 / 10.1 MB |
+
+The optimized `EXPLAIN ANALYZE` reports `read_files:1`,
+`selected_row_groups:1`, and `pruned_row_groups:14`; the result is byte-for-byte
+identical to the legacy path.
+
+### Spread keys (correct no-benefit/fail-closed case)
+
+Using `hybrid_perf.dim_lookup` (keys spread across the fact files) with the
+grouped baseline query produced a single optimized-path wall sample of 3,890ms
+and result SHA-256
+`8c918b96ad87b404a4f5c9506cff2ed11b469eb4b025d00ef422bbad68094794`.
+`EXPLAIN ANALYZE` recorded 9,999,994 external rows and ~1.51GB, with
+`read_files:9`, `selected_row_groups:10`, `pruned_row_groups:5`; no
+`join_key_collection` acceptance was claimed. This is the expected fail-closed
+behavior when the key distribution cannot provide a selective source filter.
