@@ -58,6 +58,7 @@ const (
 	PredicateGreaterEqual PredicateOperation = "greater_equal"
 	PredicateIsNull       PredicateOperation = "is_null"
 	PredicateIsNotNull    PredicateOperation = "is_not_null"
+	PredicateIn           PredicateOperation = "in"
 )
 
 // MetadataPredicate is a single conjunct that can be checked against a
@@ -190,6 +191,40 @@ func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredica
 		}
 		return rowGroupRetainedUncertain, "minmax", "NULL count unavailable"
 	}
+	if predicate.Operation == PredicateIn {
+		values, ok := predicate.Value.([]int64)
+		if !ok || len(values) == 0 {
+			return rowGroupRetainedUncertain, "minmax", "collection values unavailable"
+		}
+		if len(column.Dictionary) > 0 {
+			found := false
+			for _, candidate := range values {
+				for _, dictionaryValue := range column.Dictionary {
+					if compareMetadataValues(candidate, dictionaryValue) == 0 {
+						found = true
+						break
+					}
+				}
+				if found {
+					break
+				}
+			}
+			if !found {
+				return rowGroupPruned, "dictionary", "dictionary excludes collection values"
+			}
+		}
+		if column.HasMinMax {
+			for _, candidate := range values {
+				minCmp := compareMetadataValues(candidate, column.Min)
+				maxCmp := compareMetadataValues(candidate, column.Max)
+				if minCmp != minCmpUnknown && maxCmp != minCmpUnknown && minCmp >= 0 && maxCmp <= 0 {
+					return rowGroupSelected, "minmax", "collection value may match"
+				}
+			}
+			return rowGroupPruned, "minmax", "row-group bounds exclude collection values"
+		}
+		return rowGroupRetainedUncertain, "row_group", "collection statistics unavailable"
+	}
 	// Equality can use dictionary and Bloom proofs before min/max. Both are
 	// negative-only proofs: a positive result never excludes a row group.
 	if predicate.Operation == PredicateEqual {
@@ -285,6 +320,19 @@ func pageMayMatch(page PageMetadata, predicate MetadataPredicate) bool {
 		return compareMetadataValues(page.Max, predicate.Value) >= 0
 	case PredicateNotEqual:
 		return compareMetadataValues(page.Min, page.Max) != 0 || min != 0
+	case PredicateIn:
+		values, ok := predicate.Value.([]int64)
+		if !ok {
+			return true
+		}
+		for _, value := range values {
+			candidateMin := compareMetadataValues(value, page.Min)
+			candidateMax := compareMetadataValues(value, page.Max)
+			if candidateMin != minCmpUnknown && candidateMax != minCmpUnknown && candidateMin >= 0 && candidateMax <= 0 {
+				return true
+			}
+		}
+		return false
 	default:
 		return true
 	}

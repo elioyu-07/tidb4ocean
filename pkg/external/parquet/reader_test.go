@@ -178,6 +178,16 @@ func TestReaderAppliesBoundedJoinKeyCollection(t *testing.T) {
 	require.Equal(t, "join_key_collection", reader.ScanMetrics().PushedDown)
 }
 
+func TestPruneRowGroupsAppliesJoinKeyCollectionBounds(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(0), Max: int64(9)}}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},
+	}
+	selected, decisions := PruneRowGroups(groups, []MetadataPredicate{{Column: 0, Operation: PredicateIn, Value: []int64{25}}})
+	require.Equal(t, []int{1}, selected)
+	require.Equal(t, rowGroupPruned, decisions[0].Decision)
+}
+
 func TestPruneRowGroupsBoundedMatchesSerialOrder(t *testing.T) {
 	groups := []RowGroupMetadata{
 		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},

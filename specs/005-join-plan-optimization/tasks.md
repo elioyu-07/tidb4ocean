@@ -29,8 +29,8 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 ## Phase 4 - Semi-join key reduction (P1)
 
 - [ ] T012 Implement bounded key extraction/deduplication from the small build side.
-- [ ] T013 Extend connector capability negotiation with source-side collection/semi-join predicate pushdown (not a logical SEMI JOIN rewrite) and Iceberg/Parquet implementation for integer keys, behind its own feature gate/session switch.
-- [ ] T014 Integrate source key filtering with pinned snapshot, row-group pruning, budgets, and diagnostics.
+- [x] T013 Extend connector capability negotiation with source-side collection/semi-join predicate pushdown (not a logical SEMI JOIN rewrite) and Iceberg/Parquet implementation for integer keys, behind its own feature gate/session switch.
+- [x] T014 Integrate source key filtering with pinned snapshot, row-group pruning, budgets, and diagnostics.
 - [ ] T015 Add correctness/gate tests for NULL/duplicate/empty keys, selective cases meeting the ≥50% rows+bytes threshold, below-threshold cases that remain correct but are not default-enabled, oversized keys, and unsupported connector fallback.
 - [ ] T016 Benchmark scan rows/bytes and end-to-end latency against HashJoin without key pushdown.
 

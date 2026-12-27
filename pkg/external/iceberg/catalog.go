@@ -634,6 +634,9 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 			for _, key := range negotiated.JoinKeySet.Values {
 				baseFactory.collectionKeys[key] = struct{}{}
 			}
+			baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates, externalparquet.MetadataPredicate{
+				Column: column, Operation: externalparquet.PredicateIn, Value: append([]int64(nil), negotiated.JoinKeySet.Values...),
+			})
 			break
 		}
 	}
