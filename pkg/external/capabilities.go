@@ -40,6 +40,17 @@ const (
 	MaxJoinKeySetBytes  = 4 << 20
 )
 
+// JoinKeyPushdownMeetsThreshold reports whether a measured source-side
+// collection predicate reduced both rows and bytes by at least half. A zero
+// or negative baseline is unknown and therefore never eligible for default
+// enablement.
+func JoinKeyPushdownMeetsThreshold(beforeRows, beforeBytes, afterRows, afterBytes int64) bool {
+	if beforeRows <= 0 || beforeBytes <= 0 || afterRows < 0 || afterBytes < 0 {
+		return false
+	}
+	return afterRows <= beforeRows/2 && afterBytes <= beforeBytes/2
+}
+
 // FilterOperation is a connector-declared, SQL-semantics-preserving predicate
 // form. The list is deliberately small; unknown expressions remain residual
 // TiDB work instead of being guessed safe.

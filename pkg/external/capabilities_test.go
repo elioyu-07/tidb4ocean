@@ -190,6 +190,14 @@ func TestJoinKeyCollectionRequiresColumnBinding(t *testing.T) {
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackJoinKeyColumn)
 }
 
+func TestJoinKeyPushdownThresholdRequiresRowsAndBytesHalfReduction(t *testing.T) {
+	require.True(t, external.JoinKeyPushdownMeetsThreshold(1000, 10000, 500, 5000))
+	require.True(t, external.JoinKeyPushdownMeetsThreshold(1000, 10000, 0, 0))
+	require.False(t, external.JoinKeyPushdownMeetsThreshold(1000, 10000, 501, 5000))
+	require.False(t, external.JoinKeyPushdownMeetsThreshold(1000, 10000, 500, 5001))
+	require.False(t, external.JoinKeyPushdownMeetsThreshold(0, 10000, 0, 0))
+}
+
 func TestJoinKeyCollectionNegotiationHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
