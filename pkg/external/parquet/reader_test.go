@@ -159,6 +159,25 @@ func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
 	require.Equal(t, []int{0}, decoder.groups)
 }
 
+func TestReaderAppliesBoundedJoinKeyCollection(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": data}}
+	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{
+		{types.NewIntDatum(1)}, {types.NewIntDatum(2)}, {types.NewDatum(nil)},
+	}}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
+		CollectionColumn: 0,
+		CollectionKeys:   map[int64]struct{}{2: {}},
+	}, decoder, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Len(t, batch.Rows, 1)
+	require.Equal(t, int64(2), batch.Rows[0][0].GetInt64())
+	require.Equal(t, "join_key_collection", reader.ScanMetrics().PushedDown)
+}
+
 func TestPruneRowGroupsBoundedMatchesSerialOrder(t *testing.T) {
 	groups := []RowGroupMetadata{
 		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},

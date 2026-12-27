@@ -544,7 +544,7 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 // an optimization and never the correctness authority.
 func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
 	return external.CapabilitySet{
-		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount,
+		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount | external.CapabilityJoinKeyCollection,
 		FilterOperations: []external.FilterOperation{
 			external.FilterEqual,
 			external.FilterNotEqual,
@@ -617,6 +617,26 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
 	baseFactory.rowGroupPredicates = metadataPredicatesFromFilter(negotiated.AcceptedFilter, objectContext.SchemaColumns)
 	baseFactory.limit = negotiated.AcceptedLimit
+	if negotiated.JoinKeySetAccepted && negotiated.JoinKeySet != nil {
+		column := -1
+		for index, name := range objectContext.SchemaColumns {
+			if strings.EqualFold(name, negotiated.JoinKeyColumn) {
+				column = index
+				break
+			}
+		}
+		for projectedIndex, sourceIndex := range baseFactory.projection {
+			if sourceIndex != column {
+				continue
+			}
+			baseFactory.collectionColumn = projectedIndex
+			baseFactory.collectionKeys = make(map[int64]struct{}, len(negotiated.JoinKeySet.Values))
+			for _, key := range negotiated.JoinKeySet.Values {
+				baseFactory.collectionKeys[key] = struct{}{}
+			}
+			break
+		}
+	}
 	return snapshot, splits, baseFactory, nil
 }
 
@@ -796,6 +816,8 @@ type icebergSplitReaderFactory struct {
 	projection         []int
 	rowGroupPredicates []externalparquet.MetadataPredicate
 	limit              int64
+	collectionColumn   int
+	collectionKeys     map[int64]struct{}
 }
 
 func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
@@ -817,6 +839,8 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 		Projection:         f.projection,
 		RowGroupPredicates: f.rowGroupPredicates,
 		Limit:              f.limit,
+		CollectionColumn:   f.collectionColumn,
+		CollectionKeys:     f.collectionKeys,
 		PreserveColumnar:   true,
 	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil

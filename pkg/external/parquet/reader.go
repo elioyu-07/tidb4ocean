@@ -539,6 +539,12 @@ type PushdownOptions struct {
 	MetadataWorkers    int
 	MetadataThreshold  int
 	PreserveColumnar   bool
+	// CollectionColumn is the projected column index used by an integer
+	// collection predicate. CollectionKeys is bounded by the external
+	// capability negotiation layer and is applied before rows leave the
+	// connector.
+	CollectionColumn int
+	CollectionKeys   map[int64]struct{}
 }
 
 type Reader struct {
@@ -557,6 +563,8 @@ type Reader struct {
 	metadataWorkers    int
 	metadataThreshold  int
 	preserveColumnar   bool
+	collectionColumn   int
+	collectionKeys     map[int64]struct{}
 	delivered          int64
 	fileIdx            int
 	mu                 sync.Mutex
@@ -570,7 +578,36 @@ func NewReader(store ObjectStore, files []string, projection []int, decoder Deco
 // operations at the Parquet batch seam. The filter callback is deliberately
 // connector-owned; TiDB residual evaluation remains separate and authoritative.
 func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOptions, decoder Decoder, retries int) *Reader {
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: options.Filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar}
+	filter := options.Filter
+	collectionKeys := options.CollectionKeys
+	if filter == nil && len(options.CollectionKeys) > 0 {
+		keys := make(map[int64]struct{}, len(options.CollectionKeys))
+		for key := range options.CollectionKeys {
+			keys[key] = struct{}{}
+		}
+		column := options.CollectionColumn
+		filter = func(row []types.Datum) (bool, error) {
+			if column < 0 || column >= len(row) {
+				return false, nil
+			}
+			value := row[column]
+			switch value.Kind() {
+			case types.KindInt64:
+				_, ok := keys[value.GetInt64()]
+				return ok, nil
+			case types.KindUint64:
+				v := value.GetUint64()
+				if v > uint64(^uint64(0)>>1) {
+					return false, nil
+				}
+				_, ok := keys[int64(v)]
+				return ok, nil
+			default:
+				return false, nil
+			}
+		}
+	}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys}
 }
 
 func (r *Reader) Open(ctx context.Context) error {
@@ -586,6 +623,13 @@ func (r *Reader) Open(ctx context.Context) error {
 	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files)), Fallbacks: make(map[string]int64)}
 	if len(r.rowGroupPredicates) > 0 {
 		r.metrics.PushedDown = "row_group_predicate"
+	}
+	if len(r.collectionKeys) > 0 {
+		if r.metrics.PushedDown == "" {
+			r.metrics.PushedDown = "join_key_collection"
+		} else {
+			r.metrics.PushedDown += ",join_key_collection"
+		}
 	}
 	r.opened = true
 	return nil

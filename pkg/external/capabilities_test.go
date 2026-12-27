@@ -138,13 +138,13 @@ func TestJoinKeyCollectionNegotiationDeduplicatesAndPinsSnapshot(t *testing.T) {
 
 	negotiated := external.Negotiate(
 		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
-		external.PushdownRequest{JoinKeySet: &keySet, SnapshotContext: snapshot},
+		external.PushdownRequest{JoinKeySet: &keySet, JoinKeyColumn: "id", SnapshotContext: snapshot},
 	)
 	require.True(t, negotiated.JoinKeySetAccepted)
 	empty := external.NewJoinKeySet(nil, 0, snapshot)
 	negotiated = external.Negotiate(
 		external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection},
-		external.PushdownRequest{JoinKeySet: &empty, SnapshotContext: snapshot},
+		external.PushdownRequest{JoinKeySet: &empty, JoinKeyColumn: "id", SnapshotContext: snapshot},
 	)
 	require.True(t, negotiated.JoinKeySetAccepted)
 }
@@ -164,14 +164,30 @@ func TestJoinKeyCollectionNegotiationFallsBackDeterministically(t *testing.T) {
 
 	overSized := external.NewJoinKeySet([]int64{1}, 0, context)
 	overSized.Bytes = external.MaxJoinKeySetBytes + 1
-	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &overSized, SnapshotContext: context})
+	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &overSized, JoinKeyColumn: "id", SnapshotContext: context})
 	require.False(t, negotiated.JoinKeySetAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackJoinKeyTooManyBytes)
 
 	otherContext := *context
-	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &unsupported, SnapshotContext: &otherContext})
+	negotiated = external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{JoinKeySet: &unsupported, JoinKeyColumn: "id", SnapshotContext: &otherContext})
 	require.False(t, negotiated.JoinKeySetAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackSnapshotInvalid)
+}
+
+func TestJoinKeyCollectionRequiresColumnBinding(t *testing.T) {
+	context := &scan.PinnedSnapshotContext{
+		SourceIdentity:    scan.SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"ns"}, Table: "table"},
+		VirtualObjectID:   1,
+		SchemaFingerprint: "schema",
+		SnapshotID:        "snapshot",
+		ManifestList:      "manifest",
+	}
+	keySet := external.NewJoinKeySet([]int64{1}, 0, context)
+	negotiated := external.Negotiate(external.CapabilitySet{Bits: external.CapabilityJoinKeyCollection}, external.PushdownRequest{
+		JoinKeySet: &keySet, SnapshotContext: context,
+	})
+	require.False(t, negotiated.JoinKeySetAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackJoinKeyColumn)
 }
 
 func TestJoinKeyCollectionNegotiationHonorsCancellation(t *testing.T) {

@@ -86,6 +86,7 @@ const (
 	FallbackJoinKeyTooManyBytes FallbackReason = "join_key_collection_too_many_bytes"
 	FallbackJoinKeyDuplicate    FallbackReason = "join_key_collection_not_deduplicated"
 	FallbackJoinKeyNull         FallbackReason = "join_key_collection_null_key"
+	FallbackJoinKeyColumn       FallbackReason = "join_key_collection_column_missing"
 	FallbackCancelled           FallbackReason = "cancelled"
 )
 
@@ -203,8 +204,12 @@ type PushdownRequest struct {
 	Limit      int64
 	// RowCount requests an exact source-side COUNT(*). It is accepted only for
 	// an unfiltered scan; COUNT with predicates must retain SQL evaluation.
-	RowCount        bool
-	JoinKeySet      *JoinKeySet
+	RowCount   bool
+	JoinKeySet *JoinKeySet
+	// JoinKeyColumn is the pinned source column receiving the collection
+	// predicate. It is required because a key vector without a column binding
+	// is unsafe to apply.
+	JoinKeyColumn   string
 	SnapshotContext *externalscan.PinnedSnapshotContext
 }
 
@@ -225,6 +230,7 @@ type NegotiatedPushdown struct {
 	RowCountAccepted   bool
 	JoinKeySetAccepted bool
 	JoinKeySet         *JoinKeySet
+	JoinKeyColumn      string
 	ResidualFilter     string
 	FallbackReason     FallbackReason
 	FallbackReasons    []FallbackReason
@@ -296,11 +302,14 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 			// with negotiation; callers must not start connector work.
 		} else if !capabilities.Supports(CapabilityJoinKeyCollection) {
 			result.addFallback(FallbackJoinKeyUnsupported)
+		} else if strings.TrimSpace(request.JoinKeyColumn) == "" {
+			result.addFallback(FallbackJoinKeyColumn)
 		} else if reason := request.JoinKeySet.validate(); reason != "" {
 			result.addFallback(reason)
 		} else if request.SnapshotContext == nil || request.JoinKeySet.SnapshotContext != request.SnapshotContext {
 			result.addFallback(FallbackSnapshotInvalid)
 		} else {
+			result.JoinKeyColumn = strings.TrimSpace(request.JoinKeyColumn)
 			result.JoinKeySetAccepted = true
 		}
 	}

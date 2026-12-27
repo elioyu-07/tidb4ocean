@@ -183,6 +183,7 @@ func TestProviderCapabilitiesIncludeSafeFilterAndMetadataPruning(t *testing.T) {
 	require.True(t, caps.Supports(external.CapabilityFilter))
 	require.True(t, caps.Supports(external.CapabilityLimit))
 	require.True(t, caps.Supports(external.CapabilityMetadataPruning))
+	require.True(t, caps.Supports(external.CapabilityJoinKeyCollection))
 	require.True(t, caps.SupportsFilterOperation(external.FilterGreaterEqual))
 	require.True(t, caps.SupportsFilterOperation(external.FilterIsNull))
 	require.True(t, caps.SupportsMetadataOperation(external.MetadataRowGroup))
