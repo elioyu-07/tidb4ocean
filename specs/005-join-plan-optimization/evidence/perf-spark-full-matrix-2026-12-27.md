@@ -127,3 +127,27 @@ All returned row counts and aggregate values matched. The rerun shows no regress
 from the T021 docs-only changes; because cache state and process reuse materially
 change absolute latency, the canonical comparison remains the controlled 25-case
 matrix above.
+
+## Correction to 16:12 sanity sample (fairness audit)
+
+The first 16:12 sanity script was **not an apples-to-apples performance sample**:
+
+1. TiDB used the server default `tidb_hash_join_version=legacy`, so join-key
+   collection was disabled. `EXPLAIN ANALYZE` showed 9,999,999 external rows and
+   1.51 GB, not the optimized 65,535 rows / 10.1 MB path.
+2. Spark reused the same DataFrame/exchange across timed actions, while the
+   optimized comparison protocol rebuilds the DataFrame for each timed action.
+   This allowed exchange/OS cache reuse and produced misleading 40–50x ratios.
+
+Those 40–50x numbers are **invalid and must not be used**. A fair rerun set
+`SET SESSION tidb_hash_join_version='optimized'`, disabled Spark exchange reuse,
+and rebuilt the Spark DataFrame for every timed action (one warm-up + three runs):
+
+| Mode | P50 / P95 proxy | External rows / bytes | Result |
+|---|---:|---:|---|
+| TiDB optimized mixed join | **570.6 / 657.2 ms** | **65,535 / 10.1 MB** | 10 rows |
+| Spark BroadcastHashJoin | **1,220.3 / 1,747.3 ms** | vectorized 14-file scan | same 10 rows |
+
+Thus the optimized TiDB path is ~2.1x faster than Spark on this selective mixed
+case. The canonical 25-case matrix remains the primary result; this correction
+only audits and supersedes the invalid sanity sample.
