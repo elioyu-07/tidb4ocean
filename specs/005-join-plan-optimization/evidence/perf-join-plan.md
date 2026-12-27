@@ -160,3 +160,25 @@ It returned 100 rows with digest
 columnar external scan; because no selective join-key predicate exists here,
 the source correctly read 9,999,999 rows/1.51GB. The bridge bounds retained
 rows to `offset+count` rather than materializing the complete sorted result.
+
+## Spark comparison on the same real snapshot (2026-12-27)
+
+For a direct comparison, Spark 3.5.3 (`local[4]`) used the same Iceberg REST
+Catalog (`28181`), MinIO S3 (`19010`), and pinned `cancel_orders` snapshot. The
+10K TiKV dimension was read through JDBC once and cached in Spark before the
+timed runs (equivalent to a broadcast-side small relation). TiDB used the
+rebuilt Lake container and a persistent MySQL client. Each engine had one
+warm-up followed by three timed runs. The result digest was identical across
+all runs: `6ef2deb06f1ebf02b2f795326ff27174509bc02d7937339f5d5caf9c95b2cc7c`.
+
+| Engine/mode | P50 ms | P95 proxy ms* | Result SHA-256 |
+|---|---:|---:|---|
+| TiDB legacy HashJoin, no key collection | 2,594 | 2,703 | same |
+| TiDB optimized HashJoin + bounded key collection | 411 | 536 | same |
+| Spark 3.5.3 BroadcastHashJoin | 905 | 1,312 | same |
+
+The optimized TiDB path is **6.3x faster than its own legacy baseline at P50**
+(~5.0x at the P95 proxy) and measured **~2.2x faster than Spark at P50**
+(~2.45x at the P95 proxy) for this selective mixed case. Spark's dimension
+cache and the three-run sample are explicitly part of the setup; `P95 proxy`
+is the maximum of three timed runs, not a production percentile claim.
