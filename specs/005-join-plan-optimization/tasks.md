@@ -36,10 +36,10 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 
 ## Phase 5 - Columnar mixed pipeline (P2)
 
-- [ ] T017 Add supported columnar HashJoin/HashAgg/TopN bridge for integer keys and COUNT/SUM/LENGTH.
-- [ ] T018 Add row fallback for unsupported expressions, collation/type casts, and wide/variable columns.
-- [ ] T019 Add cancellation, LIMIT, configured-memory-limit/allocator-overhead, permit-release, and early-close lifecycle tests; memory-limit breach must fall back or abort without partial results.
-- [ ] T020 Rerun mixed SQL matrix and verify result/plan equivalence.
+- [x] T017 Add supported columnar HashJoin/HashAgg/TopN bridge for integer keys and COUNT/SUM/LENGTH.
+- [x] T018 Add row fallback for unsupported expressions, collation/type casts, and wide/variable columns.
+- [x] T019 Add cancellation, LIMIT, configured-memory-limit/allocator-overhead, permit-release, and early-close lifecycle tests; memory-limit breach must fall back or abort without partial results.
+- [x] T020 Rerun mixed SQL matrix and verify result/plan equivalence.
 
 ## Phase 6 - Acceptance and converge
 

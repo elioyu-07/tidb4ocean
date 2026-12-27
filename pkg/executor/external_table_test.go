@@ -247,7 +247,7 @@ func TestColumnarLengthGroupedAggregation(t *testing.T) {
 	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-columnar-length"}))
 	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-columnar-length", Secret: "secret"}))
 	tk.MustExec("use test")
-	tk.MustExec("CREATE EXTERNAL TABLE columnar_length_orders (id INT, payload VARCHAR(32)) WITH (connector='mock', catalog_profile='catalog-columnar-length', namespace='analytics', table='columnar_length_orders', credential_profile='credential-columnar-length')")
+	tk.MustExec("CREATE EXTERNAL TABLE columnar_length_orders (id INT NOT NULL, payload VARCHAR(32)) WITH (connector='mock', catalog_profile='catalog-columnar-length', namespace='analytics', table='columnar_length_orders', credential_profile='credential-columnar-length')")
 	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
 		context.Background(), model.NewCIStr("test"), model.NewCIStr("columnar_length_orders"),
 	)
@@ -260,6 +260,7 @@ func TestColumnarLengthGroupedAggregation(t *testing.T) {
 	}}}})
 	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
 	tk.MustQuery("SELECT id % 2 AS grp, COUNT(*) AS cnt, SUM(LENGTH(payload)) AS bytes FROM columnar_length_orders GROUP BY id % 2 ORDER BY grp").Check(testkit.Rows("0 2 6", "1 2 1"))
+	tk.MustQuery("SELECT id, payload FROM columnar_length_orders ORDER BY id DESC LIMIT 2").Check(testkit.Rows("4 dddd", "3 <nil>"))
 }
 
 func TestColumnarMixedJoinGroupByLimitCorrectness(t *testing.T) {
@@ -288,6 +289,9 @@ func TestColumnarMixedJoinGroupByLimitCorrectness(t *testing.T) {
 	// CHAR_LENGTH is intentionally outside the narrow columnar bridge; the
 	// executor must materialize rows and retain exact NULL/fallback semantics.
 	tk.MustQuery("SELECT d.grp, COUNT(*) AS cnt, SUM(CHAR_LENGTH(o.payload)) AS chars FROM columnar_join_dim d JOIN columnar_join_orders o ON d.id = o.id GROUP BY d.grp ORDER BY d.grp LIMIT 2").Check(testkit.Rows("10 2 3", "20 2 4"))
+	// ASCII is another unsupported expression and must use the row fallback
+	// rather than silently dropping the external rows.
+	tk.MustQuery("SELECT d.grp, SUM(ASCII(o.payload)) AS ascii_sum FROM columnar_join_dim d JOIN columnar_join_orders o ON d.id = o.id GROUP BY d.grp ORDER BY d.grp LIMIT 2").Check(testkit.Rows("10 195", "20 100"))
 }
 
 func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
