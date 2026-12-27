@@ -7,6 +7,7 @@ package iceberg
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,19 @@ func TestAvroManifestLoaderPlansLiveDataFilesFromRealIcebergOCF(t *testing.T) {
 	require.Equal(t, []ScanTask{{
 		SnapshotID: "6822020834050607457", Manifest: "s3://warehouse/analytics/orders/metadata/bdcc99f1-8bd5-4f1a-b00a-ac97ff53c5bc-m0.avro", DataFiles: []string{"s3://warehouse/analytics/orders/data/00000-0-bdcc99f1-8bd5-4f1a-b00a-ac97ff53c5bc.parquet"},
 		RecordCount: 3, RecordCountKnown: true,
+		Metrics: IcebergDataFileMetrics{RecordCount: 3, RecordCountKnown: true, FileSizeBytes: 954, FileSizeKnown: true, Provenance: "manifest"},
 	}}, tasks)
+}
+
+func TestScanTaskRetainsPartitionSpecAndMetricsIdentity(t *testing.T) {
+	task := ScanTask{SnapshotID: "7", Manifest: "manifest", PartitionSpecID: 9, SchemaID: 3, Content: 0, DataFiles: []string{"file.parquet"}, Metrics: IcebergDataFileMetrics{RecordCount: 4, RecordCountKnown: true, FileSizeBytes: 20, FileSizeKnown: true, Provenance: "manifest"}}
+	encoded, err := json.Marshal(task)
+	require.NoError(t, err)
+	var decoded ScanTask
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	require.Equal(t, task.PartitionSpecID, decoded.PartitionSpecID)
+	require.Equal(t, task.SchemaID, decoded.SchemaID)
+	require.Equal(t, task.Metrics, decoded.Metrics)
 }
 
 func readIcebergFixture(t *testing.T, name string) []byte {

@@ -125,6 +125,11 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 		}
 	}
 	allTasks := tasks
+	for _, task := range tasks {
+		if task.DeleteFilesPresent {
+			return nil, 0, "", fmt.Errorf("%w: snapshot %d", ErrDeleteSemanticsUnsupported, metadata.CurrentSnapshot)
+		}
+	}
 	started = time.Now()
 	tasks = PruneTasks(tasks, p.Prune)
 	if len(p.PartitionPredicates) > 0 {
@@ -143,11 +148,49 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 				return nil, 0, "", hashErr
 			}
 		}
-		optimized, _, pruneErr := EvaluateTaskPruning(tasks, p.PartitionPredicates, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
-		if pruneErr != nil {
-			return nil, 0, "", pruneErr
+		if len(metadata.PartitionSpecs) == 0 {
+			// Legacy deterministic fixtures may not carry a partition spec. Keep
+			// the pre-existing field-name pruning behavior for those fixtures;
+			// production metadata with specs uses the field-ID path below.
+			optimized, _, pruneErr := EvaluateTaskPruning(tasks, p.PartitionPredicates, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
+			if pruneErr != nil {
+				return nil, 0, "", pruneErr
+			}
+			tasks = optimized
+		} else {
+			bindings, bindingErr := ValidateMetadataSchema(metadata)
+			if bindingErr != nil {
+				return nil, 0, "", bindingErr
+			}
+			optimized := make([]ScanTask, 0, len(tasks))
+			for _, task := range tasks {
+				spec, specErr := partitionSpecForTask(metadata, task)
+				if specErr != nil {
+					optimized = append(optimized, task)
+					continue
+				}
+				projected := make([]PartitionPredicate, 0, len(p.PartitionPredicates))
+				allSafe := true
+				for _, predicate := range p.PartitionPredicates {
+					projectedPredicate, safe, _ := projectPartitionPredicate(spec, bindings, predicate)
+					if !safe {
+						allSafe = false
+						break
+					}
+					projected = append(projected, projectedPredicate)
+				}
+				if !allSafe || len(projected) == 0 {
+					optimized = append(optimized, task)
+					continue
+				}
+				selected, _, pruneErr := EvaluateTaskPruning([]ScanTask{task}, projected, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
+				if pruneErr != nil {
+					return nil, 0, "", pruneErr
+				}
+				optimized = append(optimized, selected...)
+			}
+			tasks = optimized
 		}
-		tasks = optimized
 	}
 	external.RecordScanPhase(ctx, external.ScanPhasePrune, time.Since(started))
 	prunedFiles := int64(0)
@@ -174,15 +217,19 @@ func selectedFileCount(tasks []ScanTask) int {
 
 // ScanTask is deterministic work derived from one fixed snapshot.
 type ScanTask struct {
-	SnapshotID         string         `json:"snapshot_id"`
-	Manifest           string         `json:"manifest"`
-	DataFiles          []string       `json:"data_files"`
-	RecordCount        int64          `json:"record_count,omitempty"`
-	RecordCountKnown   bool           `json:"record_count_known,omitempty"`
-	DeleteFilesPresent bool           `json:"delete_files_present,omitempty"`
-	PartitionValues    map[string]any `json:"partition_values,omitempty"`
-	LowerBounds        map[string]any `json:"lower_bounds,omitempty"`
-	UpperBounds        map[string]any `json:"upper_bounds,omitempty"`
+	SnapshotID         string                 `json:"snapshot_id"`
+	Manifest           string                 `json:"manifest"`
+	PartitionSpecID    int                    `json:"partition_spec_id,omitempty"`
+	SchemaID           int                    `json:"schema_id,omitempty"`
+	Content            int                    `json:"content,omitempty"`
+	DataFiles          []string               `json:"data_files"`
+	RecordCount        int64                  `json:"record_count,omitempty"`
+	RecordCountKnown   bool                   `json:"record_count_known,omitempty"`
+	DeleteFilesPresent bool                   `json:"delete_files_present,omitempty"`
+	PartitionValues    map[string]any         `json:"partition_values,omitempty"`
+	LowerBounds        map[string]any         `json:"lower_bounds,omitempty"`
+	UpperBounds        map[string]any         `json:"upper_bounds,omitempty"`
+	Metrics            IcebergDataFileMetrics `json:"metrics,omitempty"`
 }
 
 // ManifestLoader plans manifest-backed scan tasks. A production implementation

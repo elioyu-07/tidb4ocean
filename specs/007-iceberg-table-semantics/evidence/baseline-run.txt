@@ -1,0 +1,19 @@
+# Baseline (2026-12-28)
+
+## Git
+60766eb6470c8635fa00d1b2ee2b2850815a9cc6
+## main...origin/main [ahead 9]
+?? specs/007-iceberg-table-semantics/
+
+## External
+ok  	github.com/pingcap/tidb/pkg/external	0.066s
+ok  	github.com/pingcap/tidb/pkg/external/iceberg	0.065s
+ok  	github.com/pingcap/tidb/pkg/external/parquet	0.055s
+ok  	github.com/pingcap/tidb/pkg/external/scan	0.211s
+
+## Focused planner/executor
+ok  	github.com/pingcap/tidb/pkg/planner/core	5.309s
+ok  	github.com/pingcap/tidb/pkg/executor	19.256s
+
+## Dependency boundary
+external dependency boundary: PASS

@@ -982,6 +982,7 @@ type PhysicalTableScan struct {
 	// immutable after planning and copied with the physical plan so executor
 	// workers consume one pinned snapshot.
 	ExternalObjectContext *external.ExternalObjectContext `plan-cache-clone:"shallow"`
+	ExternalPlannerStats  *external.ExternalPlannerStats  `plan-cache-clone:"shallow"`
 	Ranges                []*ranger.Range
 
 	TableAsName *pmodel.CIStr `plan-cache-clone:"shallow"`
@@ -1049,6 +1050,20 @@ func (ts *PhysicalTableScan) SetExternalObjectContext(objectContext external.Ext
 	}
 	copy := objectContext
 	ts.ExternalObjectContext = &copy
+	ts.ExternalPlannerStats = objectContext.PlannerStats
+	return nil
+}
+
+// SetExternalPlannerStats binds validated source-neutral Iceberg facts to the
+// physical scan without exposing connector-specific types to the planner.
+func (ts *PhysicalTableScan) SetExternalPlannerStats(stats external.ExternalPlannerStats) error {
+	if err := stats.Validate(); err != nil {
+		return err
+	}
+	copy := stats
+	copy.MetricProvenance = append([]string(nil), stats.MetricProvenance...)
+	copy.UnknownReasons = append([]string(nil), stats.UnknownReasons...)
+	ts.ExternalPlannerStats = &copy
 	return nil
 }
 

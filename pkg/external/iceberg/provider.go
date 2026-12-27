@@ -326,6 +326,57 @@ func (p *Provider) RowCount(ctx context.Context, objectContext external.External
 	return count, true, nil
 }
 
+// PlannerStats aggregates validated manifest metrics for the pinned snapshot.
+// Unknown rows/bytes remain unknown and are surfaced to the conservative
+// planner policy rather than converted to zero.
+func (p *Provider) PlannerStats(ctx context.Context, objectContext external.ExternalObjectContext) (external.ExternalPlannerStats, error) {
+	if err := objectContext.Validate(); err != nil {
+		return external.ExternalPlannerStats{}, err
+	}
+	metadata := TableMetadata{MetadataLocation: objectContext.MetadataLocation, CurrentSnapshot: objectContext.SnapshotID,
+		ManifestLists: map[int64]string{objectContext.SnapshotID: objectContext.ManifestList}}
+	tasks, _, _, err := p.planTasks(ctx, metadata)
+	if err != nil {
+		return external.ExternalPlannerStats{}, err
+	}
+	stats := external.ExternalPlannerStats{FilesSelected: int64(len(tasks)), SnapshotID: strconv.FormatInt(objectContext.SnapshotID, 10), SchemaFingerprint: objectContext.SchemaFingerprint}
+	var rows, bytes int64
+	rowsKnown, bytesKnown := true, true
+	for _, task := range tasks {
+		metrics := task.Metrics
+		if !metrics.RecordCountKnown {
+			rowsKnown = false
+		} else if metrics.RecordCount > 0 && rows > math.MaxInt64-metrics.RecordCount {
+			rowsKnown = false
+		} else if rowsKnown {
+			rows += metrics.RecordCount
+		}
+		if !metrics.FileSizeKnown {
+			bytesKnown = false
+		} else if metrics.FileSizeBytes > 0 && bytes > math.MaxInt64-metrics.FileSizeBytes {
+			bytesKnown = false
+		} else if bytesKnown {
+			bytes += metrics.FileSizeBytes
+		}
+	}
+	stats.RowsKnown, stats.BytesKnown = rowsKnown, bytesKnown
+	if rowsKnown {
+		stats.Rows = float64(rows)
+	} else {
+		stats.UnknownReasons = append(stats.UnknownReasons, "missing_record_count")
+	}
+	if bytesKnown {
+		stats.Bytes = bytes
+	} else {
+		stats.UnknownReasons = append(stats.UnknownReasons, "missing_file_size")
+	}
+	stats.MetricProvenance = []string{"manifest"}
+	if err := stats.Validate(); err != nil {
+		return external.ExternalPlannerStats{}, err
+	}
+	return stats, nil
+}
+
 // PlanParallelScanWithPushdown preserves bounded split execution while passing
 // the negotiated projection to each Parquet split reader.
 func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectContext external.ExternalObjectContext, negotiated external.NegotiatedPushdown) (externalscan.PinnedSnapshotContext, []externalscan.ScanSplit, externalscan.SplitReaderFactory, error) {

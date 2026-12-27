@@ -51,6 +51,50 @@ func TestRESTCatalogLoadsLatestSnapshotAndSchema(t *testing.T) {
 	require.NoError(t, r.Open(context.Background()))
 }
 
+func TestRESTCatalogRejectsUnsupportedFormatVersion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{
+			"format-version": 4, "current-schema-id": 0,
+			"schemas":             []any{map[string]any{"schema-id": 0, "fields": []any{map[string]any{"id": 1, "name": "id", "type": "long"}}}},
+			"current-snapshot-id": 1, "snapshots": []any{map[string]any{"snapshot-id": 1, "manifest-list": "manifest"}},
+		}})
+	}))
+	defer server.Close()
+	_, err := (&RESTCatalog{BaseURL: server.URL}).LoadTablePath(context.Background(), []string{"analytics"}, "orders")
+	require.ErrorIs(t, err, ErrUnsupportedFormatVersion)
+}
+
+func TestProviderFailsClosedWhenDeleteSemanticsArePresent(t *testing.T) {
+	provider := &Provider{Namespace: "analytics", Table: "orders", Catalog: fakeCatalog{metadata: TableMetadata{
+		CurrentSchemaID: 0, Schemas: []Schema{{SchemaID: 0, Fields: []Field{{ID: 1, Name: "id", Type: "long"}}}},
+		CurrentSnapshot: 7, Snapshots: []Snapshot{{SnapshotID: 7, ManifestList: "manifest-list-7"}}, ManifestLists: map[int64]string{7: "manifest-list-7"},
+	}}, Manifests: manifestTaskLoader{tasks: []ScanTask{{SnapshotID: "7", Manifest: "manifest", DataFiles: []string{"file.parquet"}, DeleteFilesPresent: true}}}}
+	_, err := provider.NewReader(context.Background(), &model.TableInfo{})
+	require.ErrorIs(t, err, ErrDeleteSemanticsUnsupported)
+}
+
+func TestProviderPlannerStatsPreserveUnknownMetrics(t *testing.T) {
+	provider := &Provider{Manifests: manifestTaskLoader{tasks: []ScanTask{
+		{SnapshotID: "7", Manifest: "m1", DataFiles: []string{"f1"}, Metrics: IcebergDataFileMetrics{RecordCount: 3, RecordCountKnown: true, FileSizeBytes: 10, FileSizeKnown: true}},
+		{SnapshotID: "7", Manifest: "m2", DataFiles: []string{"f2"}, Metrics: IcebergDataFileMetrics{}},
+	}}, Namespace: "analytics", Table: "orders"}
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema", MetadataLocation: "metadata", SnapshotID: 7, ManifestList: "manifest", Provider: "iceberg-rest"})
+	require.NoError(t, err)
+	stats, err := provider.PlannerStats(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.False(t, stats.RowsKnown)
+	require.False(t, stats.BytesKnown)
+	require.Contains(t, stats.UnknownReasons, "missing_record_count")
+}
+
+type manifestTaskLoader struct{ tasks []ScanTask }
+
+func (l manifestTaskLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
+	return l.tasks, nil
+}
+
 func TestNewConnectorFactoryBuildsProviderFromTableIdentity(t *testing.T) {
 	factory := NewConnectorFactory(fakeCatalog{metadata: TableMetadata{
 		CurrentSchemaID: 0,

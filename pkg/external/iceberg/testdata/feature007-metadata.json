@@ -1,0 +1,19 @@
+{
+  "format-version": 2,
+  "current-schema-id": 1,
+  "schemas": [{
+    "schema-id": 1,
+    "fields": [
+      {"id": 1, "name": "event_time", "required": true, "type": "timestamp"},
+      {"id": 2, "name": "customer_id", "required": false, "type": "long"},
+      {"id": 3, "name": "payload", "required": false, "type": "string"}
+    ]
+  }],
+  "default-spec-id": 2,
+  "partition-specs": [
+    {"spec-id": 1, "fields": [{"source-id": 1, "field-id": 1000, "name": "event_day", "transform": "day"}]},
+    {"spec-id": 2, "fields": [{"source-id": 1, "field-id": 1001, "name": "event_month", "transform": "month"}, {"source-id": 2, "field-id": 1002, "name": "customer_bucket", "transform": "bucket[16]"}]}
+  ],
+  "current-snapshot-id": 7,
+  "snapshots": [{"snapshot-id": 7, "schema-id": 1, "manifest-list": "feature007-manifest-list.avro"}]
+}

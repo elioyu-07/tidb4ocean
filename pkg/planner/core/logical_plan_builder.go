@@ -5348,6 +5348,7 @@ func (b *PlanBuilder) buildDataSource(ctx context.Context, tn *ast.TableName, as
 	}.Init(b.ctx, b.getSelectOffset())
 	if materialized != nil {
 		ds.ExternalObjectContext = &materialized.ObjectContext
+		ds.ExternalPlannerStats = materialized.ObjectContext.PlannerStats
 	}
 	var handleCols util.HandleCols
 	schema := expression.NewSchema(make([]*expression.Column, 0, len(columns))...)

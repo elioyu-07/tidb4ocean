@@ -61,6 +61,7 @@ type DataSource struct {
 	// ExternalObjectContext is populated by Catalog-native resolution and
 	// copied into physical scans for pinned execution.
 	ExternalObjectContext *external.ExternalObjectContext
+	ExternalPlannerStats  *external.ExternalPlannerStats
 	Columns               []*model.ColumnInfo
 	DBName                pmodel.CIStr
 
@@ -148,6 +149,7 @@ func (ds *DataSource) BindResolvedExternalTable(resolved external.ResolvedExtern
 		return err
 	}
 	ds.ExternalObjectContext = &objectContext
+	ds.ExternalPlannerStats = objectContext.PlannerStats
 	return nil
 }
 

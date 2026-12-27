@@ -245,3 +245,15 @@ The first system-table slice now defines the reserved
 `mysql.tidb_external_catalog` schema, bootstrap/upgrade creation, and a
 parameterized `RestrictedSQLCatalogRowBackend`; runtime control-plane wiring
 and a real session integration gate remain in C1.
+
+## Iceberg metadata-aware planning boundary (Feature 007)
+
+Iceberg v1-v3 metadata is treated as a planning contract, not an opaque file
+list. Manifest tasks retain the writing partition-spec ID, schema field IDs,
+content type, and optional data-file metrics. Partition pruning uses Iceberg's
+inclusive projection: unknown transforms or metrics retain work, while identity,
+truncate, bucket, and temporal transforms may prove exclusion only after field,
+snapshot, schema, and spec validation. Planner consumers receive only
+source-neutral rows/bytes/provenance facts; they do not import Iceberg or Parquet
+packages. Active delete files and unsupported v4/root-manifest content fail
+closed until their own feature specifications define row semantics.

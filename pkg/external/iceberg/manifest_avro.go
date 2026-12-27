@@ -39,13 +39,17 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 		return nil, fmt.Errorf("decode Iceberg manifest list: %w", err)
 	}
 	tasks := make([]ScanTask, 0, len(listRecords))
+	seenFiles := make(map[string]struct{})
 	deleteFilesPresent := false
 	for _, listRecord := range listRecords {
 		content, err := optionalInt(listRecord["content"])
 		if err != nil {
 			return nil, fmt.Errorf("manifest-list content: %w", err)
 		}
-		if content != 0 { // v2+ delete manifests are not data scan inputs.
+		if content < 0 || content > 2 {
+			return nil, fmt.Errorf("%w: content %d", ErrUnsupportedManifestContent, content)
+		}
+		if content != 0 { // v2+ delete manifests are not executable in this feature.
 			deleteFilesPresent = true
 			continue
 		}
@@ -77,6 +81,10 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 			if !ok || filePath == "" {
 				return nil, fmt.Errorf("manifest %s has no data_file.file_path", manifestPath)
 			}
+			if _, exists := seenFiles[filePath]; exists {
+				return nil, fmt.Errorf("%w: %s", ErrDuplicateDataFile, filePath)
+			}
+			seenFiles[filePath] = struct{}{}
 			recordCount, recordCountKnown, err := optionalRecordCount(dataFile["record_count"])
 			if err != nil {
 				return nil, fmt.Errorf("manifest %s record_count: %w", manifestPath, err)
@@ -99,15 +107,28 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 			if len(upperBounds) == 0 {
 				upperBounds = nil
 			}
+			fileSize, fileSizeKnown, err := optionalRecordCount(dataFile["file_size_in_bytes"])
+			if err != nil {
+				return nil, fmt.Errorf("manifest %s file_size_in_bytes: %w", manifestPath, err)
+			}
+			metrics := IcebergDataFileMetrics{RecordCount: recordCount, RecordCountKnown: recordCountKnown,
+				FileSizeBytes: int64(fileSize), FileSizeKnown: fileSizeKnown,
+				ValueCounts:     numericMetricMap(dataFile["value_counts"]),
+				NullValueCounts: numericMetricMap(dataFile["null_value_counts"]),
+				NaNValueCounts:  numericMetricMap(dataFile["nan_value_counts"]),
+				LowerBounds:     lowerBounds, UpperBounds: upperBounds, Provenance: "manifest"}
+			if err := metrics.Validate(); err != nil {
+				return nil, fmt.Errorf("manifest %s metrics: %w", manifestPath, err)
+			}
+			partitionSpecID, _ := optionalInt(firstValue(listRecord, "partition_spec_id", "partition-spec-id"))
 			tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifestPath, DataFiles: []string{filePath},
+				PartitionSpecID: partitionSpecID, Content: content,
 				RecordCount: recordCount, RecordCountKnown: recordCountKnown,
-				PartitionValues: partitionValues, LowerBounds: lowerBounds, UpperBounds: upperBounds})
+				PartitionValues: partitionValues, LowerBounds: lowerBounds, UpperBounds: upperBounds, Metrics: metrics})
 		}
 	}
 	if deleteFilesPresent {
-		for i := range tasks {
-			tasks[i].DeleteFilesPresent = true
-		}
+		return nil, fmt.Errorf("%w: snapshot %d", ErrDeleteSemanticsUnsupported, snapshotID)
 	}
 	return tasks, nil
 }
@@ -127,8 +148,25 @@ func optionalRecordCount(value any) (int64, bool, error) {
 }
 
 func mergeMetadataMap(target map[string]any, value any) {
-	values, ok := value.(map[string]any)
-	if !ok {
+	values := make(map[string]any)
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			values[key] = item
+		}
+	case map[int]any:
+		for key, item := range typed {
+			values[strconv.Itoa(key)] = item
+		}
+	case map[int32]any:
+		for key, item := range typed {
+			values[strconv.FormatInt(int64(key), 10)] = item
+		}
+	case map[int64]any:
+		for key, item := range typed {
+			values[strconv.FormatInt(key, 10)] = item
+		}
+	default:
 		return
 	}
 	for key, item := range values {
@@ -137,6 +175,41 @@ func mergeMetadataMap(target map[string]any, value any) {
 		}
 		target[key] = item
 	}
+}
+
+func numericMetricMap(value any) map[string]int64 {
+	result := make(map[string]int64)
+	values := make(map[string]any)
+	switch typed := value.(type) {
+	case map[string]any:
+		values = typed
+	case map[int]any:
+		for key, item := range typed {
+			values[strconv.Itoa(key)] = item
+		}
+	case map[int64]any:
+		for key, item := range typed {
+			values[strconv.FormatInt(key, 10)] = item
+		}
+	}
+	for key, item := range values {
+		if count, err := optionalInt(item); err == nil && count >= 0 {
+			result[key] = int64(count)
+		}
+	}
+	if len(result) == 0 {
+		return nil
+	}
+	return result
+}
+
+func firstValue(record map[string]any, keys ...string) any {
+	for _, key := range keys {
+		if value, ok := record[key]; ok {
+			return value
+		}
+	}
+	return nil
 }
 
 func metadataScalar(value any) bool {

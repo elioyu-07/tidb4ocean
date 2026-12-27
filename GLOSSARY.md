@@ -180,3 +180,24 @@ rows.
 The source-neutral planner decision boundary for external scan cost quality,
 join method/build side, pushdown eligibility, stale-statistics handling, and
 redacted rejected alternatives. It is a no-op for native-only planning.
+
+## Iceberg Partition Spec
+
+The versioned Iceberg mapping from source field IDs to partition field IDs and
+transforms. A manifest must be planned with the spec that wrote its data file;
+the table default spec is not sufficient when partition evolution exists.
+
+## Iceberg Field ID
+
+The stable identity of an Iceberg schema field. Names and ordinals may change,
+but manifest metrics and file projection remain keyed by field ID.
+
+## Inclusive Projection
+
+A partition predicate that may retain false-positive files but must never prune
+a file containing a row that satisfies the original SQL predicate.
+
+## Data-File Metrics
+
+Manifest facts such as record count, file size, value/null counts, and typed
+lower/upper bounds. Missing metrics are unknown and cannot be treated as zero.

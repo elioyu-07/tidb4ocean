@@ -34,6 +34,17 @@ func TestPhysicalTableScanStoresValidatedExternalObjectContext(t *testing.T) {
 	require.Equal(t, objectContext, *scan.ExternalObjectContext)
 }
 
+func TestPhysicalTableScanStoresExternalPlannerStats(t *testing.T) {
+	scan := &PhysicalTableScan{}
+	stats := external.ExternalPlannerStats{Rows: 10, RowsKnown: true, Bytes: 100, BytesKnown: true, FilesSelected: 2, FilesPruned: 1, SnapshotID: "101", SchemaFingerprint: "schema-v1"}
+	require.NoError(t, scan.SetExternalPlannerStats(stats))
+	require.NotNil(t, scan.ExternalPlannerStats)
+	require.Equal(t, int64(100), scan.ExternalPlannerStats.Bytes)
+	info := externalPlannerStatsExplainInfo(scan.ExternalPlannerStats)
+	require.Contains(t, info, "rows=10")
+	require.Contains(t, info, "bytes=100")
+}
+
 func TestPhysicalTableScanRejectsInvalidExternalObjectContext(t *testing.T) {
 	scan := &PhysicalTableScan{}
 	invalid := external.ExternalObjectContext{SnapshotID: 0}

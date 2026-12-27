@@ -39,6 +39,13 @@ type RowCountProvider interface {
 	RowCount(context.Context, ExternalObjectContext) (count int64, exact bool, err error)
 }
 
+// PlannerStatsProvider exposes validated, source-neutral planning facts for a
+// pinned external object. Concrete connectors may implement this without
+// leaking connector types into generic planner code.
+type PlannerStatsProvider interface {
+	PlannerStats(context.Context, ExternalObjectContext) (ExternalPlannerStats, error)
+}
+
 type MetadataRowCountReader interface {
 	MetadataRowCount() (count int64, exact bool)
 }

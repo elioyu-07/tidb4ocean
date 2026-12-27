@@ -18,12 +18,15 @@ import (
 
 // TableMetadata is the subset of Iceberg metadata required by the MVP.
 type TableMetadata struct {
-	MetadataLocation string           `json:"metadata-location,omitempty"`
-	CurrentSchemaID  int              `json:"current-schema-id"`
-	Schemas          []Schema         `json:"schemas"`
-	CurrentSnapshot  int64            `json:"current-snapshot-id"`
-	Snapshots        []Snapshot       `json:"snapshots"`
-	ManifestLists    map[int64]string `json:"-"`
+	FormatVersion    int                    `json:"format-version,omitempty"`
+	MetadataLocation string                 `json:"metadata-location,omitempty"`
+	CurrentSchemaID  int                    `json:"current-schema-id"`
+	Schemas          []Schema               `json:"schemas"`
+	DefaultSpecID    int                    `json:"default-spec-id,omitempty"`
+	PartitionSpecs   []IcebergPartitionSpec `json:"partition-specs,omitempty"`
+	CurrentSnapshot  int64                  `json:"current-snapshot-id"`
+	Snapshots        []Snapshot             `json:"snapshots"`
+	ManifestLists    map[int64]string       `json:"-"`
 }
 
 type catalogResponse struct {
@@ -44,8 +47,11 @@ type Field struct {
 }
 
 type Snapshot struct {
-	SnapshotID   int64  `json:"snapshot-id"`
-	ManifestList string `json:"manifest-list"`
+	SnapshotID      int64  `json:"snapshot-id"`
+	ManifestList    string `json:"manifest-list"`
+	SchemaID        int    `json:"schema-id,omitempty"`
+	SequenceNumber  int64  `json:"sequence-number,omitempty"`
+	TimestampMillis int64  `json:"timestamp-ms,omitempty"`
 }
 
 // TableIdentifier is a remote Catalog table name returned by list-tables.
@@ -175,6 +181,9 @@ func (c *RESTCatalog) LoadTablePath(ctx context.Context, namespace []string, tab
 	}
 	metadata := payload.Metadata
 	metadata.MetadataLocation = payload.MetadataLocation
+	if metadata.FormatVersion > 3 {
+		return TableMetadata{}, fmt.Errorf("%w: %d", ErrUnsupportedFormatVersion, metadata.FormatVersion)
+	}
 	if len(metadata.Schemas) == 0 {
 		return TableMetadata{}, fmt.Errorf("%w: schema missing", ErrInvalidMetadata)
 	}

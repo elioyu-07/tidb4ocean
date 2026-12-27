@@ -2974,6 +2974,7 @@ func GetPhysicalScan4LogicalTableScanWithContext(s *logicalop.LogicalTableScan, 
 	if ds.ExternalObjectContext != nil {
 		contextCopy := *ds.ExternalObjectContext
 		ts.ExternalObjectContext = &contextCopy
+		ts.ExternalPlannerStats = ds.ExternalPlannerStats
 	}
 	ts.SetStats(stats)
 	ts.SetSchema(schema.Clone())
@@ -3492,6 +3493,7 @@ func copyExternalObjectContextToScan(ds *logicalop.DataSource, ts *PhysicalTable
 	}
 	contextCopy := *ds.ExternalObjectContext
 	ts.ExternalObjectContext = &contextCopy
+	ts.ExternalPlannerStats = ds.ExternalPlannerStats
 }
 
 func getOriginalPhysicalIndexScan(ds *logicalop.DataSource, prop *property.PhysicalProperty, path *util.AccessPath, isMatchProp bool, isSingleScan bool) *PhysicalIndexScan {

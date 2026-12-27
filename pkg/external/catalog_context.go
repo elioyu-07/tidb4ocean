@@ -154,28 +154,40 @@ type ExternalObjectContextInput struct {
 	ManifestList      string
 	Provider          string
 	CredentialProfile string
+	PlannerStats      *ExternalPlannerStats
 }
 
 // ExternalObjectContext is the serializable plan payload restored by workers.
 // It carries a credential reference, never a credential value or mutable cache.
 type ExternalObjectContext struct {
-	Identity          CatalogIdentity `json:"identity"`
-	CatalogName       string          `json:"catalog_name,omitempty"`
-	VirtualObjectID   string          `json:"virtual_object_id"`
-	DatabaseName      string          `json:"database_name"`
-	SchemaID          int             `json:"schema_id"`
-	SchemaColumns     []string        `json:"schema_columns,omitempty"`
-	SchemaFingerprint string          `json:"schema_fingerprint"`
-	MetadataLocation  string          `json:"metadata_location"`
-	SnapshotID        int64           `json:"snapshot_id"`
-	ManifestList      string          `json:"manifest_list"`
-	Provider          string          `json:"provider"`
-	CredentialProfile string          `json:"credential_profile,omitempty"`
+	Identity          CatalogIdentity       `json:"identity"`
+	CatalogName       string                `json:"catalog_name,omitempty"`
+	VirtualObjectID   string                `json:"virtual_object_id"`
+	DatabaseName      string                `json:"database_name"`
+	SchemaID          int                   `json:"schema_id"`
+	SchemaColumns     []string              `json:"schema_columns,omitempty"`
+	SchemaFingerprint string                `json:"schema_fingerprint"`
+	MetadataLocation  string                `json:"metadata_location"`
+	SnapshotID        int64                 `json:"snapshot_id"`
+	ManifestList      string                `json:"manifest_list"`
+	Provider          string                `json:"provider"`
+	CredentialProfile string                `json:"credential_profile,omitempty"`
+	PlannerStats      *ExternalPlannerStats `json:"planner_stats,omitempty"`
 }
 
 // NewExternalObjectContext constructs and validates an immutable-by-contract
 // context for one pinned table snapshot.
 func NewExternalObjectContext(identity CatalogIdentity, input ExternalObjectContextInput) (ExternalObjectContext, error) {
+	var plannerStats *ExternalPlannerStats
+	if input.PlannerStats != nil {
+		copyStats := *input.PlannerStats
+		copyStats.MetricProvenance = append([]string(nil), input.PlannerStats.MetricProvenance...)
+		copyStats.UnknownReasons = append([]string(nil), input.PlannerStats.UnknownReasons...)
+		if err := copyStats.Validate(); err != nil {
+			return ExternalObjectContext{}, fmt.Errorf("%w: planner stats: %v", ErrExternalObjectContextInvalid, err)
+		}
+		plannerStats = &copyStats
+	}
 	ctx := ExternalObjectContext{
 		Identity:          identity,
 		CatalogName:       input.CatalogName,
@@ -189,6 +201,7 @@ func NewExternalObjectContext(identity CatalogIdentity, input ExternalObjectCont
 		ManifestList:      input.ManifestList,
 		Provider:          input.Provider,
 		CredentialProfile: input.CredentialProfile,
+		PlannerStats:      plannerStats,
 	}
 	if err := ctx.Validate(); err != nil {
 		return ExternalObjectContext{}, err
@@ -210,6 +223,11 @@ func (c ExternalObjectContext) Validate() error {
 	}
 	if c.SnapshotID <= 0 {
 		return fmt.Errorf("%w: snapshot ID must be positive", ErrExternalObjectContextInvalid)
+	}
+	if c.PlannerStats != nil {
+		if err := c.PlannerStats.Validate(); err != nil {
+			return fmt.Errorf("%w: planner stats: %v", ErrExternalObjectContextInvalid, err)
+		}
 	}
 	return nil
 }

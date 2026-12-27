@@ -294,6 +294,9 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 				buffer.WriteString(plan.Residual)
 			}
 		}
+		if p.ExternalPlannerStats != nil && !normalized {
+			buffer.WriteString(externalPlannerStatsExplainInfo(p.ExternalPlannerStats))
+		}
 	}
 	if p.AnnIndexExtra != nil && p.AnnIndexExtra.PushDownQueryInfo != nil {
 		buffer.WriteString(", annIndex:")
@@ -320,6 +323,22 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 		buffer.WriteString(")")
 	}
 	return buffer.String()
+}
+
+func externalPlannerStatsExplainInfo(stats *lakeexternal.ExternalPlannerStats) string {
+	if stats == nil {
+		return ""
+	}
+	rows := "?"
+	if stats.RowsKnown {
+		rows = strconv.FormatFloat(stats.Rows, 'f', -1, 64)
+	}
+	bytes := "?"
+	if stats.BytesKnown {
+		bytes = strconv.FormatInt(stats.Bytes, 10)
+	}
+	return fmt.Sprintf(", external-stats:rows=%s,bytes=%s,files-selected=%d,files-pruned=%d,unknown=%s",
+		rows, bytes, stats.FilesSelected, stats.FilesPruned, strings.Join(stats.UnknownReasons, ";"))
 }
 
 func externalContextExplainInfo(objectContext *lakeexternal.ExternalObjectContext, normalized bool) string {
