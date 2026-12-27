@@ -1670,7 +1670,7 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	// estimates unsafe. Keep explicit INL-family hints as an override, but use
 	// the conservative HashJoin alternatives by default.
 	if lakeexternal.LakeCapabilityEnabled() && !hasForceIndexJoinFamilyHint(p) {
-		candidates, rejectedAlternatives = filterStaleExternalIndexJoinCandidatesWithReasons(candidates)
+		candidates, rejectedAlternatives = filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates)
 	}
 
 	// Handle hints and variables about index join.
@@ -1696,11 +1696,15 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 }
 
 func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []base.PhysicalPlan {
-	filtered, _ := filterStaleExternalIndexJoinCandidatesWithReasons(candidates)
+	filtered, _ := filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates)
 	return filtered
 }
 
 func filterStaleExternalIndexJoinCandidatesWithReasons(candidates []base.PhysicalPlan) ([]base.PhysicalPlan, []string) {
+	return filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates)
+}
+
+func filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates []base.PhysicalPlan) ([]base.PhysicalPlan, []string) {
 	filtered := make([]base.PhysicalPlan, 0, len(candidates))
 	rejected := make([]string, 0, 1)
 	for _, candidate := range candidates {
@@ -1715,6 +1719,15 @@ func filterStaleExternalIndexJoinCandidatesWithReasons(candidates []base.Physica
 				rejected = append(rejected, "index_join(stale_statistics)")
 			}
 			continue
+		}
+		if physicalPlanHasExternalScan(inner) {
+			if reasons := externalJoinPlanningUnknownCostReasons(candidate); len(reasons) > 0 {
+				reason := "index_join(unknown_external_cost:" + strings.Join(reasons, ",") + ")"
+				if !slices.Contains(rejected, reason) {
+					rejected = append(rejected, reason)
+				}
+				continue
+			}
 		}
 		filtered = append(filtered, candidate)
 	}

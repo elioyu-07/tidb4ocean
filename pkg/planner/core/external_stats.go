@@ -103,6 +103,35 @@ func externalJoinUnknownCostReasons(join *basePhysicalJoin) []string {
 	return result
 }
 
+// externalJoinPlanningUnknownCostReasons excludes source bytes because bytes
+// are normally learned only after the first scan. Rows, NDV and row width are
+// available at planning time and are the minimum inputs needed to compare an
+// index lookup plan with a bounded HashJoin.
+func externalJoinPlanningUnknownCostReasons(plan base.PhysicalPlan) []string {
+	var join *basePhysicalJoin
+	switch candidate := plan.(type) {
+	case *PhysicalIndexJoin:
+		join = &candidate.basePhysicalJoin
+	case *PhysicalIndexHashJoin:
+		join = &candidate.basePhysicalJoin
+	case *PhysicalIndexMergeJoin:
+		join = &candidate.basePhysicalJoin
+	case *PhysicalHashJoin:
+		join = &candidate.basePhysicalJoin
+	}
+	unknown := externalJoinUnknownCostReasons(join)
+	if len(unknown) == 0 {
+		return nil
+	}
+	filtered := unknown[:0]
+	for _, reason := range unknown {
+		if reason != "bytes" {
+			filtered = append(filtered, reason)
+		}
+	}
+	return filtered
+}
+
 func collectExternalScans(plan base.PhysicalPlan) []*PhysicalTableScan {
 	if plan == nil {
 		return nil

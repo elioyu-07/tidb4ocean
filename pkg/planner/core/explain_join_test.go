@@ -95,7 +95,9 @@ func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
 	index.SetChildren(native, external)
 	require.Empty(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}))
 
-	external.SetStats(&property.StatsInfo{StatsVersion: 1})
+	key := &expression.Column{UniqueID: 13, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	external.SetSchema(expression.NewSchema(key))
+	external.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 1})
 	require.Len(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}), 1)
 }
 
@@ -113,6 +115,17 @@ func TestFilterStaleExternalIndexJoinCandidatesRecordsReason(t *testing.T) {
 	filtered, rejected = filterStaleExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index, index})
 	require.Empty(t, filtered)
 	require.Equal(t, []string{"index_join(stale_statistics)"}, rejected)
+}
+
+func TestFilterUnsafeExternalIndexJoinCandidatesRecordsUnknownCost(t *testing.T) {
+	native := &PhysicalTableScan{Table: &model.TableInfo{}}
+	external := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	index := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	index.SetChildren(native, external)
+	external.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100})
+	filtered, rejected := filterUnsafeExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index})
+	require.Empty(t, filtered)
+	require.Equal(t, []string{"index_join(unknown_external_cost:row_width)"}, rejected)
 }
 
 func TestExternalScanStatsQualityTracksUnknownCostInputs(t *testing.T) {
