@@ -450,7 +450,8 @@ func getHashJoins(p *logicalop.LogicalJoin, prop *property.PhysicalProperty) (jo
 
 	forced = (p.PreferJoinType&h.PreferHashJoin > 0) || forceLeftToBuild || forceRightToBuild
 	shouldSkipHashJoin := shouldSkipHashJoin(p)
-	if !forced && lakeexternal.LakeCapabilityEnabled() && hashJoinCandidatesContainExternalScan(joins) {
+	if !forced && lakeexternal.LakeCapabilityEnabled() && logicalPlanHasExternalScan(p) {
+		joins = preferNativeHashJoinBuildSide(p, joins)
 		joins = selectMemoryAwareHashJoins(joins, p.SCtx().GetSessionVars().MemQuotaQuery)
 	}
 	if !forced && shouldSkipHashJoin {
@@ -463,14 +464,42 @@ func getHashJoins(p *logicalop.LogicalJoin, prop *property.PhysicalProperty) (jo
 	return
 }
 
-func hashJoinCandidatesContainExternalScan(joins []base.PhysicalPlan) bool {
+// preferNativeHashJoinBuildSide keeps the bounded build-key collector useful
+// for mixed joins: when one alternative builds the native side and another
+// builds the external side, retain only the native-build alternatives. This is
+// applied only for Lake-enabled, non-forced planning and therefore does not
+// override explicit build/probe hints.
+func preferNativeHashJoinBuildSide(logicalJoin *logicalop.LogicalJoin, joins []base.PhysicalPlan) []base.PhysicalPlan {
+	native := make([]base.PhysicalPlan, 0, len(joins))
 	for _, candidate := range joins {
-		if hashJoin, ok := candidate.(*PhysicalHashJoin); ok {
-			for _, child := range hashJoin.Children() {
-				if physicalPlanHasExternalScan(child) {
-					return true
-				}
-			}
+		hashJoin, ok := candidate.(*PhysicalHashJoin)
+		if !ok {
+			continue
+		}
+		buildSide := 0
+		if hashJoin.RightIsBuildSide() {
+			buildSide = 1
+		}
+		if buildSide < len(logicalJoin.Children()) && !logicalPlanHasExternalScan(logicalJoin.Children()[buildSide]) {
+			native = append(native, candidate)
+		}
+	}
+	if len(native) > 0 {
+		return native
+	}
+	return joins
+}
+
+func logicalPlanHasExternalScan(plan base.LogicalPlan) bool {
+	if plan == nil {
+		return false
+	}
+	if ds, ok := plan.(*logicalop.DataSource); ok && ds.TableInfo != nil && ds.TableInfo.IsExternal {
+		return true
+	}
+	for _, child := range plan.Children() {
+		if logicalPlanHasExternalScan(child) {
+			return true
 		}
 	}
 	return false
@@ -1750,6 +1779,20 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	// the conservative HashJoin alternatives by default.
 	if shouldFilterExternalIndexJoinCandidates(p) {
 		candidates, rejectedAlternatives = filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates)
+		// The physical IndexJoin candidate does not yet carry its outer child
+		// (that child is attached later by task construction).  Consequently an
+		// external outer scan cannot be discovered by the physical filter above.
+		// Inspect the logical children as well so the common external-fact/TiKV-
+		// dimension shape is rejected before it can win by an unsafe lookup cost.
+		if len(candidates) > 0 {
+			if reasons := logicalJoinPlanningUnknownExternalCostReasons(p); len(reasons) > 0 {
+				candidates = nil
+				reason := "index_join(unknown_external_cost:" + strings.Join(reasons, ",") + ")"
+				if !slices.Contains(rejectedAlternatives, reason) {
+					rejectedAlternatives = append(rejectedAlternatives, reason)
+				}
+			}
+		}
 	}
 
 	// Handle hints and variables about index join.
@@ -1791,19 +1834,23 @@ func filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates []base.Physic
 	filtered := make([]base.PhysicalPlan, 0, len(candidates))
 	rejected := make([]string, 0, 1)
 	for _, candidate := range candidates {
-		innerIdx, _, ok := getIndexJoinSideAndMethod(candidate)
-		if !ok || innerIdx < 0 || innerIdx >= len(candidate.Children()) {
+		_, _, ok := getIndexJoinSideAndMethod(candidate)
+		if !ok {
 			filtered = append(filtered, candidate)
 			continue
 		}
-		inner := candidate.Children()[innerIdx]
-		if physicalPlanHasExternalScan(inner) && physicalPlanHasStaleStats(inner) {
+		// An IndexJoin can put the external scan on either side.  Filtering only
+		// the lookup/inner side leaves the common mixed shape (external fact as
+		// outer, TiKV dimension as inner) exposed to a lookup plan whose outer
+		// cardinality is unknown.  Inspect external scans anywhere in the join,
+		// while deliberately ignoring stale native-table statistics.
+		if physicalPlanHasExternalScan(candidate) && physicalPlanExternalScanHasStaleStats(candidate) {
 			if !slices.Contains(rejected, "index_join(stale_statistics)") {
 				rejected = append(rejected, "index_join(stale_statistics)")
 			}
 			continue
 		}
-		if physicalPlanHasExternalScan(inner) {
+		if physicalPlanHasExternalScan(candidate) {
 			if reasons := externalJoinPlanningUnknownCostReasons(candidate); len(reasons) > 0 {
 				reason := "index_join(unknown_external_cost:" + strings.Join(reasons, ",") + ")"
 				if !slices.Contains(rejected, reason) {

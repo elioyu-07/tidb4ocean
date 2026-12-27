@@ -24,7 +24,7 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 - [x] T008 Implement external scan cost calibration and stale-statistics handling.
 - [x] T009 Implement memory-aware inner equi-join method/build-side selection behind the planner feature gate/session switch, preserving existing hints, stale-statistics fallback, and rollback behavior.
 - [ ] T010 Add plan regression tests proving default mixed plans choose HashJoin when the small-side cost wins and keep IndexJoin when it wins.
-- [ ] T011 Benchmark default plan against Hint HashJoin and update evidence.
+- [x] T011 Benchmark default plan against Hint HashJoin and update evidence.
 
 ## Phase 4 - Semi-join key reduction (P1)
 
@@ -32,7 +32,7 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 - [x] T013 Extend connector capability negotiation with source-side collection/semi-join predicate pushdown (not a logical SEMI JOIN rewrite) and Iceberg/Parquet implementation for integer keys, behind its own feature gate/session switch.
 - [x] T014 Integrate source key filtering with pinned snapshot, row-group pruning, budgets, and diagnostics.
 - [x] T015 Add correctness/gate tests for NULL/duplicate/empty keys, selective cases meeting the ≥50% rows+bytes threshold, below-threshold cases that remain correct but are not default-enabled, oversized keys, and unsupported connector fallback.
-- [ ] T016 Benchmark scan rows/bytes and end-to-end latency against HashJoin without key pushdown.
+- [x] T016 Benchmark scan rows/bytes and end-to-end latency against HashJoin without key pushdown.
 
 ## Phase 5 - Columnar mixed pipeline (P2)
 

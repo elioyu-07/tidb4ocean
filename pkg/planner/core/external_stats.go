@@ -11,6 +11,7 @@ import (
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
+	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
 	"github.com/pingcap/tidb/pkg/statistics"
 )
 
@@ -167,4 +168,78 @@ func collectExternalScans(plan base.PhysicalPlan) []*PhysicalTableScan {
 	}
 	visit(plan)
 	return scans
+}
+
+// physicalPlanExternalScanHasStaleStats reports freshness only for external
+// scans.  Mixed joins commonly pair an external scan with a native scan whose
+// stats are intentionally absent in a planner unit test (or unavailable while
+// bootstrapping); that must not make the external-safety gate reject the plan
+// for the wrong reason.
+func physicalPlanExternalScanHasStaleStats(plan base.PhysicalPlan) bool {
+	for _, scan := range collectExternalScans(plan) {
+		stats := scan.StatsInfo()
+		if stats == nil || stats.StatsVersion == statistics.PseudoVersion {
+			return true
+		}
+	}
+	return false
+}
+
+// logicalJoinPlanningUnknownExternalCostReasons mirrors the physical safety
+// check for the planning phase where an IndexJoin's outer child has not yet
+// been attached to the physical candidate. It intentionally ignores source
+// bytes (which are learned at runtime) but requires rows, NDV and row width.
+func logicalJoinPlanningUnknownExternalCostReasons(join *logicalop.LogicalJoin) []string {
+	if join == nil || len(join.Children()) < 2 {
+		return nil
+	}
+	leftKeys, rightKeys, _, _ := join.GetJoinKeys()
+	seen := make(map[string]struct{}, 4)
+	for side, child := range join.Children() {
+		keys := leftKeys
+		if side == 1 {
+			keys = rightKeys
+		}
+		for _, ds := range collectLogicalExternalDataSources(child) {
+			scan := &PhysicalTableScan{Table: ds.TableInfo}
+			scan.SetSchema(ds.Schema())
+			scan.SetStats(ds.StatsInfo())
+			for _, reason := range externalScanStatsQuality(scan, keys).unknownReasons() {
+				if reason != "bytes" {
+					seen[reason] = struct{}{}
+				}
+			}
+		}
+	}
+	ordered := []string{"rows", "ndv", "row_width"}
+	result := make([]string, 0, len(seen))
+	for _, reason := range ordered {
+		if _, ok := seen[reason]; ok {
+			result = append(result, reason)
+		}
+	}
+	return result
+}
+
+func collectLogicalExternalDataSources(plan base.LogicalPlan) []*logicalop.DataSource {
+	if plan == nil {
+		return nil
+	}
+	var result []*logicalop.DataSource
+	var visit func(base.LogicalPlan)
+	visit = func(current base.LogicalPlan) {
+		if current == nil {
+			return
+		}
+		if ds, ok := current.(*logicalop.DataSource); ok {
+			if ds.TableInfo != nil && ds.TableInfo.IsExternal {
+				result = append(result, ds)
+			}
+		}
+		for _, child := range current.Children() {
+			visit(child)
+		}
+	}
+	visit(plan)
+	return result
 }

@@ -102,6 +102,15 @@ func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
 	external.SetSchema(expression.NewSchema(key))
 	external.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 1})
 	require.Len(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{index}), 1)
+
+	// The external scan may be the outer side (the shape produced by the
+	// mixed TiKV-dimension/columnar-fact query). It must be filtered just like
+	// an external lookup side when its statistics are stale.
+	externalOuter := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	nativeInner := &PhysicalTableScan{Table: &model.TableInfo{}}
+	outerIndex := &PhysicalIndexJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	outerIndex.SetChildren(externalOuter, nativeInner)
+	require.Empty(t, filterStaleExternalIndexJoinCandidates([]base.PhysicalPlan{outerIndex}))
 }
 
 func TestFilterStaleExternalIndexJoinCandidatesRecordsReason(t *testing.T) {
@@ -201,4 +210,23 @@ func TestSelectMemoryAwareHashJoinsKeepsBuildSideWithinQuota(t *testing.T) {
 	selected := selectMemoryAwareHashJoins([]base.PhysicalPlan{largeBuild, smallBuild}, 1000)
 	require.Len(t, selected, 1)
 	require.Same(t, smallBuild, selected[0])
+}
+
+func TestSelectMemoryAwareHashJoinsPrefersNativeBuildForExternalProbe(t *testing.T) {
+	externalBuild := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	nativeBuild := &PhysicalTableScan{Table: &model.TableInfo{}}
+	key := &expression.Column{UniqueID: 41, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	externalBuild.SetSchema(expression.NewSchema(key))
+	nativeBuild.SetSchema(expression.NewSchema(key.Clone().(*expression.Column)))
+	externalBuild.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100})
+	nativeBuild.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100})
+
+	buildExternal := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 0}}
+	buildExternal.SetChildren(externalBuild, nativeBuild)
+	buildNative := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	buildNative.SetChildren(externalBuild, nativeBuild)
+
+	logical := &logicalop.LogicalJoin{}
+	logical.SetChildren(&logicalop.DataSource{TableInfo: &model.TableInfo{IsExternal: true}}, &logicalop.DataSource{TableInfo: &model.TableInfo{}})
+	require.Same(t, buildNative, preferNativeHashJoinBuildSide(logical, []base.PhysicalPlan{buildExternal, buildNative})[0])
 }

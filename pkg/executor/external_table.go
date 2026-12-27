@@ -346,6 +346,13 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			e.negotiatedPushdown = &negotiated
 			e.acceptedProjection = append(e.acceptedProjection[:0], negotiated.AcceptedProjection...)
 			e.metrics.PushedDown = negotiated.AcceptedFilter
+			if negotiated.JoinKeySetAccepted {
+				if e.metrics.PushedDown == "" {
+					e.metrics.PushedDown = "join_key_collection"
+				} else {
+					e.metrics.PushedDown += ",join_key_collection"
+				}
+			}
 			e.metrics.Residual = negotiated.ResidualFilter
 		} else if stderrors.Is(err, external.ErrPushdownProviderNotSupported) {
 			reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, queryBudget)
