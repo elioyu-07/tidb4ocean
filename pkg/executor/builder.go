@@ -1780,6 +1780,8 @@ func (b *executorBuilder) buildHashJoinV2(v *plannercore.PhysicalHashJoin) exec.
 	for i := range probeKeys {
 		probeKeyColIdx[i] = probeKeys[i].Index
 	}
+	e.HashJoinCtxV2.ProbeKeyColIdx = append([]int(nil), probeKeyColIdx...)
+	e.HashJoinCtxV2.JoinKeyCollector = join.NewBoundedJoinKeyCollector()
 
 	colsFromChildren := v.Schema().Columns
 	if v.JoinType == logicalop.LeftOuterSemiJoin || v.JoinType == logicalop.AntiLeftOuterSemiJoin {

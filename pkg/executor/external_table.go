@@ -71,6 +71,8 @@ type ExternalTableReaderExec struct {
 	columnarSumSeen      bool
 	columnarSumValue     int64
 	externalLimit        int64
+	joinKeyColumnIndex   int
+	joinKeyValues        []int64
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -150,6 +152,17 @@ func newExternalTableReaderExecFromPlan(
 // predicate remains in TiDB's normal selection path as residual work.
 func (e *ExternalTableReaderExec) SetPushdownFilter(filter string) {
 	e.pushdownFilter = filter
+}
+
+// SetJoinKeyCollection installs a bounded integer key request before the
+// reader opens. HashJoin calls this after its build phase and before probing.
+func (e *ExternalTableReaderExec) SetJoinKeyCollection(columnIndex int, values []int64) error {
+	if columnIndex < 0 || columnIndex >= len(e.columnOffsets) || len(values) == 0 {
+		return nil
+	}
+	e.joinKeyColumnIndex = columnIndex
+	e.joinKeyValues = append(e.joinKeyValues[:0], values...)
+	return nil
 }
 
 // SetExternalLimit records a source LIMIT propagated by a direct parent
@@ -317,6 +330,14 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			// the complete scan is unfiltered.
 			RowCount:        e.metadataCountEnabled && len(e.residualConditions) == 0,
 			SnapshotContext: &pinnedSnapshot,
+		}
+		if len(e.joinKeyValues) > 0 && e.objectContext != nil {
+			sourceOffset := e.columnOffsets[e.joinKeyColumnIndex]
+			if sourceOffset >= 0 && sourceOffset < len(e.objectContext.SchemaColumns) {
+				keySet := external.NewJoinKeySet(e.joinKeyValues, 0, &pinnedSnapshot)
+				request.JoinKeySet = &keySet
+				request.JoinKeyColumn = e.objectContext.SchemaColumns[sourceOffset]
+			}
 		}
 		ctx = externalscan.WithBudget(ctx, queryBudget)
 		var negotiated external.NegotiatedPushdown
