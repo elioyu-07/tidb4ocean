@@ -16,6 +16,7 @@ package core
 
 import (
 	"testing"
+	"time"
 
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
@@ -167,4 +168,18 @@ func TestExternalScanStatsQualityTracksUnknownCostInputs(t *testing.T) {
 	missing.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100})
 	quality = externalScanStatsQuality(missing, []*expression.Column{key})
 	require.Equal(t, []string{"bytes", "ndv", "row_width"}, quality.unknownReasons())
+}
+
+func TestObservedExternalScanCostUsesRecordedPhases(t *testing.T) {
+	scan := &PhysicalTableScan{Table: &model.TableInfo{ID: 3001, IsExternal: true}}
+	external.SetScanDiagnostic(3001, external.ScanDiagnostic{
+		Rows: 100, Bytes: 1000,
+		PhaseTimings: map[string]time.Duration{
+			"decode": 20 * time.Millisecond, "read": 40 * time.Millisecond,
+			"manifest": 3 * time.Millisecond, "footer": 2 * time.Millisecond,
+		},
+	})
+	cost, ok := observedExternalScanCost(scan)
+	require.True(t, ok)
+	require.Equal(t, float64(65*time.Millisecond), cost)
 }

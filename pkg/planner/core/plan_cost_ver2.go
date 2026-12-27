@@ -20,6 +20,7 @@ import (
 
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/expression/aggregation"
+	lakeexternal "github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
@@ -136,6 +137,34 @@ func (p *PhysicalIndexScan) GetPlanCostVer2(taskType property.TaskType, option *
 	return p.PlanCostVer2, nil
 }
 
+// observedExternalScanCost feeds only measured source timings back into the
+// cost model. Before the first completed scan no estimate is invented, so the
+// planner retains its normal cost behavior and stale/unknown safeguards.
+func observedExternalScanCost(scan *PhysicalTableScan) (float64, bool) {
+	if scan == nil || scan.Table == nil || !scan.Table.IsExternal || scan.Table.ID == 0 {
+		return 0, false
+	}
+	diagnostic, ok := lakeexternal.LastScanDiagnostic(scan.Table.ID)
+	if !ok {
+		return 0, false
+	}
+	calibration, ok := diagnostic.Calibrate()
+	if !ok {
+		return 0, false
+	}
+	observed := calibration.ManifestNanos + calibration.FooterNanos
+	if calibration.ReadNanosPerByte > 0 {
+		observed += calibration.ReadNanosPerByte * float64(calibration.Bytes)
+	}
+	if calibration.DecodeNanosPerRow > 0 {
+		observed += calibration.DecodeNanosPerRow * float64(calibration.Rows)
+	}
+	if observed <= 0 {
+		return 0, false
+	}
+	return observed, true
+}
+
 // GetPlanCostVer2 returns the plan-cost of this sub-plan, which is:
 // plan-cost = rows * log2(row-size) * scan-factor
 // log2(row-size) is from experiments.
@@ -160,6 +189,11 @@ func (p *PhysicalTableScan) GetPlanCostVer2(taskType property.TaskType, option *
 
 	scanFactor := getTaskScanFactorVer2(p, p.StoreType, taskType)
 	p.PlanCostVer2 = scanCostVer2(option, rows, rowSize, scanFactor)
+	if observed, ok := observedExternalScanCost(p); ok {
+		p.PlanCostVer2 = costusage.SumCostVer2(p.PlanCostVer2, costusage.NewCostVer2(option,
+			costusage.CostVer2Factor{Name: "external_observed_scan_ns", Value: 1}, observed,
+			func() string { return fmt.Sprintf("external-observed-scan-ns(%v)", observed) }))
+	}
 
 	var unsignedIntHandle bool
 	if p.Table.PKIsHandle {

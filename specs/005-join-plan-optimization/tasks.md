@@ -21,7 +21,7 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 
 ## Phase 3 - Default plan selection (P1)
 
-- [ ] T008 Implement external scan cost calibration and stale-statistics handling.
+- [x] T008 Implement external scan cost calibration and stale-statistics handling.
 - [ ] T009 Implement memory-aware inner equi-join method/build-side selection behind the planner feature gate/session switch, preserving existing hints, stale-statistics fallback, and rollback behavior.
 - [ ] T010 Add plan regression tests proving default mixed plans choose HashJoin when the small-side cost wins and keep IndexJoin when it wins.
 - [ ] T011 Benchmark default plan against Hint HashJoin and update evidence.
