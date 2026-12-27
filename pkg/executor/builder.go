@@ -2102,7 +2102,15 @@ func columnarGroupAggSpecForPlan(v *plannercore.PhysicalHashAgg, projection *Pro
 
 func columnarSumSourceColumnSupported(expr expression.Expression) bool {
 	column, ok := columnarSumSourceColumn(expr)
-	return ok && column != nil && column.RetType != nil && column.RetType.EvalType() == types.ETInt
+	if ok && column != nil && column.RetType != nil && column.RetType.EvalType() == types.ETInt {
+		return true
+	}
+	scalar, ok := expr.(*expression.ScalarFunction)
+	if !ok || scalar.FuncName.L != ast.Length || len(scalar.GetArgs()) != 1 {
+		return false
+	}
+	column, ok = scalar.GetArgs()[0].(*expression.Column)
+	return ok && column.RetType != nil && column.RetType.EvalType() == types.ETString
 }
 
 func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *plannercore.PhysicalHashAgg) *aggregate.HashAggExec {

@@ -36,6 +36,41 @@ type cancelReader struct {
 	closed  atomic.Bool
 }
 
+type columnarCancelProvider struct{ reader *columnarCancelReader }
+
+func (p columnarCancelProvider) NewReader(context.Context, *metamodel.TableInfo) (external.BatchReader, error) {
+	return p.reader, nil
+}
+
+type columnarCancelReader struct {
+	started         chan struct{}
+	secondRequested chan struct{}
+	closed          atomic.Bool
+	first           atomic.Bool
+}
+
+func (r *columnarCancelReader) Open(context.Context) error {
+	close(r.started)
+	return nil
+}
+
+func (r *columnarCancelReader) Next(ctx context.Context) (external.ExternalBatch, error) {
+	if r.first.CompareAndSwap(false, true) {
+		return external.ExternalBatch{Columnar: &external.ColumnarBatch{
+			RowCount: 1,
+			Columns:  [][]types.Datum{{types.NewIntDatum(1)}, {types.NewStringDatum("payload")}},
+		}}, nil
+	}
+	close(r.secondRequested)
+	<-ctx.Done()
+	return external.ExternalBatch{}, ctx.Err()
+}
+
+func (r *columnarCancelReader) Close() error {
+	r.closed.Store(true)
+	return nil
+}
+
 type failureProvider struct{ reader *failureReader }
 
 func (p failureProvider) NewReader(context.Context, *metamodel.TableInfo) (external.BatchReader, error) {
@@ -204,6 +239,29 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "external table provider is not registered")
 }
 
+func TestColumnarLengthGroupedAggregation(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-columnar-length"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-columnar-length", Secret: "secret"}))
+	tk.MustExec("use test")
+	tk.MustExec("CREATE EXTERNAL TABLE columnar_length_orders (id INT, payload VARCHAR(32)) WITH (connector='mock', catalog_profile='catalog-columnar-length', namespace='analytics', table='columnar_length_orders', credential_profile='credential-columnar-length')")
+	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
+		context.Background(), model.NewCIStr("test"), model.NewCIStr("columnar_length_orders"),
+	)
+	require.NoError(t, err)
+	external.RegisterProvider(tableInfo.Meta().ID, external.MockProvider{Batches: []external.ExternalBatch{{Columnar: &external.ColumnarBatch{
+		RowCount: 4,
+		Columns: [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(2), types.NewIntDatum(3), types.NewIntDatum(4)}, {
+			types.NewStringDatum("a"), types.NewStringDatum("bb"), types.NewDatum(nil), types.NewStringDatum("dddd"),
+		}},
+	}}}})
+	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
+	tk.MustQuery("SELECT id % 2 AS grp, COUNT(*) AS cnt, SUM(LENGTH(payload)) AS bytes FROM columnar_length_orders GROUP BY id % 2 ORDER BY grp").Check(testkit.Rows("0 2 6", "1 2 1"))
+}
+
 func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
@@ -233,6 +291,47 @@ func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
 	case <-reader.started:
 	case <-time.After(time.Second):
 		t.Fatal("external reader did not open")
+	}
+	cancel()
+	require.ErrorIs(t, <-errCh, context.Canceled)
+	require.True(t, reader.closed.Load())
+	require.NoError(t, rs.Close())
+}
+
+func TestColumnarGroupedAggregationCancellationClosesReader(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-columnar-cancel"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-columnar-cancel", Secret: "secret"}))
+	tk.MustExec("use test")
+	tk.MustExec("CREATE EXTERNAL TABLE columnar_cancel_orders (id INT, payload VARCHAR(32)) WITH (connector='mock', catalog_profile='catalog-columnar-cancel', namespace='analytics', table='columnar_cancel_orders', credential_profile='credential-columnar-cancel')")
+	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
+		context.Background(), model.NewCIStr("test"), model.NewCIStr("columnar_cancel_orders"),
+	)
+	require.NoError(t, err)
+	reader := &columnarCancelReader{started: make(chan struct{}), secondRequested: make(chan struct{})}
+	external.RegisterProvider(tableInfo.Meta().ID, columnarCancelProvider{reader: reader})
+	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
+
+	rs, err := tk.Exec("SELECT id % 2 AS grp, COUNT(*) AS cnt, SUM(LENGTH(payload)) AS bytes FROM columnar_cancel_orders GROUP BY id % 2")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- rs.Next(ctx, rs.NewChunk(nil))
+	}()
+	select {
+	case <-reader.started:
+	case <-time.After(time.Second):
+		t.Fatal("columnar external reader did not open")
+	}
+	select {
+	case <-reader.secondRequested:
+	case <-time.After(time.Second):
+		t.Fatal("columnar aggregation did not request the next batch")
 	}
 	cancel()
 	require.ErrorIs(t, <-errCh, context.Canceled)

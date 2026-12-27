@@ -205,7 +205,29 @@ func (e *ProjectionExec) columnarValuesForExpr(batch *external.ColumnarBatch, ex
 		return child.ColumnarSourceColumn(batch, column)
 	}
 	scalar, ok := expr.(*expression.ScalarFunction)
-	if !ok || len(scalar.GetArgs()) != 2 || scalar.FuncName.L != ast.Mod {
+	if !ok {
+		return nil, false
+	}
+	if scalar.FuncName.L == ast.Length && len(scalar.GetArgs()) == 1 {
+		column, ok := scalar.GetArgs()[0].(*expression.Column)
+		if !ok {
+			return nil, false
+		}
+		values, ok := child.ColumnarSourceColumn(batch, column)
+		if !ok {
+			return nil, false
+		}
+		result := make([]types.Datum, len(values))
+		for i, value := range values {
+			if value.IsNull() {
+				result[i] = types.NewDatum(nil)
+				continue
+			}
+			result[i] = types.NewIntDatum(int64(len(value.GetBytes())))
+		}
+		return result, true
+	}
+	if len(scalar.GetArgs()) != 2 || scalar.FuncName.L != ast.Mod {
 		if scalar, castOK := expr.(*expression.ScalarFunction); castOK && scalar.FuncName.L == ast.Cast && len(scalar.GetArgs()) == 1 {
 			return e.columnarValuesForExpr(batch, scalar.GetArgs()[0])
 		}
