@@ -450,6 +450,9 @@ func getHashJoins(p *logicalop.LogicalJoin, prop *property.PhysicalProperty) (jo
 
 	forced = (p.PreferJoinType&h.PreferHashJoin > 0) || forceLeftToBuild || forceRightToBuild
 	shouldSkipHashJoin := shouldSkipHashJoin(p)
+	if !forced && lakeexternal.LakeCapabilityEnabled() && hashJoinCandidatesContainExternalScan(joins) {
+		joins = selectMemoryAwareHashJoins(joins, p.SCtx().GetSessionVars().MemQuotaQuery)
+	}
 	if !forced && shouldSkipHashJoin {
 		return nil, false
 	} else if forced && shouldSkipHashJoin {
@@ -458,6 +461,82 @@ func getHashJoins(p *logicalop.LogicalJoin, prop *property.PhysicalProperty) (jo
 				"or the tidb_opt_enable_hash_join system variable, the HASH_JOIN hint will take precedence.")
 	}
 	return
+}
+
+func hashJoinCandidatesContainExternalScan(joins []base.PhysicalPlan) bool {
+	for _, candidate := range joins {
+		if hashJoin, ok := candidate.(*PhysicalHashJoin); ok {
+			for _, child := range hashJoin.Children() {
+				if physicalPlanHasExternalScan(child) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// selectMemoryAwareHashJoins removes build-side alternatives whose estimated
+// hash-table footprint exceeds the query memory quota. If every alternative
+// exceeds the quota, retain only the smallest one so the optimizer can return
+// a plan and the executor can apply its normal spill/abort policy.
+func selectMemoryAwareHashJoins(joins []base.PhysicalPlan, memoryQuota int64) []base.PhysicalPlan {
+	if memoryQuota <= 0 || len(joins) < 2 {
+		return joins
+	}
+	type estimate struct {
+		plan  base.PhysicalPlan
+		bytes float64
+		known bool
+	}
+	estimates := make([]estimate, 0, len(joins))
+	for _, candidate := range joins {
+		hashJoin, ok := candidate.(*PhysicalHashJoin)
+		if !ok || len(hashJoin.Children()) < 2 {
+			return joins
+		}
+		buildSide := 0
+		if hashJoin.RightIsBuildSide() {
+			buildSide = 1
+		}
+		build := hashJoin.Children()[buildSide]
+		stats := build.StatsInfo()
+		if stats == nil || stats.RowCount < 0 || stats.RowCount != stats.RowCount {
+			estimates = append(estimates, estimate{plan: candidate})
+			continue
+		}
+		rowSize := getAvgRowSize(stats, build.Schema().Columns)
+		if rowSize <= 0 {
+			estimates = append(estimates, estimate{plan: candidate})
+			continue
+		}
+		estimates = append(estimates, estimate{plan: candidate, bytes: stats.RowCount * rowSize, known: true})
+	}
+	known := 0
+	for _, item := range estimates {
+		if item.known {
+			known++
+		}
+	}
+	if known < 2 {
+		return joins
+	}
+	filtered := make([]base.PhysicalPlan, 0, len(joins))
+	for _, item := range estimates {
+		if item.known && item.bytes <= float64(memoryQuota) {
+			filtered = append(filtered, item.plan)
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered
+	}
+	minimum := estimates[0]
+	for _, item := range estimates[1:] {
+		if item.known && (!minimum.known || item.bytes < minimum.bytes) {
+			minimum = item
+		}
+	}
+	return []base.PhysicalPlan{minimum.plan}
 }
 
 func getHashJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty, innerIdx int, useOuterToBuild bool) *PhysicalHashJoin {

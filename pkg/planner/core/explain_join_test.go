@@ -183,3 +183,22 @@ func TestObservedExternalScanCostUsesRecordedPhases(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, float64(65*time.Millisecond), cost)
 }
+
+func TestSelectMemoryAwareHashJoinsKeepsBuildSideWithinQuota(t *testing.T) {
+	left := &PhysicalTableScan{Table: &model.TableInfo{}}
+	right := &PhysicalTableScan{Table: &model.TableInfo{}}
+	key := &expression.Column{UniqueID: 31, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	left.SetSchema(expression.NewSchema(key))
+	right.SetSchema(expression.NewSchema(key.Clone().(*expression.Column)))
+	left.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 1000})
+	right.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 10})
+
+	largeBuild := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 0}}
+	largeBuild.SetChildren(left, right)
+	smallBuild := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{InnerChildIdx: 1}}
+	smallBuild.SetChildren(left, right)
+
+	selected := selectMemoryAwareHashJoins([]base.PhysicalPlan{largeBuild, smallBuild}, 1000)
+	require.Len(t, selected, 1)
+	require.Same(t, smallBuild, selected[0])
+}
