@@ -1695,6 +1695,9 @@ func (b *executorBuilder) buildHashJoinV2(v *plannercore.PhysicalHashJoin) exec.
 	if b.err != nil {
 		return nil
 	}
+	if columnarJoin := buildColumnarHashJoinIfSupported(b.sctx.GetSessionVars(), v, leftExec, rightExec); columnarJoin != nil {
+		return columnarJoin
+	}
 
 	joinOtherCondition := v.OtherConditions
 	joinLeftCondition := v.LeftConditions
@@ -1856,6 +1859,30 @@ func (b *executorBuilder) buildHashJoinV2(v *plannercore.PhysicalHashJoin) exec.
 		e.BuildWorkers[i] = join.NewJoinBuildWorkerV2(e.HashJoinCtxV2, i, buildSideExec, buildKeyColIdx, exec.RetTypes(buildSideExec))
 	}
 	return e
+}
+
+func buildColumnarHashJoinIfSupported(vars *variable.SessionVars, v *plannercore.PhysicalHashJoin, leftExec, rightExec exec.Executor) exec.Executor {
+	if v.JoinType != logicalop.InnerJoin || v.UseOuterToBuild || v.InnerChildIdx != 1 ||
+		len(v.LeftJoinKeys) != 1 || len(v.RightJoinKeys) != 1 ||
+		len(v.LeftNAJoinKeys) != 0 || len(v.RightNAJoinKeys) != 0 ||
+		len(v.OtherConditions) != 0 || len(v.LeftConditions) != 0 || len(v.RightConditions) != 0 {
+		return nil
+	}
+	if _, ok := leftExec.(interface {
+		NextColumnar(context.Context) (*external.ColumnarBatch, error)
+	}); !ok {
+		return nil
+	}
+	if _, ok := leftExec.(interface {
+		ColumnarSourceColumn(*external.ColumnarBatch, *expression.Column) ([]types.Datum, bool)
+	}); !ok {
+		return nil
+	}
+	leftKey, rightKey := v.LeftJoinKeys[0], v.RightJoinKeys[0]
+	if leftKey.RetType == nil || rightKey.RetType == nil || leftKey.RetType.EvalType() != types.ETInt || rightKey.RetType.EvalType() != types.ETInt {
+		return nil
+	}
+	return newColumnarHashJoinExec(vars, v.Schema(), v.ID(), leftExec, rightExec, leftKey.Index, rightKey.Index)
 }
 
 func (b *executorBuilder) buildHashJoin(v *plannercore.PhysicalHashJoin) exec.Executor {
@@ -2730,6 +2757,24 @@ func (b *executorBuilder) buildTopN(v *plannercore.PhysicalTopN) exec.Executor {
 	childExec := b.build(v.Children()[0])
 	if b.err != nil {
 		return nil
+	}
+	if len(v.ByItems) == 1 {
+		if byColumn, ok := v.ByItems[0].Expr.(*expression.Column); ok && byColumn.RetType != nil && byColumn.RetType.EvalType() == types.ETInt && byColumn.RetType.GetFlag()&mysql.NotNullFlag != 0 {
+			orderInOutput := false
+			for _, outputColumn := range v.Schema().Columns {
+				if outputColumn.UniqueID == byColumn.UniqueID {
+					orderInOutput = true
+					break
+				}
+			}
+			if orderInOutput {
+				if _, ok := childExec.(interface {
+					NextColumnar(context.Context) (*external.ColumnarBatch, error)
+				}); ok {
+					return newColumnarTopNExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), childExec, v.ByItems[0], v.Offset, v.Count)
+				}
+			}
+		}
 	}
 	sortExec := sortexec.SortExec{
 		BaseExecutor: exec.NewBaseExecutor(b.sctx, v.Schema(), v.ID(), childExec),
