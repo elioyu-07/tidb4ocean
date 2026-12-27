@@ -355,7 +355,7 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 			}
 			e.metrics.Residual = negotiated.ResidualFilter
 		} else if stderrors.Is(err, external.ErrPushdownProviderNotSupported) {
-			reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 2, queryBudget)
+			reader, err = external.NewParallelReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext, 1, queryBudget)
 			if stderrors.Is(err, external.ErrPinnedProviderNotSupported) {
 				reader, err = external.NewReaderWithObjectContext(ctx, e.tableInfo, *e.objectContext)
 			}
