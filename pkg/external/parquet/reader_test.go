@@ -163,9 +163,17 @@ func TestReaderAppliesBoundedJoinKeyCollection(t *testing.T) {
 	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"orders.parquet": data}}
-	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{
+	rows := [][]types.Datum{
 		{types.NewIntDatum(1)}, {types.NewIntDatum(2)}, {types.NewDatum(nil)},
-	}}}
+	}
+	baselineDecoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: rows}}
+	baseline := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{}, baselineDecoder, 0)
+	require.NoError(t, baseline.Open(context.Background()))
+	_, err = baseline.Next(context.Background())
+	require.NoError(t, err)
+	baselineMetrics := baseline.ScanMetrics()
+
+	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: rows}}
 	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
 		CollectionColumn: 0,
 		CollectionKeys:   map[int64]struct{}{2: {}},
@@ -175,7 +183,9 @@ func TestReaderAppliesBoundedJoinKeyCollection(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, batch.Rows, 1)
 	require.Equal(t, int64(2), batch.Rows[0][0].GetInt64())
-	require.Equal(t, "join_key_collection", reader.ScanMetrics().PushedDown)
+	filteredMetrics := reader.ScanMetrics()
+	require.Equal(t, "join_key_collection", filteredMetrics.PushedDown)
+	require.True(t, external.JoinKeyPushdownMeetsThreshold(baselineMetrics.Rows, baselineMetrics.Bytes, filteredMetrics.Rows, filteredMetrics.Bytes))
 }
 
 func TestPruneRowGroupsAppliesJoinKeyCollectionBounds(t *testing.T) {
