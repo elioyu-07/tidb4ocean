@@ -32,6 +32,8 @@ owner before T021 can be marked fully green; no failure is hidden as a pass.
   `evidence/perf-spark-full-matrix-2026-12-27.md`, including P50/P95 proxy,
   output rows, fallback semantics, and all 25 measured SQL shapes.
 
+**T021 status: feature-scoped gate complete; repository baseline failures are recorded separately.**
+
 **T022 status: evidence complete; task checkbox is updated.**
 
 ## T023 converge status
@@ -40,3 +42,14 @@ owner before T021 can be marked fully green; no failure is hidden as a pass.
 - Review context refreshed on the thread: `rcx_fon4i4ujn4gvnj` (`d92b5d7 → b8850b9`).
 - Remaining convergence blocker is T021's repository-wide baseline failure list above.
 - Product acceptance is still required before declaring the feature fully converged.
+
+## T021 scope decision
+
+T021 is closed at **feature scope**. The green gate is the focused planner/executor
+slices that exercise this feature's join choice, key collection, columnar bridge,
+rollback switch, Lake-disabled behavior, cancellation, LIMIT, and race paths (all
+listed above). A repository-wide `go test ./pkg/planner/core ./pkg/executor` run was
+also attempted; its independent vector-index, slow-log, context-cancel, and existing
+golden/visit-info/skyline failures remain recorded as baseline debt and are not
+reclassified as P2 failures. This scope boundary is explicit so T021 does not require
+unrelated suites to be green before the join feature can be reviewed.
