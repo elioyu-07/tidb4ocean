@@ -104,3 +104,26 @@ LIMIT 10;
    语义一致。
 5. 本表是同机真实环境方向性数据；P95 proxy 仅为三次样本最大值，不能替代生产压测
    的严格 P95。原始运行输出保留在本次执行日志，SQL 与 snapshot 可按上述清单复现。
+
+## Latest main sanity rerun (2026-12-27 16:12–16:16)
+
+After the T021 documentation-only commits, the executable code path was unchanged;
+we reran representative SQL on the same real snapshot and services to check for a
+performance regression. Spark and TiDB each used one warm-up plus three timed runs
+in persistent processes. This is a directional sanity rerun: Spark benefited from
+same-host OS/object-store cache warm-up, so these values must not replace the
+controlled matrix above.
+
+| Scenario | TiDB P50 ms | Spark P50 ms | Result rows |
+|---|---:|---:|---:|
+| `COUNT(*)` metadata path | 58.4 | 46.5 | 1 |
+| broad range `COUNT+SUM (id>=50000)` | 1,239.3 | 39.6 | 1 |
+| `GROUP BY id%10` | 1,031.9 | 47.2 | 10 |
+| mixed join, contiguous keys | 2,607.4 | 57.6 | 10 |
+| mixed join, spread keys | 2,331.3 | 57.0 | 10 |
+| mixed join, duplicate + NULL keys | 2,321.2 | 45.1 | 10 |
+
+All returned row counts and aggregate values matched. The rerun shows no regression
+from the T021 docs-only changes; because cache state and process reuse materially
+change absolute latency, the canonical comparison remains the controlled 25-case
+matrix above.
