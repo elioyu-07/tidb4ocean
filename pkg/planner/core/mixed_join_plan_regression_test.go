@@ -88,3 +88,43 @@ func TestNativeJoinKeepsIndexJoinWithLakeCapability(t *testing.T) {
 	}
 	require.Contains(t, strings.Join(text, "\n"), "IndexJoin")
 }
+
+// Cost factors must be sufficient to make IndexJoin the ordinary winner; this
+// regression intentionally uses no join-method hint so the test proves the
+// candidate survives cost-based enumeration rather than merely honoring a
+// forced plan.
+func TestNativeJoinCostWinnerKeepsIndexJoinWithoutHint(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	t.Cleanup(func() {
+		tk.MustExec("set @@session.tidb_opt_index_join_cost_factor=default")
+		tk.MustExec("set @@session.tidb_opt_hash_join_cost_factor=default")
+		tk.MustExec("set @@session.tidb_opt_merge_join_cost_factor=default")
+	})
+	tk.MustExec("USE test")
+	tk.MustExec("CREATE TABLE join_small_cost (id BIGINT PRIMARY KEY, KEY(id))")
+	tk.MustExec("CREATE TABLE join_large_cost (id BIGINT PRIMARY KEY, KEY(id))")
+	tk.MustExec("INSERT INTO join_small_cost VALUES (1), (2)")
+	values := make([]string, 0, 100)
+	for i := 1; i <= 100; i++ {
+		values = append(values, fmt.Sprintf("(%d)", i))
+	}
+	tk.MustExec("INSERT INTO join_large_cost VALUES " + strings.Join(values, ","))
+	tk.MustExec("ANALYZE TABLE join_small_cost")
+	tk.MustExec("ANALYZE TABLE join_large_cost")
+	tk.MustExec("set @@session.tidb_cost_model_version=2")
+	tk.MustExec("set @@session.tidb_opt_index_join_cost_factor=0.1")
+	tk.MustExec("set @@session.tidb_opt_hash_join_cost_factor=100")
+	tk.MustExec("set @@session.tidb_opt_merge_join_cost_factor=100")
+
+	plan := tk.MustQuery("EXPLAIN SELECT s.id FROM join_small_cost s JOIN join_large_cost l ON s.id = l.id")
+	var text []string
+	for _, row := range plan.Rows() {
+		for _, value := range row {
+			text = append(text, value.(string))
+		}
+	}
+	require.Contains(t, strings.Join(text, "\n"), "IndexJoin")
+}
