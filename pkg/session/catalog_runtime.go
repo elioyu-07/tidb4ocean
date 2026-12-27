@@ -92,6 +92,8 @@ func installCatalogRuntime(s *session) {
 		return
 	}
 	authorizer := &sessionCatalogAuthorizer{session: s}
+	runtime := external.NewExternalRuntime(external.ExternalRuntimeOptions{CatalogRegistry: registry})
+	external.SetExternalSessionScope(s, runtime.NewSessionScope(sessionCatalogPrincipal(s)))
 	external.SetCatalogAuthorizationBinding(s, external.CatalogAuthorizationBinding{
 		Principal:  func() string { return sessionCatalogPrincipal(s) },
 		Authorizer: func() external.CatalogAuthorizer { return authorizer },

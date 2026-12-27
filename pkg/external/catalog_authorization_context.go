@@ -63,6 +63,14 @@ func authorizeExternalObjectContext(ctx context.Context, objectContext ExternalO
 // payload before it can be handed to a pinned provider. It deliberately does
 // not refresh remote metadata or resolve a newer snapshot.
 func RestoreExternalObjectContext(ctx context.Context, data []byte) (ExternalObjectContext, error) {
+	if ctx != nil {
+		if value := ctx.Value(externalSessionScopeContextKey{}); value != nil {
+			scope, ok := value.(*ExternalSessionScope)
+			if !ok || scope == nil || scope.Err() != nil {
+				return ExternalObjectContext{}, ErrRuntimeScopeClosed
+			}
+		}
+	}
 	objectContext, err := UnmarshalExternalObjectContext(data)
 	if err != nil {
 		return ExternalObjectContext{}, err

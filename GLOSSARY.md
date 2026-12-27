@@ -160,3 +160,23 @@ excludes rows.
 A metadata-pruning outcome meaning that the available partition, statistics,
 dictionary, Bloom, or page-index evidence could not safely prove exclusion. The unit
 remains eligible for normal reading and residual SQL evaluation.
+
+## External Runtime Scope
+
+The explicit server/session/statement/worker owner of connector factories, Catalog
+resolution, authorization, budgets, pinned context, and redacted diagnostics. A
+child scope inherits only documented values and cannot leak mutable state into a
+different session or statement.
+
+## Batch Ownership
+
+The lifecycle contract that gives one reader/controller authority over an External
+Batch payload. Delivery, row/columnar conversion, and release are monotonic and
+at-most-once; cancellation and early close must not duplicate or silently drop
+rows.
+
+## External Plan Policy
+
+The source-neutral planner decision boundary for external scan cost quality,
+join method/build side, pushdown eligibility, stale-statistics handling, and
+redacted rejected alternatives. It is a no-op for native-only planning.

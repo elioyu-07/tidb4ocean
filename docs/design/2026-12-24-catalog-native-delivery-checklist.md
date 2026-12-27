@@ -175,3 +175,13 @@ snapshot stability、权限/凭据/网络/schema/cancellation/no-partial-results
 - review context、commit 和 CI 结果。
 
 当前代码提交解决的是基础 seam，不代表 C1–C7 已完成，也不代表 release-ready。
+
+### Runtime ownership migration (2026-12-27)
+
+The external runtime refactor introduces explicit server/session/statement scopes
+for provider, Catalog, authorization, budget, and diagnostic ownership. Existing
+`RegisterProvider`, `RegisterConnector`, and Lake capability helpers remain
+compatibility adapters during migration; an explicit session scope always wins
+over the default runtime. Closing a session closes its external scope, and later
+worker restoration rejects a closed scope before remote I/O. Removal of these
+adapters requires a separate upgrade/rollback decision and release evidence.
