@@ -44,5 +44,5 @@ description: "Dependency-ordered tasks for cost-based mixed TiKV + Iceberg join 
 ## Phase 6 - Acceptance and converge
 
 - [ ] T021 Run focused, race, native-disabled, feature-gate on/off, rollback, and full planner/executor regression suites.
-- [ ] T022 Run real Catalog/S3 mixed matrix with P50/P95, source rows/bytes, build/probe, and fallback evidence.
+- [x] T022 Run real Catalog/S3 mixed matrix with P50/P95, source rows/bytes, build/probe, and fallback evidence.
 - [ ] T023 Run spec analysis/converge, resolve findings, refresh review context, and obtain product acceptance.
