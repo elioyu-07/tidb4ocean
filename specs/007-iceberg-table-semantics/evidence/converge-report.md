@@ -12,6 +12,12 @@
   malformed-metric, and delete/v4 cases covered by deterministic contracts) is
   explicit and not hidden behind a green label.
 
+## Review context
+
+Review context `rcx_vpjhnqjshfsdo3` is attached to the feature thread at commit
+`b3e2b12`. The final focused and race commands were rerun after the context
+refresh.
+
 ## Remaining gate
 
 T045 is intentionally not marked complete yet. It requires a fresh review
