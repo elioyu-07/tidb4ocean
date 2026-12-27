@@ -262,6 +262,31 @@ func TestColumnarLengthGroupedAggregation(t *testing.T) {
 	tk.MustQuery("SELECT id % 2 AS grp, COUNT(*) AS cnt, SUM(LENGTH(payload)) AS bytes FROM columnar_length_orders GROUP BY id % 2 ORDER BY grp").Check(testkit.Rows("0 2 6", "1 2 1"))
 }
 
+func TestColumnarMixedJoinGroupByLimitCorrectness(t *testing.T) {
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(false) })
+	require.NoError(t, external.RegisterCatalogProfile(external.CatalogProfile{Name: "catalog-columnar-join"}))
+	require.NoError(t, external.RegisterCredentialProfile(external.CredentialProfile{Name: "credential-columnar-join", Secret: "secret"}))
+	tk.MustExec("use test")
+	tk.MustExec("CREATE TABLE columnar_join_dim (id INT PRIMARY KEY, grp INT)")
+	tk.MustExec("INSERT INTO columnar_join_dim VALUES (1, 10), (2, 10), (3, 20), (4, 20)")
+	tk.MustExec("CREATE EXTERNAL TABLE columnar_join_orders (id INT, payload VARCHAR(32)) WITH (connector='mock', catalog_profile='catalog-columnar-join', namespace='analytics', table='columnar_join_orders', credential_profile='credential-columnar-join')")
+	tableInfo, err := domain.GetDomain(tk.Session()).InfoSchema().TableByName(
+		context.Background(), model.NewCIStr("test"), model.NewCIStr("columnar_join_orders"),
+	)
+	require.NoError(t, err)
+	external.RegisterProvider(tableInfo.Meta().ID, external.MockProvider{Batches: []external.ExternalBatch{{Columnar: &external.ColumnarBatch{
+		RowCount: 4,
+		Columns: [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(2), types.NewIntDatum(3), types.NewIntDatum(4)}, {
+			types.NewStringDatum("a"), types.NewStringDatum("bb"), types.NewDatum(nil), types.NewStringDatum("dddd"),
+		}},
+	}}}})
+	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
+	tk.MustQuery("SELECT d.grp, COUNT(*) AS cnt, SUM(LENGTH(o.payload)) AS bytes FROM columnar_join_dim d JOIN columnar_join_orders o ON d.id = o.id GROUP BY d.grp ORDER BY d.grp LIMIT 2").Check(testkit.Rows("10 2 3", "20 2 4"))
+}
+
 func TestExternalTableReaderCancellationClosesReader(t *testing.T) {
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
