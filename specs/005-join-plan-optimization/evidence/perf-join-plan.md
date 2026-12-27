@@ -133,3 +133,30 @@ The optimized `EXPLAIN ANALYZE` shows one file and one row group read (14 row
 groups pruned). NULL keys were excluded by normal inner-join semantics and
 duplicates were deduplicated for the source collection without changing the
 result multiplicity.
+
+## P2 columnar bridge real-stack smoke check (2026-12-27)
+
+The Lake TiDB container was rebuilt from the P2 checkout (`f61c514`) and the
+same pinned Catalog/S3/TiKV environment was restarted. The mixed grouped query
+still returned the baseline digest
+`6ef2deb06f1ebf02b2f795326ff27174509bc02d7937339f5d5caf9c95b2cc7c`; one
+optimized wall sample was 550ms with the existing 65,535-row/10.1MB external
+pruning facts. This confirms the new columnar HashJoin bridge preserves the
+real key-collection path.
+
+The bounded columnar TopN bridge was also exercised on the real Iceberg table:
+
+```sql
+SELECT e.id, e.payload
+FROM lake.analytics.cancel_orders e
+WHERE e.id >= 1 AND e.id < 10000000
+ORDER BY e.id DESC
+LIMIT 100;
+```
+
+It returned 100 rows with digest
+`5cf098800c358010d43913bd64a5ef8079951825fc1d8466b1a670f3713e7a68`.
+`EXPLAIN ANALYZE` showed the bounded `TopN` (offset 0/count 100) over the
+columnar external scan; because no selective join-key predicate exists here,
+the source correctly read 9,999,999 rows/1.51GB. The bridge bounds retained
+rows to `offset+count` rather than materializing the complete sorted result.
