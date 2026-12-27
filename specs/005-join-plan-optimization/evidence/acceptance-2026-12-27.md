@@ -41,7 +41,7 @@ hidden as a pass, and they are excluded from the feature-scoped T021 gate.
 - Spec/task consistency reviewed against `spec.md`, `plan.md`, `tasks.md`.
 - Review context refreshed on the thread after each evidence commit; latest context is recorded in the thread.
 - Repository-wide baseline failure list above remains non-blocking debt outside the feature-scoped T021 gate.
-- Product acceptance is still required before declaring the feature fully converged.
+- Product acceptance was explicitly granted by the product owner in the project thread on 2026-12-27 (message `ff68cde063d705c113d7b5725c422f6e`); T023 is closed.
 
 ## T021 scope decision
 

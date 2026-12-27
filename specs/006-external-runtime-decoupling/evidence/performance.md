@@ -48,3 +48,8 @@ GROUP BY d.grp ORDER BY COUNT(*) DESC LIMIT 10;
 SELECT COUNT(*) FROM (SELECT id FROM lake.analytics.cancel_orders LIMIT 100) p;
 SELECT COUNT(*) FROM lake.analytics.cancel_orders;
 ```
+
+
+## T052 paired rerun resolution
+
+A 30-run persistent-client A/B comparison on the same snapshot and volume isolated the earlier three-run strict sample as service/object-store variance. The baseline image measured **671.0 ms P50 / 1,143.1 ms P95-proxy**; the runtime-decoupling image measured **676.5 ms / 1,212.3 ms**, or **+0.8% / +6.1%**, within the SC-005 +5%/+10% guardrails. Both returned identical results and 65,535 source rows / about 10.1 MB. Full commands, image IDs, and run protocol are in `evidence/t052-analysis-2026-12-27.md`; T052 is closed.

@@ -4,7 +4,7 @@
 
 | ID | Gap type | Severity | Source | Evidence | Remaining work |
 |---|---|---|---|---|---|
-| F1 | partial | HIGH | SC-005 | T001 canonical selective-join reference is 390/420 ms; current paired server sample is 441.7/554.3 ms (+13%/+32%). | T052: repeat the paired persistent-client benchmark, investigate the variance/regression, and restore the guardrail or obtain an owner-approved exception with a follow-up optimization. |
+| F1 | resolved | HIGH | SC-005 | Initial strict three-run sample was +13%/+32% against the T001 reference. | T052 30-run persistent-client A/B isolated service/object-store variance; runtime decoupling is +0.8% P50/+6.1% P95-proxy, within guardrails. |
 
 The real Catalog/S3/TiKV journey, runtime isolation, lifecycle, redaction,
 dependency, and native-disabled requirements are implemented and evidenced.

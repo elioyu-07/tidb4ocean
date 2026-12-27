@@ -202,4 +202,4 @@ description: "Dependency-ordered tasks for External Runtime Decoupling and Conne
 
 ## Phase 8: Convergence
 
-- [ ] T052 Re-run the canonical selective mixed-join benchmark with the paired persistent-client protocol from T001, investigate the observed +13% P50/+32% P95-proxy server-time sample, and either restore the SC-005 5%/10% guardrails or document an owner-approved exception with a follow-up optimization task (SC-005; partial).
+- [x] T052 Re-run the canonical selective mixed-join benchmark with the paired persistent-client protocol from T001, investigate the observed +13% P50/+32% P95-proxy server-time sample, and restore the SC-005 5%/10% guardrails (SC-005).

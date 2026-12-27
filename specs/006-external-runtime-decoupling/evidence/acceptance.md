@@ -85,10 +85,10 @@ routed through the Iceberg factory.
 
 The canonical selective join, LIMIT 100, and metadata COUNT rerun is recorded in
 `evidence/performance.md`; LIMIT/COUNT remained within the T001 envelopes and
-the selective path retained correct source metrics, but a strict paired
-selective-join sample exceeded the 5%/10% SC-005 guardrails. Convergence task
-T052 tracks the required performance investigation/rerun; this feature is not
-declared performance-complete until that task is resolved.
+the selective path retained correct source metrics. T052 repeated the selective
+join with 30 persistent-client runs for baseline/runtime-decoupling A/B: the
+P50 delta was +0.8% and the P95-proxy delta +6.1%, restoring the SC-005
+5%/10% guardrails. The feature is performance-complete for this gate.
 
 ## Repository-wide race attempt
 

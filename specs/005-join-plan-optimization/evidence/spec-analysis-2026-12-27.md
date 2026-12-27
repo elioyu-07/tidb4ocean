@@ -23,7 +23,7 @@ FEATURE_DIR=/home/yoy/repo/tidb4ocean/specs/005-join-plan-optimization
 |---|---|---|---|
 | C-001 | HIGH | Repository-wide planner/executor suites do not reach a clean green gate: baseline planner golden/visit-info/skyline/fine-grained-shuffle/Issue41458 failures, vector-index DDL environment loop, and slow-log/context-cancel failures are reproducible outside the P2 path. | Recorded in `acceptance-2026-12-27.md`; T021 remains unchecked. |
 | C-002 | MEDIUM | T022 evidence was present in multiple files but not previously consolidated. | Consolidated into `acceptance-2026-12-27.md`; T022 checked. |
-| C-003 | MEDIUM | Product acceptance is required by the spec before feature closure. | Review context refreshed; T023 remains unchecked pending owner acceptance. |
+| C-003 | MEDIUM | Product acceptance is required by the spec before feature closure. | Product owner explicitly accepted closure in the project thread (message `ff68cde063d705c113d7b5725c422f6e`); T023 is closed. |
 
 No new implementation defect was found in the P2 focused/race or real mixed matrix
 runs. No secret, signed URL, or provider payload is included in the evidence.

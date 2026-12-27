@@ -22,7 +22,7 @@ facades); no implementation intent changed.
 |---|---|---|
 | FR-001–FR-012 | Yes | T004–T044, T049; contract, runtime, planner, dependency, and compatibility gates |
 | SC-001–SC-004 | Yes | T013–T045; shared contract, isolation/race, native-disabled, and lifecycle evidence |
-| SC-005 | Partial / follow-up | T036, T048, T052; `evidence/ownership-benchmark.md` and `evidence/performance.md` |
+| SC-005 | Yes | T036, T048, T052; `evidence/ownership-benchmark.md`, `evidence/performance.md`, and `evidence/t052-analysis-2026-12-27.md` |
 | SC-006 | Yes | T002, T044; dependency guard and runtime-owner documentation |
 | SC-007 | Yes | T047; `evidence/acceptance.md` and real release-gate output |
 
@@ -39,14 +39,14 @@ field citations remain.
 Principles I–VII pass. The checklist is human-approved in the review thread;
 analyze remains read-only; exact focused/race/release commands and outputs are
 recorded; native-disabled and secret-redaction constraints are covered; and
-Converge/product acceptance remain explicit human gates.
+Converge/product acceptance remain explicit human gates; both T023 and T052 are now closed.
 
 ## Metrics
 
 - Requirements checked: 19 (12 FR + 7 buildable SC)
 - Tasks checked before convergence append: 51
-- Requirements with task/evidence coverage: 19/19 (100%); SC-005 has an open guardrail follow-up
+- Requirements with task/evidence coverage: 19/19 (100%); SC-005 guardrails restored by T052
 - Ambiguity count: 0
 - Duplication count: 0
-- Critical issues: 0 (one HIGH partial performance finding is tracked by T052)
+- Critical issues: 0 (the former HIGH performance finding is resolved by T052)
 
