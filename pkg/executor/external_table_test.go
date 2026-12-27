@@ -285,6 +285,9 @@ func TestColumnarMixedJoinGroupByLimitCorrectness(t *testing.T) {
 	}}}})
 	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
 	tk.MustQuery("SELECT d.grp, COUNT(*) AS cnt, SUM(LENGTH(o.payload)) AS bytes FROM columnar_join_dim d JOIN columnar_join_orders o ON d.id = o.id GROUP BY d.grp ORDER BY d.grp LIMIT 2").Check(testkit.Rows("10 2 3", "20 2 4"))
+	// CHAR_LENGTH is intentionally outside the narrow columnar bridge; the
+	// executor must materialize rows and retain exact NULL/fallback semantics.
+	tk.MustQuery("SELECT d.grp, COUNT(*) AS cnt, SUM(CHAR_LENGTH(o.payload)) AS chars FROM columnar_join_dim d JOIN columnar_join_orders o ON d.id = o.id GROUP BY d.grp ORDER BY d.grp LIMIT 2").Check(testkit.Rows("10 2 3", "20 2 4"))
 }
 
 func TestExternalTableReaderCancellationClosesReader(t *testing.T) {

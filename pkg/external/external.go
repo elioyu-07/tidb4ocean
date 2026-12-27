@@ -1089,8 +1089,24 @@ type MockProvider struct {
 // NewReader implements TableProvider.
 func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader, error) {
 	// Copy the batch slice so appending to the fixture after statement start
-	// cannot change which batches an in-flight query observes.
+	// cannot change which batches an in-flight query observes. Columnar batches
+	// are owned and released by the reader, so clone their buffers as well;
+	// otherwise a second statement against the deterministic mock would see a
+	// batch released by the first statement.
 	batches := append([]ExternalBatch(nil), p.Batches...)
+	for i := range batches {
+		if batches[i].Columnar == nil {
+			continue
+		}
+		original := batches[i].Columnar
+		clone := &ColumnarBatch{RowCount: original.RowCount, Bytes: original.Bytes}
+		clone.Projection = append([]int(nil), original.Projection...)
+		clone.Columns = make([][]types.Datum, len(original.Columns))
+		for column, values := range original.Columns {
+			clone.Columns[column] = append([]types.Datum(nil), values...)
+		}
+		batches[i].Columnar = clone
+	}
 	return &mockBatchReader{batches: batches, metrics: ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}}, nil
 }
 
