@@ -22,9 +22,11 @@ import (
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
+	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
 	"github.com/pingcap/tidb/pkg/planner/property"
 	"github.com/pingcap/tidb/pkg/statistics"
 	"github.com/pingcap/tidb/pkg/types"
+	h "github.com/pingcap/tidb/pkg/util/hint"
 	"github.com/stretchr/testify/require"
 )
 
@@ -126,6 +128,20 @@ func TestFilterUnsafeExternalIndexJoinCandidatesRecordsUnknownCost(t *testing.T)
 	filtered, rejected := filterUnsafeExternalIndexJoinCandidatesWithReasons([]base.PhysicalPlan{index})
 	require.Empty(t, filtered)
 	require.Equal(t, []string{"index_join(unknown_external_cost:row_width)"}, rejected)
+}
+
+func TestExternalJoinSafetyFilterGatePreservesHintsAndNativePlans(t *testing.T) {
+	p := &logicalop.LogicalJoin{}
+	external.SetLakeCapabilityEnabled(false)
+	require.False(t, shouldFilterExternalIndexJoinCandidates(p))
+
+	external.SetLakeCapabilityEnabled(true)
+	require.True(t, shouldFilterExternalIndexJoinCandidates(p))
+	p.PreferJoinType = h.PreferRightAsINLJInner
+	require.False(t, shouldFilterExternalIndexJoinCandidates(p))
+
+	external.SetLakeCapabilityEnabled(false)
+	require.False(t, shouldFilterExternalIndexJoinCandidates(p), "native/Lake-disabled planning must keep original candidates")
 }
 
 func TestExternalScanStatsQualityTracksUnknownCostInputs(t *testing.T) {

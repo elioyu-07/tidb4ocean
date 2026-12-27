@@ -1669,7 +1669,7 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	// Missing or pseudo statistics on an external inner side make lookup cost
 	// estimates unsafe. Keep explicit INL-family hints as an override, but use
 	// the conservative HashJoin alternatives by default.
-	if lakeexternal.LakeCapabilityEnabled() && !hasForceIndexJoinFamilyHint(p) {
+	if shouldFilterExternalIndexJoinCandidates(p) {
 		candidates, rejectedAlternatives = filterUnsafeExternalIndexJoinCandidatesWithReasons(candidates)
 	}
 
@@ -1693,6 +1693,10 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 	}
 	candidates = handleFilterIndexJoinHints(p, candidates)
 	return filterIndexJoinBySessionVars(p.SCtx(), candidates), false, rejectedAlternatives
+}
+
+func shouldFilterExternalIndexJoinCandidates(p *logicalop.LogicalJoin) bool {
+	return lakeexternal.LakeCapabilityEnabled() && p != nil && !hasForceIndexJoinFamilyHint(p)
 }
 
 func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []base.PhysicalPlan {
