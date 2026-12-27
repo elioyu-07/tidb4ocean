@@ -42,3 +42,12 @@ window, and reuse pages only with a trusted object-version/isolation key. These
 optimizations are compatibility-preserving and retain the direct range-read
 fallback. An optional columnar batch is an adapter seam; it does not replace the
 row-oriented contract until a later reviewed migration.
+
+## Runtime ownership migration note (2026-12-27)
+
+Catalog-native execution now has an explicit server/session/statement runtime
+scope for provider, authorization, pinned context, budget, and diagnostics. The
+existing process-level registration helpers remain compatibility adapters during
+migration; an explicit scope takes precedence. Removing those adapters requires
+an upgrade/rollback decision and release evidence, and does not change the
+Catalog-native SQL or Lake-disabled native contract.

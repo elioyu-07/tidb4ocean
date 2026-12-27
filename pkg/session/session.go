@@ -2713,6 +2713,9 @@ type inCloseSession struct{}
 // Close function does some clean work when session end.
 // Close should release the table locks which hold by the session.
 func (s *session) Close() {
+	if scope, ok := external.ExternalSessionScopeFromValueContext(s); ok {
+		_ = scope.Close()
+	}
 	// TODO: do clean table locks when session exited without execute Close.
 	// TODO: do clean table locks when tidb-server was `kill -9`.
 	if s.HasLockedTables() && config.TableLockEnabled() {

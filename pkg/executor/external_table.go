@@ -45,6 +45,9 @@ type ExternalTableReaderExec struct {
 	requestedProjection  []int
 	acceptedProjection   []int
 	authorization        *external.CatalogAuthorizationBinding
+	runtimeScope         *external.ExternalSessionScope
+	statementScope       *external.ExternalStatementScope
+	diagnosticSink       *external.DiagnosticSink
 	reader               external.BatchReader
 	rows                 [][]types.Datum
 	rowIdx               int
@@ -97,6 +100,7 @@ func newExternalTableReaderExec(
 		scanPlanID:     scanPlanID,
 		runtimeColl:    vars.StmtCtx.RuntimeStatsColl,
 		runtime:        &externalScanRuntimeRecorder{},
+		diagnosticSink: external.NewDiagnosticSink(),
 	}
 	if vars.StmtCtx.RuntimeStatsColl != nil && scanPlanID > 0 {
 		reader.scanStats = vars.StmtCtx.RuntimeStatsColl.GetBasicRuntimeStats(scanPlanID)
@@ -150,6 +154,10 @@ func newExternalTableReaderExecFromPlan(
 
 // SetPushdownFilter installs a source-side optimization request. The same
 // predicate remains in TiDB's normal selection path as residual work.
+func (e *ExternalTableReaderExec) SetExternalRuntimeScope(scope *external.ExternalSessionScope) {
+	e.runtimeScope = scope
+}
+
 func (e *ExternalTableReaderExec) SetPushdownFilter(filter string) {
 	e.pushdownFilter = filter
 }
@@ -305,6 +313,14 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 		return nil
 	}
 	ctx = external.WithScanRuntimeRecorder(ctx, e.runtime)
+	if e.runtimeScope != nil {
+		e.statementScope = e.runtimeScope.NewStatementScope(ctx)
+		if err := e.statementScope.Err(); err != nil {
+			return err
+		}
+		ctx = e.statementScope.Context()
+		ctx = external.WithExternalSessionScope(ctx, e.runtimeScope)
+	}
 	var reader external.BatchReader
 	var err error
 	if e.objectContext != nil {
@@ -1205,6 +1221,10 @@ func (e *ExternalTableReaderExec) Close() error {
 		// runtime surfaces retain the controller's final state/counters.
 		e.publishMetrics()
 	}
+	if e.statementScope != nil {
+		_ = e.statementScope.Close()
+		e.statementScope = nil
+	}
 	e.publishRuntimeStats()
 	e.rows = nil
 	e.rowIdx = 0
@@ -1348,7 +1368,38 @@ func (e *ExternalTableReaderExec) captureDiagnostic() {
 	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
 		e.diagnostic = diagnosticProvider.ScanDiagnostic()
 		e.diagnosticSet = true
+		if e.diagnosticSink != nil {
+			_ = e.diagnosticSink.Set("snapshot_id", e.diagnostic.SnapshotID)
+			_ = e.diagnosticSink.Set("source_identity", e.diagnostic.SourceIdentity.Table)
+		}
 	}
+	if e.diagnosticSink != nil && e.negotiatedPushdown != nil {
+		accepted := make([]string, 0, 4)
+		if len(e.negotiatedPushdown.AcceptedProjection) > 0 {
+			accepted = append(accepted, "projection")
+		}
+		if e.negotiatedPushdown.AcceptedFilter != "" {
+			accepted = append(accepted, "filter")
+		}
+		if e.negotiatedPushdown.LimitAccepted {
+			accepted = append(accepted, "limit")
+		}
+		if e.negotiatedPushdown.RowCountAccepted {
+			accepted = append(accepted, "row_count")
+		}
+		if e.negotiatedPushdown.JoinKeySetAccepted {
+			accepted = append(accepted, "join_key_collection")
+		}
+		_ = e.diagnosticSink.Set("accepted_operations", strings.Join(accepted, ","))
+		_ = e.diagnosticSink.Set("fallback_reason", string(e.negotiatedPushdown.FallbackReason))
+	}
+}
+
+func (e *ExternalTableReaderExec) DiagnosticSnapshot() external.DiagnosticSnapshot {
+	if e.diagnosticSink == nil {
+		return external.DiagnosticSnapshot{Fields: map[string]string{}}
+	}
+	return e.diagnosticSink.Snapshot()
 }
 
 type externalScanRuntimeRecorder struct {

@@ -1818,7 +1818,11 @@ func tryToGetIndexJoin(p *logicalop.LogicalJoin, prop *property.PhysicalProperty
 }
 
 func shouldFilterExternalIndexJoinCandidates(p *logicalop.LogicalJoin) bool {
-	return lakeexternal.LakeCapabilityEnabled() && p != nil && !hasForceIndexJoinFamilyHint(p)
+	if !lakeexternal.LakeCapabilityEnabled() || p == nil || hasForceIndexJoinFamilyHint(p) {
+		return false
+	}
+	decision := mixedJoinExternalPlanDecision(p)
+	return !decision.Native
 }
 
 func filterStaleExternalIndexJoinCandidates(candidates []base.PhysicalPlan) []base.PhysicalPlan {

@@ -4068,6 +4068,9 @@ func (b *executorBuilder) buildTableReader(v *plannercore.PhysicalTableReader) e
 			b.sctx.GetSessionVars(), v.Schema(), v.ID(), ts.Table, v.Schema().Columns, ts.ID(), ts.ExternalObjectContext, authorization...,
 		)
 		if err == nil {
+			if scope, ok := external.ExternalSessionScopeFromValueContext(b.sctx); ok {
+				reader.SetExternalRuntimeScope(scope)
+			}
 			reader.SetPushdownFilter(ts.ExternalPushdownFilter())
 			reader.SetResidualConditions(ts.ExternalPushdownConditions())
 			reader.SetEvalContext(b.sctx.GetExprCtx().GetEvalCtx())

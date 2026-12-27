@@ -1,0 +1,335 @@
+// Copyright 2026 TiDB for Lake contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+package iceberg
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pingcap/tidb/pkg/external"
+	externalparquet "github.com/pingcap/tidb/pkg/external/parquet"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
+	"github.com/pingcap/tidb/pkg/types"
+)
+
+type parquetSplitReader struct {
+	reader external.BatchReader
+	split  externalscan.ScanSplit
+}
+
+func (r parquetSplitReader) Open(ctx context.Context, split externalscan.ScanSplit) error {
+	if split.SplitID != r.split.SplitID || split.SnapshotID != r.split.SnapshotID {
+		return externalscan.ErrSnapshotMismatch
+	}
+	return r.reader.Open(ctx)
+}
+
+func (r parquetSplitReader) Next(ctx context.Context) (externalscan.ExternalBatch, error) {
+	batch, err := r.reader.Next(ctx)
+	if err != nil {
+		return externalscan.ExternalBatch{}, err
+	}
+	rows := any(batch.Rows)
+	if batch.Columnar != nil {
+		rows = batch.Columnar
+	}
+	return externalscan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: rows, Bytes: batch.Bytes}, nil
+}
+
+func (r parquetSplitReader) Close() error { return r.reader.Close() }
+
+// ScanDiagnostic forwards split-local metadata pruning counters to the
+// bounded scan controller.  The underlying reader is optional; connectors
+// without diagnostics simply contribute zero counters.
+func (r parquetSplitReader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	if provider, ok := r.reader.(external.ScanDiagnosticProvider); ok {
+		return provider.ScanDiagnostic()
+	}
+	if provider, ok := r.reader.(external.ScanMetricsProvider); ok {
+		metrics := provider.ScanMetrics()
+		return externalscan.ScanDiagnostic{
+			SelectedRowGroups:          metrics.SelectedRowGroups,
+			PrunedRowGroups:            metrics.PrunedRowGroups,
+			RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+			RemoteRequests:             metrics.RemoteRequests,
+			RemoteBytes:                metrics.RemoteBytes,
+			Prefetches:                 metrics.Prefetches,
+			CacheHits:                  metrics.CacheHits,
+			CacheMisses:                metrics.CacheMisses,
+			CacheEvictions:             metrics.CacheEvictions,
+			MetadataWorkers:            metrics.MetadataWorkers,
+			MetadataThreshold:          metrics.MetadataThreshold,
+		}
+	}
+	return externalscan.ScanDiagnostic{}
+}
+
+func namespaceMatches(configured string, namespace []string) bool {
+	if len(namespace) == 1 {
+		return configured == namespace[0]
+	}
+	return configured == strings.Join(namespace, ".")
+}
+
+func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (external.BatchReader, error) {
+	tasks, prunedFiles, pushedDown, err := p.planTasks(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	identity := externalscan.SourceIdentity{CatalogUUID: p.CatalogUUID, Namespace: strings.Split(p.Namespace, "."), Table: p.Table}
+	if identity.CatalogUUID == "" {
+		identity.CatalogUUID = "iceberg"
+	}
+	if len(identity.Namespace) == 0 || identity.Namespace[0] == "" {
+		identity.Namespace = []string{"default"}
+	}
+	schemaHash, _ := schemaFingerprint(metadata)
+	result := &reader{
+		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
+		pushedDown: pushedDown, residual: "sql-filter", sourceIdentity: identity, schemaFingerprint: schemaHash,
+	}
+	if p.Store != nil && p.Decoder != nil {
+		files := make([]string, 0, selectedFileCount(tasks))
+		for _, task := range tasks {
+			files = append(files, task.DataFiles...)
+		}
+		options := externalparquet.PushdownOptions{}
+		result.delegate = externalparquet.NewReaderWithPushdown(p.Store, files, options, p.Decoder, p.Retries)
+	}
+	return result, nil
+}
+
+func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]ScanTask, int64, string, error) {
+	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
+	if manifestPath == "" {
+		return nil, 0, "", fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
+	}
+	started := time.Now()
+	var err error
+	var tasks []ScanTask
+	if p.Manifests != nil {
+		started = time.Now()
+		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		external.RecordScanPhase(ctx, external.ScanPhaseManifest, time.Since(started))
+		if err != nil {
+			return nil, 0, "", err
+		}
+	}
+	allTasks := tasks
+	started = time.Now()
+	tasks = PruneTasks(tasks, p.Prune)
+	if len(p.PartitionPredicates) > 0 {
+		identity := externalscan.SourceIdentity{CatalogUUID: p.CatalogUUID, Namespace: strings.Split(p.Namespace, "."), Table: p.Table}
+		if identity.CatalogUUID == "" {
+			identity.CatalogUUID = "iceberg"
+		}
+		if len(identity.Namespace) == 0 || identity.Namespace[0] == "" {
+			identity.Namespace = []string{"default"}
+		}
+		schemaHash := p.PinnedSchemaFingerprint
+		if schemaHash == "" {
+			var hashErr error
+			schemaHash, hashErr = schemaFingerprint(metadata)
+			if hashErr != nil {
+				return nil, 0, "", hashErr
+			}
+		}
+		optimized, _, pruneErr := EvaluateTaskPruning(tasks, p.PartitionPredicates, identity, strconv.FormatInt(metadata.CurrentSnapshot, 10), schemaHash)
+		if pruneErr != nil {
+			return nil, 0, "", pruneErr
+		}
+		tasks = optimized
+	}
+	external.RecordScanPhase(ctx, external.ScanPhasePrune, time.Since(started))
+	prunedFiles := int64(0)
+	for _, task := range allTasks {
+		prunedFiles += int64(len(task.DataFiles))
+	}
+	for _, task := range tasks {
+		prunedFiles -= int64(len(task.DataFiles))
+	}
+	pushedDown := ""
+	if p.Prune != nil {
+		pushedDown = "partition-pruning"
+	}
+	return tasks, prunedFiles, pushedDown, nil
+}
+
+func selectedFileCount(tasks []ScanTask) int {
+	count := 0
+	for _, task := range tasks {
+		count += len(task.DataFiles)
+	}
+	return count
+}
+
+// ScanTask is deterministic work derived from one fixed snapshot.
+type ScanTask struct {
+	SnapshotID         string         `json:"snapshot_id"`
+	Manifest           string         `json:"manifest"`
+	DataFiles          []string       `json:"data_files"`
+	RecordCount        int64          `json:"record_count,omitempty"`
+	RecordCountKnown   bool           `json:"record_count_known,omitempty"`
+	DeleteFilesPresent bool           `json:"delete_files_present,omitempty"`
+	PartitionValues    map[string]any `json:"partition_values,omitempty"`
+	LowerBounds        map[string]any `json:"lower_bounds,omitempty"`
+	UpperBounds        map[string]any `json:"upper_bounds,omitempty"`
+}
+
+// ManifestLoader plans manifest-backed scan tasks. A production implementation
+// can decode Avro manifests; tests use deterministic JSON fixtures.
+type ManifestLoader interface {
+	Plan(context.Context, int64, string) ([]ScanTask, error)
+}
+
+type JSONManifestLoader struct {
+	Load func(context.Context, string) ([]string, error)
+}
+
+func (l JSONManifestLoader) Plan(ctx context.Context, snapshotID int64, manifestList string) ([]ScanTask, error) {
+	if l.Load == nil {
+		return nil, nil
+	}
+	manifests, err := l.Load(ctx, manifestList)
+	if err != nil {
+		return nil, err
+	}
+	tasks := make([]ScanTask, 0, len(manifests))
+	for _, manifest := range manifests {
+		files, err := l.Load(ctx, manifest)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, ScanTask{SnapshotID: strconv.FormatInt(snapshotID, 10), Manifest: manifest, DataFiles: files})
+	}
+	return tasks, nil
+}
+
+type reader struct {
+	tasks             []ScanTask
+	snapshotID        int64
+	prunedFiles       int64
+	pushedDown        string
+	residual          string
+	sourceIdentity    externalscan.SourceIdentity
+	schemaFingerprint string
+	delegate          external.BatchReader
+	opened            bool
+}
+
+func (r *reader) Open(ctx context.Context) error {
+	if r.delegate != nil {
+		if err := r.delegate.Open(ctx); err != nil {
+			return err
+		}
+	}
+	r.opened = true
+	return nil
+}
+func (r *reader) Next(ctx context.Context) (external.ExternalBatch, error) {
+	if err := ctx.Err(); err != nil {
+		return external.ExternalBatch{}, err
+	}
+	if !r.opened {
+		return external.ExternalBatch{}, errors.New("iceberg reader is not open")
+	}
+	if r.delegate != nil {
+		return r.delegate.Next(ctx)
+	}
+	return external.ExternalBatch{}, io.EOF
+}
+func (r *reader) Close() error {
+	r.opened = false
+	if r.delegate != nil {
+		return r.delegate.Close()
+	}
+	return nil
+}
+func (r *reader) Tasks() []ScanTask { return append([]ScanTask(nil), r.tasks...) }
+func (r *reader) SnapshotID() int64 { return r.snapshotID }
+
+func (r *reader) ScanMetrics() external.ScanMetrics {
+	var selected int64
+	for _, task := range r.tasks {
+		selected += int64(len(task.DataFiles))
+	}
+	metrics := external.ScanMetrics{
+		SnapshotID: r.snapshotID, SelectedFiles: selected, PrunedFiles: r.prunedFiles,
+		PushedDown: r.pushedDown, Residual: r.residual,
+	}
+	if provider, ok := r.delegate.(external.ScanMetricsProvider); ok {
+		delegateMetrics := provider.ScanMetrics()
+		delegateMetrics.SnapshotID = r.snapshotID
+		delegateMetrics.SelectedFiles = selected
+		delegateMetrics.PrunedFiles = r.prunedFiles
+		delegateMetrics.PushedDown = r.pushedDown
+		delegateMetrics.Residual = r.residual
+		if delegateMetrics.Fallbacks == nil {
+			delegateMetrics.Fallbacks = make(map[string]int64)
+		}
+		metrics = delegateMetrics
+	}
+	return metrics
+}
+
+// ScanDiagnostic publishes the same redacted facts as the bounded parallel
+// controller for the connector-native reader path. It is intentionally
+// derived from ScanMetrics and never includes object paths or credentials.
+func (r *reader) ScanDiagnostic() externalscan.ScanDiagnostic {
+	metrics := r.ScanMetrics()
+	accepted := []string(nil)
+	if metrics.PushedDown != "" {
+		accepted = []string{metrics.PushedDown}
+	}
+	fallbacks := make(map[string]int64, len(metrics.Fallbacks))
+	for key, value := range metrics.Fallbacks {
+		fallbacks[key] = value
+	}
+	return externalscan.ScanDiagnostic{
+		SourceIdentity: r.sourceIdentity,
+		SnapshotID:     strconv.FormatInt(r.snapshotID, 10),
+		Pushdown: externalscan.PushdownDiagnostic{
+			AcceptedOperations:     accepted,
+			ResidualFilter:         metrics.Residual,
+			SelectedUnits:          metrics.SelectedFiles + metrics.SelectedRowGroups,
+			PrunedUnits:            metrics.PrunedFiles + metrics.PrunedRowGroups,
+			RetainedUncertainUnits: metrics.RetainedUncertainRowGroups,
+			Rows:                   metrics.Rows, Bytes: metrics.Bytes, Fallbacks: fallbacks,
+		},
+		SelectedFiles: metrics.SelectedFiles, PrunedFiles: metrics.PrunedFiles,
+		ReadFiles: metrics.ReadFiles, SelectedRowGroups: metrics.SelectedRowGroups,
+		PrunedRowGroups:            metrics.PrunedRowGroups,
+		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+		Rows:                       metrics.Rows, Bytes: metrics.Bytes, FinalState: externalscan.StateSucceeded,
+	}
+}
+
+func mapType(icebergType string) (*types.FieldType, error) {
+	switch strings.ToLower(icebergType) {
+	case "boolean":
+		return types.NewFieldType(mysql.TypeTiny), nil
+	case "int":
+		return types.NewFieldType(mysql.TypeLong), nil
+	case "long":
+		return types.NewFieldType(mysql.TypeLonglong), nil
+	case "float":
+		return types.NewFieldType(mysql.TypeFloat), nil
+	case "double":
+		return types.NewFieldType(mysql.TypeDouble), nil
+	case "string":
+		return types.NewFieldType(mysql.TypeVarString), nil
+	case "binary":
+		return types.NewFieldType(mysql.TypeBlob), nil
+	default:
+		return nil, fmt.Errorf("%w: unsupported Iceberg type %q", ErrInvalidMetadata, icebergType)
+	}
+}

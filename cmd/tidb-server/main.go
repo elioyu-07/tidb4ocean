@@ -422,7 +422,15 @@ func setupExternalConnector() {
 	// CATALOG state; this factory only closes over server-side REST/S3 wiring.
 	external.SetCatalogRuntimeFactory(func(runtime external.CatalogRuntimeContext) external.CatalogRuntime {
 		resolver := external.NewCatalogResolver(runtime.Registry, runtime.Authorizer)
-		adapter := iceberg.NewCatalogStatementResolverAdapter(resolver, func(ctx context.Context, _ external.ExternalCatalogDescriptor) (iceberg.CatalogProvider, error) {
+		adapter := iceberg.NewCatalogStatementResolverAdapter(resolver, func(ctx context.Context, descriptor external.ExternalCatalogDescriptor) (iceberg.CatalogProvider, error) {
+			// The Catalog descriptor is the public provider boundary.  Do not
+			// silently route an unknown provider through the Iceberg factory:
+			// unsupported Catalogs must fail closed with the classified provider
+			// error instead of looking like a missing Iceberg table.
+			if !strings.EqualFold(strings.TrimSpace(descriptor.Provider), "iceberg") &&
+				!strings.EqualFold(strings.TrimSpace(descriptor.Provider), "iceberg-rest") {
+				return nil, fmt.Errorf("%w: %s", external.ErrProviderNotRegistered, descriptor.Provider)
+			}
 			catalog := &iceberg.RESTCatalog{BaseURL: catalogURL}
 			if err := catalog.LoadConfig(ctx); err != nil {
 				return nil, err
