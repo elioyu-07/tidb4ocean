@@ -116,3 +116,20 @@ and result SHA-256
 `read_files:9`, `selected_row_groups:10`, `pruned_row_groups:5`; no
 `join_key_collection` acceptance was claimed. This is the expected fail-closed
 behavior when the key distribution cannot provide a selective source filter.
+
+### Duplicate and NULL build keys
+
+As a real TiKV semantics check, `hybrid_perf.dim_lookup_dup` was populated with
+5,000 rows (five duplicates for each key `1..1000`) plus 100 rows whose join
+key is `NULL`. The same grouped query returned the same SHA-256 in both modes:
+`1bf69baadba17c605ca7717b30e62bcfdad14554c5a393c5259d79499aa4228e`.
+
+| Mode | Wall ms | External rows/bytes |
+|---|---:|---|
+| HashJoin, key collection disabled (`legacy`) | 3,030 | 9,999,999 / 1.51 GB |
+| HashJoin, bounded key collection (`optimized`) | 540 | 65,535 / 10.1 MB |
+
+The optimized `EXPLAIN ANALYZE` shows one file and one row group read (14 row
+groups pruned). NULL keys were excluded by normal inner-join semantics and
+duplicates were deduplicated for the source collection without changing the
+result multiplicity.
