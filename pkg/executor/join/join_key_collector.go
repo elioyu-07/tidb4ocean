@@ -8,6 +8,7 @@ import (
 )
 
 const maxCollectedJoinKeys = 50_000
+const maxCollectedJoinRangeRows = 1_000_000
 
 // BoundedJoinKeyCollector captures integer build keys before the probe side
 // starts. It fails closed on unsupported values or budget overflow.
@@ -64,12 +65,20 @@ func (c *BoundedJoinKeyCollector) AddChunk(chk *chunk.Chunk, column int, fieldTy
 				c.rangeMax = key
 			}
 			c.rangeRows++
+			if c.rangeRows > maxCollectedJoinRangeRows {
+				c.overflow = true
+				return
+			}
 			continue
 		}
 		c.keys[key] = struct{}{}
 		if len(c.keys) > maxCollectedJoinKeys {
 			c.rangeMode = true
 			c.rangeRows = len(c.keys)
+			if c.rangeRows > maxCollectedJoinRangeRows {
+				c.overflow = true
+				return
+			}
 			first := true
 			for existing := range c.keys {
 				if first || existing < c.rangeMin {
