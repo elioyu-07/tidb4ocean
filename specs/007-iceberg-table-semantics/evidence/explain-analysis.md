@@ -173,9 +173,10 @@ shortcut (the 10M-key case still safely reads all 14 files).
 
 ## General optimizations after P0
 
-P0 makes plan selection stable; it is not itself a scan-speed optimization.
-The post-P0 profiles show the larger reusable opportunities are reducing
-Iceberg bytes and removing TiKV/HashJoin wait:
+P0 makes the external row/byte facts available to planning; it is not itself
+an Iceberg scan-speed optimization. Ignoring TiKV/TiDB optimizer and executor
+internals, the reusable opportunities are reducing Iceberg files/bytes,
+metadata work, and object-store round trips:
 
 1. **Adaptive external runtime filtering (highest expected gain).** The current
    `join_key_collection` contract is bounded at 50,000 keys/4 MiB. A 10K-key
@@ -193,31 +194,36 @@ Iceberg bytes and removing TiKV/HashJoin wait:
    statistics prune before Parquet decode. The potential saving is proportional
    to files/bytes removed, but requires a rewrite and a paired same-snapshot
    benchmark; it is not claimed as a fixed percentage here.
-3. **TiKV range execution and covering indexes.** In the filtered profile the
-   TiKV IndexRangeScan is 5.79 s of a 7.94 s query. Keep `(status,id)` (or an
-   equivalent covering index), verify there is no avoidable table lookup, and
-   tune Distsql/range concurrency only within CPU/IO limits. This is a general
-   TiKV optimization independent of Iceberg.
-4. **HashJoin pipeline and memory behavior.** Full Join spends 8.15 s fetching
-   the build side; the filtered Join spends 5.8 s. P0 now reliably chooses the
-   smaller build side. Parallel hash build, larger batches, overlapped
-   fetch/probe, and controlled spill can reduce this dominant segment, but must
-   be validated against memory peaks and skew.
-5. **External reader concurrency and metadata caching.** The external task is
-   currently at reader concurrency 2 and manifest planning takes about 50–66
-   ms. Testing 4–8 readers, async prefetch, and manifest/footer/object caches
-   should help repeated or concurrent workloads; the standalone gain is capped
-   by the roughly 2 s Iceberg share of these 8–12 s joins.
-6. **Aggregation and large-result materialization.** The 10M-row Group By still
-   takes about 11 s, so partial aggregation and early column reduction are
-   candidates. The 1M-row ordered result reads about 1.5 GiB; late payload
-   materialization, narrow projection, and parallel TopN help this shape, but
-   cannot remove unavoidable result transfer.
+3. **Manifest and metadata maintenance.** Compact long manifest chains and
+   keep manifest lists partition-aware so planning does not inspect hundreds
+   of stale/small manifests. Cache the pinned metadata, manifest list, and
+   footer by `(table, snapshot, schema/spec)` with bounded TTL/size; never
+   reuse facts across a snapshot change. This primarily removes catalog and
+   object-store request overhead on repeated queries.
+4. **Parquet file/row-group statistics.** Choose row-group sizes and target file
+   sizes that match the workload, retain min/max/null/value counts for the
+   join/filter columns, and enable Parquet Bloom filters where equality probes
+   are common. Keep projection and predicate pushdown enabled; unknown or
+   malformed statistics must retain the row group rather than risk false
+   negatives. This is the main path to pruning bytes after a filter reaches
+   the Iceberg connector.
+5. **Object-storage read path.** Reuse HTTP connections, issue bounded
+   concurrent range reads, prefetch adjacent row groups, and keep the S3
+   endpoint physically close to the compute workers. A two-level cache (small
+   manifest/footer cache plus bounded data-block cache) can help repeated
+   scans; cache keys must include snapshot/file version and credentials must
+   never be stored in diagnostics.
+6. **Snapshot/file lifecycle.** Compact small files, rewrite data into the
+   chosen partition/sort layout, expire unreachable snapshots, and remove
+   orphan files according to the retention policy. Small-file amplification
+   increases manifest parsing, open/HEAD requests, scheduling, and footer
+   reads even when total data bytes are unchanged.
 
-The recommended implementation order is adaptive filtering/layout first,
-then TiKV/HashJoin pipeline work, and finally reader concurrency/caching. Only
-the 4.4x/6.3x selective-key measurements above are observed gains; all other
-items require a paired benchmark before assigning a percentage.
+The recommended Iceberg-only order is adaptive filtering and table layout,
+then file/row-group statistics plus manifest maintenance, followed by
+object-store caching/prefetch and lifecycle compaction. Only the 4.4x/6.3x
+selective-key measurements above are observed gains; all other items require a
+paired benchmark before assigning a percentage.
 
 ## Evidence and limitations
 
