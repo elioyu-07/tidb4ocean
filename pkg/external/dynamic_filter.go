@@ -66,7 +66,7 @@ func DefaultDynamicFilterBudget(mode DynamicFilterCollectionMode) DynamicFilterB
 	}
 }
 
-// DynamicFilterRange is an inclusive candidate range. It is safe to merge
+// DynamicFilterInterval is an inclusive candidate range. It is safe to merge
 // ranges only by creating a superset, never by narrowing the endpoints.
 type DynamicFilterInterval struct {
 	Min int64
