@@ -66,7 +66,7 @@ split/row-group diagnostics.
 - [X] T017 [US1] Translate exact/range domains to Iceberg manifest partition/file candidate pruning in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`, retaining candidates whenever bounds or partition-spec identity are unknown.
 - [X] T018 [US1] Apply the accepted exact/range domain to Parquet row-group statistics in `pkg/external/parquet/reader_runtime.go`, retaining residual Join evaluation and never treating unknown statistics as exclusion proof.
 - [X] T019 [US1] Thread adaptive domain installation through the existing external reader seam in `pkg/executor/external_table.go` and `pkg/executor/join/hash_join_v2.go` without changing Join algorithm selection or generic planner behavior.
-- [ ] T020 [US1] Run the deterministic US1 suite and record exact-domain, range-domain, complete-read hashes, files/bytes, split/row-group counters, and fallback reasons in `specs/008-adaptive-iceberg-runtime-filter/evidence/us1-adaptive-pruning.md`.
+- [X] T020 [US1] Run the deterministic US1 suite and record exact-domain, range-domain, complete-read hashes, files/bytes, split/row-group counters, and fallback reasons in `specs/008-adaptive-iceberg-runtime-filter/evidence/us1-adaptive-pruning.md`.
 
 **Checkpoint**: US1 is independently demonstrable: exact behavior is preserved,
 contiguous over-limit keys can use bounded ranges, spread keys remain safe, and
