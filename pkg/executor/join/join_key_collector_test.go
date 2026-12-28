@@ -35,3 +35,20 @@ func TestBoundedJoinKeyCollectorFailsClosedOnUnsupportedType(t *testing.T) {
 	_, _, ok := collector.Values()
 	require.False(t, ok)
 }
+
+func TestBoundedJoinKeyCollectorTransitionsToRangeAfterExactBudget(t *testing.T) {
+	fieldType := types.NewFieldType(mysql.TypeLonglong)
+	chk := chunk.NewChunkWithCapacity([]*types.FieldType{fieldType}, 50001)
+	for value := int64(0); value < 50001; value++ {
+		chk.AppendInt64(0, value)
+	}
+	collector := NewBoundedJoinKeyCollector()
+	collector.AddChunk(chk, 0, fieldType)
+	_, _, exact := collector.Values()
+	require.False(t, exact)
+	minValue, maxValue, rows, ok := collector.Range()
+	require.True(t, ok)
+	require.Equal(t, int64(0), minValue)
+	require.Equal(t, int64(50000), maxValue)
+	require.Equal(t, 50001, rows)
+}

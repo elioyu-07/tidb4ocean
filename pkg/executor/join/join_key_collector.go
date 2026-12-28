@@ -12,10 +12,14 @@ const maxCollectedJoinKeys = 50_000
 // BoundedJoinKeyCollector captures integer build keys before the probe side
 // starts. It fails closed on unsupported values or budget overflow.
 type BoundedJoinKeyCollector struct {
-	mu       sync.Mutex
-	keys     map[int64]struct{}
-	nullSeen int
-	overflow bool
+	mu        sync.Mutex
+	keys      map[int64]struct{}
+	nullSeen  int
+	overflow  bool
+	rangeMode bool
+	rangeMin  int64
+	rangeMax  int64
+	rangeRows int
 }
 
 func NewBoundedJoinKeyCollector() *BoundedJoinKeyCollector {
@@ -52,10 +56,31 @@ func (c *BoundedJoinKeyCollector) AddChunk(chk *chunk.Chunk, column int, fieldTy
 			c.overflow = true
 			return
 		}
+		if c.rangeMode {
+			if c.rangeRows == 0 || key < c.rangeMin {
+				c.rangeMin = key
+			}
+			if c.rangeRows == 0 || key > c.rangeMax {
+				c.rangeMax = key
+			}
+			c.rangeRows++
+			continue
+		}
 		c.keys[key] = struct{}{}
 		if len(c.keys) > maxCollectedJoinKeys {
-			c.overflow = true
-			return
+			c.rangeMode = true
+			c.rangeRows = len(c.keys)
+			first := true
+			for existing := range c.keys {
+				if first || existing < c.rangeMin {
+					c.rangeMin = existing
+				}
+				if first || existing > c.rangeMax {
+					c.rangeMax = existing
+				}
+				first = false
+			}
+			c.keys = nil
 		}
 	}
 }
@@ -66,7 +91,7 @@ func (c *BoundedJoinKeyCollector) Values() ([]int64, int, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.overflow {
+	if c.overflow || c.rangeMode {
 		return nil, c.nullSeen, false
 	}
 	values := make([]int64, 0, len(c.keys))
@@ -74,4 +99,19 @@ func (c *BoundedJoinKeyCollector) Values() ([]int64, int, bool) {
 		values = append(values, key)
 	}
 	return values, c.nullSeen, true
+}
+
+// Range returns the bounded min/max domain collected after the exact key
+// budget was crossed. Unsupported values still return ok=false so callers can
+// retain the ordinary full-scan path.
+func (c *BoundedJoinKeyCollector) Range() (min, max int64, rows int, ok bool) {
+	if c == nil {
+		return 0, 0, 0, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.overflow || !c.rangeMode || c.rangeRows == 0 {
+		return 0, 0, 0, false
+	}
+	return c.rangeMin, c.rangeMax, c.rangeRows, true
 }

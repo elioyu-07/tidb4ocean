@@ -31,6 +31,10 @@ const (
 	// CapabilityJoinKeyCollection allows a connector to apply a bounded,
 	// deduplicated integer key set as a source-side collection predicate.
 	CapabilityJoinKeyCollection
+	// CapabilityDynamicFilterDomain allows a connector to consume the adaptive
+	// exact/range domain contract. It is separate from the legacy exact-key bit
+	// so connectors can opt in incrementally.
+	CapabilityDynamicFilterDomain
 )
 
 const (
@@ -86,19 +90,24 @@ const (
 	FallbackProjectionUnsupported FallbackReason = "projection_unsupported"
 	FallbackFilterUnsupported     FallbackReason = "filter_unsupported"
 	// FallbackUnsupportedFilter is kept as a readable alias for callers.
-	FallbackUnsupportedFilter   FallbackReason = FallbackFilterUnsupported
-	FallbackPartialFilter       FallbackReason = "filter_partial"
-	FallbackLimitUnsupported    FallbackReason = "limit_unsupported"
-	FallbackRowCountUnsupported FallbackReason = "row_count_unsupported"
-	FallbackRowCountUnavailable FallbackReason = "row_count_unavailable"
-	FallbackSnapshotInvalid     FallbackReason = "snapshot_invalid"
-	FallbackJoinKeyUnsupported  FallbackReason = "join_key_collection_unsupported"
-	FallbackJoinKeyTooManyKeys  FallbackReason = "join_key_collection_too_many_keys"
-	FallbackJoinKeyTooManyBytes FallbackReason = "join_key_collection_too_many_bytes"
-	FallbackJoinKeyDuplicate    FallbackReason = "join_key_collection_not_deduplicated"
-	FallbackJoinKeyNull         FallbackReason = "join_key_collection_null_key"
-	FallbackJoinKeyColumn       FallbackReason = "join_key_collection_column_missing"
-	FallbackCancelled           FallbackReason = "cancelled"
+	FallbackUnsupportedFilter          FallbackReason = FallbackFilterUnsupported
+	FallbackPartialFilter              FallbackReason = "filter_partial"
+	FallbackLimitUnsupported           FallbackReason = "limit_unsupported"
+	FallbackRowCountUnsupported        FallbackReason = "row_count_unsupported"
+	FallbackRowCountUnavailable        FallbackReason = "row_count_unavailable"
+	FallbackSnapshotInvalid            FallbackReason = "snapshot_invalid"
+	FallbackJoinKeyUnsupported         FallbackReason = "join_key_collection_unsupported"
+	FallbackJoinKeyTooManyKeys         FallbackReason = "join_key_collection_too_many_keys"
+	FallbackJoinKeyTooManyBytes        FallbackReason = "join_key_collection_too_many_bytes"
+	FallbackJoinKeyDuplicate           FallbackReason = "join_key_collection_not_deduplicated"
+	FallbackJoinKeyNull                FallbackReason = "join_key_collection_null_key"
+	FallbackJoinKeyColumn              FallbackReason = "join_key_collection_column_missing"
+	FallbackDynamicFilterRangeRows     FallbackReason = "dynamic_filter_range_rows_limit"
+	FallbackDynamicFilterRangeTooBroad FallbackReason = "dynamic_filter_range_too_broad"
+	FallbackDynamicFilterTimeout       FallbackReason = "dynamic_filter_timeout"
+	FallbackDynamicFilterLate          FallbackReason = "dynamic_filter_late"
+	FallbackDynamicFilterUnsupported   FallbackReason = "dynamic_filter_unsupported"
+	FallbackCancelled                  FallbackReason = "cancelled"
 )
 
 // JoinKeySet is the connector-neutral, bounded integer key vector used by
@@ -215,8 +224,9 @@ type PushdownRequest struct {
 	Limit      int64
 	// RowCount requests an exact source-side COUNT(*). It is accepted only for
 	// an unfiltered scan; COUNT with predicates must retain SQL evaluation.
-	RowCount   bool
-	JoinKeySet *JoinKeySet
+	RowCount      bool
+	JoinKeySet    *JoinKeySet
+	DynamicFilter *DynamicFilterDomain
 	// JoinKeyColumn is the pinned source column receiving the collection
 	// predicate. It is required because a key vector without a column binding
 	// is unsafe to apply.
@@ -233,19 +243,21 @@ type NegotiatedPushdown struct {
 	Filter     string
 	Limit      int64
 
-	AcceptedProjection []int
-	AcceptedFilter     string
-	AcceptedLimit      int64
-	LimitAccepted      bool
-	RowCountRequested  bool
-	RowCountAccepted   bool
-	JoinKeySetAccepted bool
-	JoinKeySet         *JoinKeySet
-	JoinKeyColumn      string
-	ResidualFilter     string
-	FallbackReason     FallbackReason
-	FallbackReasons    []FallbackReason
-	SnapshotContext    *externalscan.PinnedSnapshotContext
+	AcceptedProjection    []int
+	AcceptedFilter        string
+	AcceptedLimit         int64
+	LimitAccepted         bool
+	RowCountRequested     bool
+	RowCountAccepted      bool
+	JoinKeySetAccepted    bool
+	JoinKeySet            *JoinKeySet
+	DynamicFilterAccepted bool
+	DynamicFilterDomain   *DynamicFilterDomain
+	JoinKeyColumn         string
+	ResidualFilter        string
+	FallbackReason        FallbackReason
+	FallbackReasons       []FallbackReason
+	SnapshotContext       *externalscan.PinnedSnapshotContext
 }
 
 // Negotiate accepts only operations declared by the Connector. Rejected or
@@ -322,6 +334,23 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 		} else {
 			result.JoinKeyColumn = strings.TrimSpace(request.JoinKeyColumn)
 			result.JoinKeySetAccepted = true
+		}
+	}
+	if request.DynamicFilter != nil {
+		result.DynamicFilterDomain = request.DynamicFilter
+		if request.Context != nil && request.Context.Err() != nil {
+			// Cancellation already classified above; do not accept a domain after
+			// the caller has stopped waiting for it.
+		} else if !capabilities.Supports(CapabilityDynamicFilterDomain) {
+			result.addFallback(FallbackDynamicFilterUnsupported)
+		} else if request.SnapshotContext == nil || request.DynamicFilter.SnapshotContext != request.SnapshotContext {
+			result.addFallback(FallbackSnapshotInvalid)
+		} else if err := request.DynamicFilter.Validate(); err != nil {
+			result.addFallback(FallbackDynamicFilterUnsupported)
+		} else if request.DynamicFilter.Representation == DynamicFilterUnknown {
+			result.addFallback(FallbackDynamicFilterUnsupported)
+		} else {
+			result.DynamicFilterAccepted = true
 		}
 	}
 	return result

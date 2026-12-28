@@ -53,8 +53,8 @@ func appendUniqueFallback(reasons []FallbackReason, reason FallbackReason) []Fal
 }
 
 func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated NegotiatedPushdown) externalscan.PushdownDiagnostic {
-	requested := make([]string, 0, 3)
-	accepted := make([]string, 0, 3)
+	requested := make([]string, 0, 4)
+	accepted := make([]string, 0, 4)
 	if len(request.Projection) > 0 {
 		requested = append(requested, "projection")
 	}
@@ -70,6 +70,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	if request.JoinKeySet != nil {
 		requested = append(requested, "join_key_collection")
 	}
+	if request.DynamicFilter != nil {
+		requested = append(requested, "dynamic_filter")
+	}
 	if len(negotiated.AcceptedProjection) > 0 {
 		accepted = append(accepted, "projection")
 	}
@@ -84,6 +87,9 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	}
 	if negotiated.JoinKeySetAccepted {
 		accepted = append(accepted, "join_key_collection")
+	}
+	if negotiated.DynamicFilterAccepted {
+		accepted = append(accepted, "dynamic_filter")
 	}
 	fallbacks := make(map[string]int64, len(negotiated.FallbackReasons))
 	for _, reason := range negotiated.FallbackReasons {

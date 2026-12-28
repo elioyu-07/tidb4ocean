@@ -32,6 +32,9 @@ type Provider struct {
 	// PartitionPredicates are optional, statement-scoped metadata predicates
 	// supplied by the planner. Missing/stale metadata retains the file.
 	PartitionPredicates []PartitionPredicate
+	// DynamicFilterDomain is statement-scoped and validated against the pinned
+	// snapshot before it is used to prune manifest-derived file tasks.
+	DynamicFilterDomain *external.DynamicFilterDomain
 	CatalogUUID         string
 	// PinnedSchemaFingerprint is set only for statement-scoped parallel plans
 	// built from ExternalObjectContext, where the Catalog schema body is not
@@ -272,7 +275,7 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 // an optimization and never the correctness authority.
 func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
 	return external.CapabilitySet{
-		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount | external.CapabilityJoinKeyCollection,
+		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount | external.CapabilityJoinKeyCollection | external.CapabilityDynamicFilterDomain,
 		FilterOperations: []external.FilterOperation{
 			external.FilterEqual,
 			external.FilterNotEqual,
@@ -385,6 +388,7 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	// no Catalog lookup is performed while creating this statement-local clone.
 	optimizedProvider := *p
 	optimizedProvider.PartitionPredicates = parsePartitionPredicates(negotiated.AcceptedFilter)
+	optimizedProvider.DynamicFilterDomain = negotiated.DynamicFilterDomain
 	snapshot, splits, factory, err := optimizedProvider.PlanParallelScan(ctx, objectContext)
 	if err != nil {
 		return externalscan.PinnedSnapshotContext{}, nil, nil, err
@@ -417,6 +421,30 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 				Column: column, Operation: externalparquet.PredicateIn, Value: append([]int64(nil), negotiated.JoinKeySet.Values...),
 			})
 			break
+		}
+	}
+	if negotiated.DynamicFilterAccepted && negotiated.DynamicFilterDomain != nil {
+		domain := negotiated.DynamicFilterDomain
+		column := -1
+		for index, name := range objectContext.SchemaColumns {
+			if strings.EqualFold(name, domain.Column) {
+				column = index
+				break
+			}
+		}
+		if column >= 0 {
+			for projectedIndex, sourceIndex := range baseFactory.projection {
+				if sourceIndex != column {
+					continue
+				}
+				baseFactory.collectionColumn = projectedIndex
+				if domain.Representation == external.DynamicFilterRange && len(domain.Ranges) > 0 {
+					baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates,
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateGreaterEqual, Value: domain.Ranges[0].Min},
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateLessEqual, Value: domain.Ranges[0].Max})
+				}
+				break
+			}
 		}
 	}
 	return snapshot, splits, baseFactory, nil

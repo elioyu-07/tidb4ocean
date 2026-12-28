@@ -76,6 +76,10 @@ type ExternalTableReaderExec struct {
 	externalLimit        int64
 	joinKeyColumnIndex   int
 	joinKeyValues        []int64
+	joinKeyRangeSet      bool
+	joinKeyRangeMin      int64
+	joinKeyRangeMax      int64
+	joinKeyRangeRows     int
 }
 
 var _ exec.Executor = (*ExternalTableReaderExec)(nil)
@@ -170,6 +174,23 @@ func (e *ExternalTableReaderExec) SetJoinKeyCollection(columnIndex int, values [
 	}
 	e.joinKeyColumnIndex = columnIndex
 	e.joinKeyValues = append(e.joinKeyValues[:0], values...)
+	e.joinKeyRangeSet = false
+	return nil
+}
+
+// SetJoinKeyRange installs the Trino-style bounded min/max fallback after the
+// exact key collector crosses its count/size budget. It remains a candidate
+// filter; the exact Join predicate is still evaluated by the parent executor.
+func (e *ExternalTableReaderExec) SetJoinKeyRange(columnIndex int, minValue, maxValue int64, rows int) error {
+	if columnIndex < 0 || columnIndex >= len(e.columnOffsets) || minValue > maxValue || rows <= 0 {
+		return nil
+	}
+	e.joinKeyColumnIndex = columnIndex
+	e.joinKeyValues = nil
+	e.joinKeyRangeSet = true
+	e.joinKeyRangeMin = minValue
+	e.joinKeyRangeMax = maxValue
+	e.joinKeyRangeRows = rows
 	return nil
 }
 
@@ -355,6 +376,20 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 				request.JoinKeyColumn = e.objectContext.SchemaColumns[sourceOffset]
 			}
 		}
+		if e.joinKeyRangeSet && e.objectContext != nil {
+			sourceOffset := e.columnOffsets[e.joinKeyColumnIndex]
+			if sourceOffset >= 0 && sourceOffset < len(e.objectContext.SchemaColumns) {
+				domain := external.DynamicFilterDomain{
+					Representation:  external.DynamicFilterRange,
+					Column:          e.objectContext.SchemaColumns[sourceOffset],
+					Ranges:          []external.DynamicFilterInterval{{Min: e.joinKeyRangeMin, Max: e.joinKeyRangeMax}},
+					SerializedBytes: 16,
+					CollectionMode:  external.DynamicFilterPrePartitioned,
+					SnapshotContext: &pinnedSnapshot,
+				}
+				request.DynamicFilter = &domain
+			}
+		}
 		ctx = externalscan.WithBudget(ctx, queryBudget)
 		var negotiated external.NegotiatedPushdown
 		reader, negotiated, err = external.NewReaderWithPushdown(ctx, e.tableInfo, *e.objectContext, request)
@@ -367,6 +402,13 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 					e.metrics.PushedDown = "join_key_collection"
 				} else {
 					e.metrics.PushedDown += ",join_key_collection"
+				}
+			}
+			if negotiated.DynamicFilterAccepted {
+				if e.metrics.PushedDown == "" {
+					e.metrics.PushedDown = "dynamic_filter"
+				} else {
+					e.metrics.PushedDown += ",dynamic_filter"
 				}
 			}
 			e.metrics.Residual = negotiated.ResidualFilter

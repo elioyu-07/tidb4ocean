@@ -32,10 +32,10 @@ matrix before implementation.
 or executor changes.
 
 - [ ] T004 [P] Add failing contract tests for exact-domain limits, count/size transition, range limits, separate collection modes, identity mismatch, cancellation, timeout, and residual safety in `pkg/external/dynamic_filter_test.go` based on `contracts/dynamic-filter.md`.
-- [ ] T005 [P] Add failing data-model validation tests for `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, `max_ranges`, `max_summary_bytes`, and `wait_timeout` in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget`.
+- [X] T005 [P] Add failing data-model validation tests for `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, `max_ranges`, `max_summary_bytes`, and `wait_timeout` in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget`.
 - [ ] T006 [P] Add failing diagnostics tests proving raw key values, credentials, signed URLs, SQL text, and object-store secrets are excluded while collection mode, duration, completion, candidates, processed/skipped splits, row groups, rows, bytes, and fallback reason are retained in `pkg/external/scan/diagnostics_test.go` citing `data-model.md §DynamicFilterDiagnostics`.
-- [ ] T007 Implement source-neutral `DynamicFilterDomain`, `DynamicFilterBudget`, `DynamicFilterDecision`, and `DynamicFilterDiagnostics` in `pkg/external/dynamic_filter.go`, including all constrained fields from `data-model.md §DynamicFilterBudget`, `§DynamicFilterDomain`, and `§DynamicFilterDecision`.
-- [ ] T008 Extend `pkg/external/capabilities.go`, `pkg/external/reader_runtime.go`, and `pkg/external/scan/diagnostics.go` with adaptive-domain capability negotiation, split/row-group acceptance flags, classified fallback reasons, and redacted diagnostics while preserving the existing exact `join_key_collection` adapter.
+- [X] T007 Implement source-neutral `DynamicFilterDomain`, `DynamicFilterBudget`, `DynamicFilterDecision`, and `DynamicFilterDiagnostics` in `pkg/external/dynamic_filter.go`, including all constrained fields from `data-model.md §DynamicFilterBudget`, `§DynamicFilterDomain`, and `§DynamicFilterDecision`.
+- [X] T008 Extend `pkg/external/capabilities.go`, `pkg/external/reader_runtime.go`, and `pkg/external/scan/diagnostics.go` with adaptive-domain capability negotiation, split/row-group acceptance flags, classified fallback reasons, and redacted diagnostics while preserving the existing exact `join_key_collection` adapter.
 - [ ] T009 Run the foundational contract slice and record the red-to-green result in `specs/008-adaptive-iceberg-runtime-filter/evidence/foundation.md`.
 
 **Checkpoint**: The source-neutral exact→range state machine, limits, identity,
@@ -53,19 +53,19 @@ split/row-group diagnostics.
 
 ### Tests for User Story 1 (write first)
 
-- [ ] T010 [P] [US1] Add failing exact-domain compatibility tests for the existing 50K/4MiB behavior, sorted deduplication, NULL exclusion, and pinned identity in `pkg/external/dynamic_filter_test.go` and `pkg/external/join_keys_test.go`.
-- [ ] T011 [P] [US1] Add failing range-transition tests for crossing either distinct-count or serialized-size limit, bounded min/max collection, adjacent-range compaction, and no unbounded payload in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterDomain`.
-- [ ] T012 [P] [US1] Add failing Iceberg manifest pruning tests for exact domains and range domains across partition specs, file lower/upper bounds, missing metrics, and snapshot identity in `pkg/external/iceberg/dynamic_filter_test.go` and `pkg/external/iceberg/manifest_avro_test.go`.
+- [X] T010 [P] [US1] Add failing exact-domain compatibility tests for the existing 50K/4MiB behavior, sorted deduplication, NULL exclusion, and pinned identity in `pkg/external/dynamic_filter_test.go` and `pkg/external/join_keys_test.go`.
+- [X] T011 [P] [US1] Add failing range-transition tests for crossing either distinct-count or serialized-size limit, bounded min/max collection, adjacent-range compaction, and no unbounded payload in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterDomain`.
+- [X] T012 [P] [US1] Add failing Iceberg manifest pruning tests for exact domains and range domains across partition specs, file lower/upper bounds, missing metrics, and snapshot identity in `pkg/external/iceberg/dynamic_filter_test.go` and `pkg/external/iceberg/manifest_avro_test.go`.
 - [ ] T013 [P] [US1] Add failing Parquet row-group tests for exact/range candidate pruning, unsupported/unorderable types, malformed statistics, and residual retention in `pkg/external/parquet/reader_test.go`.
 - [ ] T014 [P] [US1] Add failing external-reader tests proving split-enumeration acceptance and row-group acceptance are recorded independently in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/diagnostics_test.go`.
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] Implement exact-domain and min/max-range collection transitions in `pkg/external/dynamic_filter.go`, keeping `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, and `max_ranges` bounded as defined in `data-model.md §DynamicFilterBudget`.
-- [ ] T016 [US1] Add an adaptive-domain compatibility adapter around `JoinKeySet` in `pkg/external/join_keys.go` and `pkg/external/capabilities.go` so existing exact requests remain valid while range requests use the new contract.
-- [ ] T017 [US1] Translate exact/range domains to Iceberg manifest partition/file candidate pruning in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`, retaining candidates whenever bounds or partition-spec identity are unknown.
-- [ ] T018 [US1] Apply the accepted exact/range domain to Parquet row-group statistics in `pkg/external/parquet/reader_runtime.go`, retaining residual Join evaluation and never treating unknown statistics as exclusion proof.
-- [ ] T019 [US1] Thread adaptive domain installation through the existing external reader seam in `pkg/executor/external_table.go` and `pkg/executor/join/hash_join_v2.go` without changing Join algorithm selection or generic planner behavior.
+- [X] T015 [US1] Implement exact-domain and min/max-range collection transitions in `pkg/external/dynamic_filter.go`, keeping `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, and `max_ranges` bounded as defined in `data-model.md §DynamicFilterBudget`.
+- [X] T016 [US1] Add an adaptive-domain compatibility adapter around `JoinKeySet` in `pkg/external/join_keys.go` and `pkg/external/capabilities.go` so existing exact requests remain valid while range requests use the new contract.
+- [X] T017 [US1] Translate exact/range domains to Iceberg manifest partition/file candidate pruning in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`, retaining candidates whenever bounds or partition-spec identity are unknown.
+- [X] T018 [US1] Apply the accepted exact/range domain to Parquet row-group statistics in `pkg/external/parquet/reader_runtime.go`, retaining residual Join evaluation and never treating unknown statistics as exclusion proof.
+- [X] T019 [US1] Thread adaptive domain installation through the existing external reader seam in `pkg/executor/external_table.go` and `pkg/executor/join/hash_join_v2.go` without changing Join algorithm selection or generic planner behavior.
 - [ ] T020 [US1] Run the deterministic US1 suite and record exact-domain, range-domain, complete-read hashes, files/bytes, split/row-group counters, and fallback reasons in `specs/008-adaptive-iceberg-runtime-filter/evidence/us1-adaptive-pruning.md`.
 
 **Checkpoint**: US1 is independently demonstrable: exact behavior is preserved,

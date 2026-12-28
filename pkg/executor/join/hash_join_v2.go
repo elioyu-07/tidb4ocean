@@ -1112,16 +1112,26 @@ func (e *HashJoinV2Exec) installJoinKeyCollection() error {
 		return nil
 	}
 	values, _, ok := e.JoinKeyCollector.Values()
-	if !ok || len(values) == 0 {
+	if ok && len(values) > 0 {
+		setter, ok := e.ProbeSideTupleFetcher.ProbeSideExec.(interface {
+			SetJoinKeyCollection(int, []int64) error
+		})
+		if !ok {
+			return nil
+		}
+		return setter.SetJoinKeyCollection(e.ProbeKeyColIdx[0], values)
+	}
+	minValue, maxValue, rows, ok := e.JoinKeyCollector.Range()
+	if !ok {
 		return nil
 	}
 	setter, ok := e.ProbeSideTupleFetcher.ProbeSideExec.(interface {
-		SetJoinKeyCollection(int, []int64) error
+		SetJoinKeyRange(int, int64, int64, int) error
 	})
 	if !ok {
 		return nil
 	}
-	return setter.SetJoinKeyCollection(e.ProbeKeyColIdx[0], values)
+	return setter.SetJoinKeyRange(e.ProbeKeyColIdx[0], minValue, maxValue, rows)
 }
 
 func (e *HashJoinV2Exec) resetProbeStatus() {

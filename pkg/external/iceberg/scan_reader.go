@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -132,6 +133,9 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 	}
 	started = time.Now()
 	tasks = PruneTasks(tasks, p.Prune)
+	if p.DynamicFilterDomain != nil {
+		tasks = pruneTasksByDynamicFilter(tasks, *p.DynamicFilterDomain)
+	}
 	if len(p.PartitionPredicates) > 0 {
 		identity := externalscan.SourceIdentity{CatalogUUID: p.CatalogUUID, Namespace: strings.Split(p.Namespace, "."), Table: p.Table}
 		if identity.CatalogUUID == "" {
@@ -205,6 +209,66 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 		pushedDown = "partition-pruning"
 	}
 	return tasks, prunedFiles, pushedDown, nil
+}
+
+func pruneTasksByDynamicFilter(tasks []ScanTask, domain external.DynamicFilterDomain) []ScanTask {
+	if domain.Representation != external.DynamicFilterRange || len(domain.Ranges) == 0 || domain.Column == "" {
+		return tasks
+	}
+	result := make([]ScanTask, 0, len(tasks))
+	for _, task := range tasks {
+		lower, lowerOK := metricInt64(task.LowerBounds[domain.Column])
+		upper, upperOK := metricInt64(task.UpperBounds[domain.Column])
+		if !lowerOK || !upperOK {
+			// Missing bounds are uncertainty, never exclusion proof.
+			result = append(result, task)
+			continue
+		}
+		matches := false
+		for _, candidate := range domain.Ranges {
+			if upper >= candidate.Min && lower <= candidate.Max {
+				matches = true
+				break
+			}
+		}
+		if matches {
+			result = append(result, task)
+		}
+	}
+	return result
+}
+
+func metricInt64(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case int:
+		return int64(typed), true
+	case int8:
+		return int64(typed), true
+	case int16:
+		return int64(typed), true
+	case int32:
+		return int64(typed), true
+	case int64:
+		return typed, true
+	case uint:
+		if uint64(typed) > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(typed), true
+	case uint8:
+		return int64(typed), true
+	case uint16:
+		return int64(typed), true
+	case uint32:
+		return int64(typed), true
+	case uint64:
+		if typed > math.MaxInt64 {
+			return 0, false
+		}
+		return int64(typed), true
+	default:
+		return 0, false
+	}
 }
 
 func selectedFileCount(tasks []ScanTask) int {
