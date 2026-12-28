@@ -20,8 +20,8 @@ implementable and testable.
 changing the default scan behavior.
 
 - [ ] T001 [P] Add deterministic Parquet fixture-generation helpers for dictionary, Bloom, ColumnIndex, and OffsetIndex variants in `pkg/external/parquet/testdata/` and document fixture provenance.
-- [ ] T002 [P] Add the acceptance evidence schema and validator in `specs/009-parquet-index-pruning/evidence/acceptance.md` and `specs/009-parquet-index-pruning/evidence/validate.py`.
-- [ ] T003 [P] Add focused test/build target notes to `specs/009-parquet-index-pruning/quickstart.md` without changing existing CI behavior.
+- [X] T002 [P] Add the acceptance evidence schema and validator in `specs/009-parquet-index-pruning/evidence/acceptance.md` and `specs/009-parquet-index-pruning/evidence/validate.py`.
+- [X] T003 [P] Add focused test/build target notes to `specs/009-parquet-index-pruning/quickstart.md` without changing existing CI behavior.
 
 ## Phase 2: Foundational contracts (blocking)
 
@@ -67,7 +67,7 @@ that all stories consume.
 
 - [ ] T016 [P] [US2] Add ColumnIndex/OffsetIndex decoding tests in `pkg/external/parquet/index_reader_test.go` for Data Page V1/V2, compressed pages, NULL-only pages, absent indexes, and typed bounds.
 - [ ] T017 [P] [US2] Add malformed page metadata tests in `pkg/external/parquet/index_reader_test.go` for reversed bounds, non-monotonic `first_row`, overlapping/out-of-bounds `compressed_offset`/`compressed_size`, and incomplete offsets.
-- [ ] T018 [P] [US2] Add selector property tests in `pkg/external/parquet/page_selection_test.go` proving unknown pages remain eligible, selected pages preserve order, and coalescing respects `PageReadRange.offset`, `length`, `row_start`, and `row_end` constraints from `data-model.md`.
+- [X] T018 [P] [US2] Add selector property tests in `pkg/external/parquet/page_selection_test.go` proving unknown pages remain eligible, selected pages preserve order, and coalescing respects `PageReadRange.offset`, `length`, `row_start`, and `row_end` constraints from `data-model.md`.
 - [ ] T019 [P] [US2] Add decoder equivalence tests in `pkg/external/parquet/arrow_decoder_test.go` for sparse range matches, projection columns without indexes, residual filters, LIMIT early close, and short range responses.
 
 ### Implementation for User Story 2
