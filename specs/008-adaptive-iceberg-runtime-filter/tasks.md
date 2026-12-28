@@ -22,9 +22,9 @@ Join algorithm selection, index behavior, or Native-disabled behavior.
 **Purpose**: Freeze the Trino reference and establish the reproducible fixture
 matrix before implementation.
 
-- [ ] T001 Record the Trino Dynamic Filtering URLs, threshold semantics, supported scope, and non-goals in `specs/008-adaptive-iceberg-runtime-filter/research.md` and link them from `spec.md`.
-- [ ] T002 [P] Add the exact/range/spread-key SQL matrix and expected diagnostics fields to `specs/008-adaptive-iceberg-runtime-filter/quickstart.md`.
-- [ ] T003 [P] Inventory the existing `join_key_collection` capabilities, fallback reasons, pinned snapshot validation, manifest bounds, and Parquet row-group pruning seams in `pkg/external/capabilities.go`, `pkg/external/join_keys.go`, `pkg/external/iceberg/scan_reader.go`, and `pkg/external/parquet/reader_runtime.go`.
+- [X] T001 Record the Trino Dynamic Filtering URLs, threshold semantics, supported scope, and non-goals in `specs/008-adaptive-iceberg-runtime-filter/research.md` and link them from `spec.md`.
+- [X] T002 [P] Add the exact/range/spread-key SQL matrix and expected diagnostics fields to `specs/008-adaptive-iceberg-runtime-filter/quickstart.md`.
+- [X] T003 [P] Inventory the existing `join_key_collection` capabilities, fallback reasons, pinned snapshot validation, manifest bounds, and Parquet row-group pruning seams in `pkg/external/capabilities.go`, `pkg/external/join_keys.go`, `pkg/external/iceberg/scan_reader.go`, and `pkg/external/parquet/reader_runtime.go`.
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
