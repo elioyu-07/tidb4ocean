@@ -21,6 +21,27 @@ type PushdownDiagnostic struct {
 	Bytes                  int64
 	Fallbacks              map[string]int64
 	PhaseTimings           map[string]time.Duration
+	DynamicFilter          *DynamicFilterDiagnostic
+}
+
+// DynamicFilterDiagnostic is a redacted summary of adaptive domain collection
+// and application. It contains no raw values or source credentials.
+type DynamicFilterDiagnostic struct {
+	Representation     string
+	CollectionMode     string
+	TransitionReason   string
+	FallbackReason     string
+	CollectionDuration time.Duration
+	Completed          bool
+	TimedOut           bool
+	CandidateSplits    int64
+	ProcessedSplits    int64
+	SkippedSplits      int64
+	CandidateRowGroups int64
+	ProcessedRowGroups int64
+	SkippedRowGroups   int64
+	Rows               int64
+	Bytes              int64
 }
 
 func (d PushdownDiagnostic) Redacted() map[string]any {
@@ -35,6 +56,22 @@ func (d PushdownDiagnostic) Redacted() map[string]any {
 		"bytes":                    d.Bytes,
 		"fallbacks":                cloneCounters(d.Fallbacks),
 		"phase_timings":            cloneDurations(d.PhaseTimings),
+		"dynamic_filter":           cloneDynamicFilter(d.DynamicFilter),
+	}
+}
+
+func cloneDynamicFilter(source *DynamicFilterDiagnostic) map[string]any {
+	if source == nil {
+		return nil
+	}
+	return map[string]any{
+		"representation": source.Representation, "collection_mode": source.CollectionMode,
+		"transition_reason": source.TransitionReason, "fallback_reason": source.FallbackReason,
+		"collection_duration": source.CollectionDuration, "completed": source.Completed,
+		"timed_out": source.TimedOut, "candidate_splits": source.CandidateSplits,
+		"processed_splits": source.ProcessedSplits, "skipped_splits": source.SkippedSplits,
+		"candidate_row_groups": source.CandidateRowGroups, "processed_row_groups": source.ProcessedRowGroups,
+		"skipped_row_groups": source.SkippedRowGroups, "rows": source.Rows, "bytes": source.Bytes,
 	}
 }
 
@@ -158,6 +195,10 @@ func (r *DiagnosticRecorder) SetPushdownDiagnostic(diagnostic PushdownDiagnostic
 		Bytes:                  diagnostic.Bytes,
 		Fallbacks:              cloneCounters(diagnostic.Fallbacks),
 		PhaseTimings:           cloneDurations(diagnostic.PhaseTimings),
+	}
+	if diagnostic.DynamicFilter != nil {
+		copy := *diagnostic.DynamicFilter
+		r.d.Pushdown.DynamicFilter = &copy
 	}
 	r.mu.Unlock()
 }

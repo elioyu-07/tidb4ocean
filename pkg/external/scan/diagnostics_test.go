@@ -100,6 +100,24 @@ func TestPushdownDiagnosticNeverIncludesProviderPayloadsOrCredentials(t *testing
 	}
 }
 
+func TestPushdownDiagnosticIncludesAdaptiveFilterFactsWithoutKeys(t *testing.T) {
+	diagnostic := PushdownDiagnostic{DynamicFilter: &DynamicFilterDiagnostic{
+		Representation: "range", CollectionMode: "pre_partitioned",
+		TransitionReason: "exact_limit_exceeded", CollectionDuration: 2 * time.Millisecond,
+		Completed: true, CandidateSplits: 14, ProcessedSplits: 1, SkippedSplits: 13,
+		CandidateRowGroups: 14, ProcessedRowGroups: 1, SkippedRowGroups: 13,
+		Rows: 100, Bytes: 4096,
+	}}
+	redacted := diagnostic.Redacted()
+	value, ok := redacted["dynamic_filter"].(map[string]any)
+	if !ok || value["representation"] != "range" || value["skipped_splits"] != int64(13) || value["completed"] != true {
+		t.Fatalf("adaptive filter facts missing: %#v", redacted)
+	}
+	if _, leaked := value["values"]; leaked {
+		t.Fatal("raw filter values must not be present")
+	}
+}
+
 func TestScanDiagnosticCalibrateUsesOnlyObservedCounters(t *testing.T) {
 	diagnostic := ScanDiagnostic{
 		Rows:           100,
