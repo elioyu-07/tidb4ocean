@@ -466,3 +466,14 @@ func TestPruneRowGroupsHonorsNullSemanticsAndPageIndex(t *testing.T) {
 	require.Empty(t, selected)
 	require.Equal(t, rowGroupPruned, decisions[0].Decision)
 }
+
+func TestSelectPageRangesForReaderCountsFullyPrunedPages(t *testing.T) {
+	groups := []RowGroupMetadata{{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+		0: {Pages: []PageMetadata{{PageOrdinal: 0, FirstRow: 0, CompressedOffset: 100, CompressedSize: 10, HasMinMax: true, Min: int64(0), Max: int64(1)}}},
+	}}}
+	ranges, selected, pruned, uncertain := selectPageRangesForReader(groups, []int{0}, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}}, "snapshot")
+	require.Empty(t, ranges)
+	require.Equal(t, int64(0), selected)
+	require.Equal(t, int64(1), pruned)
+	require.Equal(t, int64(0), uncertain)
+}

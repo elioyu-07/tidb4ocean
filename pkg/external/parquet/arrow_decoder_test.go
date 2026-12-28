@@ -15,13 +15,14 @@ import (
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/pingcap/tidb/pkg/external"
+	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/stretchr/testify/require"
 )
 
 func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
 	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
 	require.NoError(t, err)
-	store := fixtureStore{data: data}
+	store := &memoryStore{objects: map[string][]byte{"test.parquet": data}}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
 	require.NoError(t, err)
 	batches, err := (ArrowDecoder{Store: store, BatchSize: 64}).Decode(context.Background(), "test.parquet", foot, nil)
@@ -88,6 +89,19 @@ func TestArrowDecoderRejectsInvalidPageRangeBeforeDecode(t *testing.T) {
 	require.NoError(t, err)
 	_, err = (ArrowDecoder{Store: store, BatchSize: 64}).DecodePageRanges(context.Background(), "test.parquet", foot, nil, []PageReadRange{{Offset: -1, Length: 4, RowStart: 0, RowEnd: 1, RowGroup: 0, ColumnOrdinal: 0}})
 	require.ErrorIs(t, err, ErrPageRangeUnsupported)
+}
+
+func TestArrowDecoderDirectReadsAcquireRemoteBudget(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"test.parquet": data}}
+	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
+	require.NoError(t, err)
+	budget := externalscan.NewBudgetPair(externalscan.Limits{RemoteRequests: 100}, externalscan.Limits{RemoteRequests: 100})
+	ctx := externalscan.WithBudget(context.Background(), budget)
+	_, err = (ArrowDecoder{Store: store, BatchSize: 64}).Decode(ctx, "test.parquet", foot, nil)
+	require.NoError(t, err)
+	require.Greater(t, store.maxRemote, int64(0))
 }
 
 func TestArrowDatumRejectsUnsupportedType(t *testing.T) {

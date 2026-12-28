@@ -22,6 +22,7 @@ import (
 type IndexMetadataSet struct {
 	ColumnOrdinal int
 	PhysicalType  parquetformat.Type
+	Source        string
 	Dictionary    []any
 	Bloom         BloomFilter
 	ColumnPages   []PageMetadata
@@ -29,9 +30,9 @@ type IndexMetadataSet struct {
 	Validated     bool
 }
 
-// PageIndexEntry is a normalized page bound/location pair. PageMetadata is
-// retained in RowGroupColumnMetadata for backwards-compatible pruning tests;
-// this richer form is used by the range-selection adapter.
+// PageIndexEntry is a normalized page bound/location pair. PageMetadata is an
+// alias retained in RowGroupColumnMetadata for backwards-compatible pruning
+// tests; both names carry the same validated representation.
 type PageIndexEntry struct {
 	PageOrdinal      int
 	FirstRow         int64
@@ -42,6 +43,8 @@ type PageIndexEntry struct {
 	Max              any
 	NullOnly         bool
 }
+
+type PageMetadata = PageIndexEntry
 
 // IndexPruningDecision is a redacted decision record suitable for diagnostics.
 type IndexPruningDecision struct {
@@ -102,7 +105,7 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		return IndexMetadataSet{}, err
 	}
 	physicalType := columnReader.Descriptor().PhysicalType()
-	result := IndexMetadataSet{ColumnOrdinal: column, PhysicalType: physicalType, Validated: true}
+	result := IndexMetadataSet{ColumnOrdinal: column, PhysicalType: physicalType, Source: "footer", Validated: true}
 	defer columnReader.Close()
 
 	// Dictionary pages are optional. A dictionary miss is only used as a
@@ -120,6 +123,9 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 			values, decodeErr := decodeDictionaryValuesWithTypeLength(dictionaryPage.Data(), int(dictionaryPage.NumValues()), physicalType, columnReader.Descriptor().TypeLength())
 			if decodeErr == nil {
 				result.Dictionary = values
+				if len(values) > 0 {
+					result.Source = "dictionary"
+				}
 			}
 			dictionaryPage.Release()
 		}
@@ -135,6 +141,9 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		return IndexMetadataSet{}, bloomErr
 	} else if bloom != nil {
 		result.Bloom = bloomAdapter{filter: bloom, physicalType: physicalType, typeLength: columnReader.Descriptor().TypeLength()}
+		if result.Source == "footer" {
+			result.Source = "bloom"
+		}
 	}
 
 	// ColumnIndex and OffsetIndex are optional and lazily loaded through Arrow's
@@ -161,7 +170,7 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		if normalizeErr != nil {
 			return IndexMetadataSet{}, normalizeErr
 		}
-		if len(result.ColumnPages) > 0 && len(result.OffsetPages) > 0 && len(result.ColumnPages) != len(result.OffsetPages) {
+		if len(result.ColumnPages) != len(result.OffsetPages) {
 			return IndexMetadataSet{}, fmt.Errorf("Parquet page index length mismatch: column=%d offset=%d", len(result.ColumnPages), len(result.OffsetPages))
 		}
 		if len(result.OffsetPages) > 0 {
@@ -172,6 +181,9 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 				if page.FirstRow >= rg.NumRows() {
 					return IndexMetadataSet{}, fmt.Errorf("Parquet OffsetIndex page %d starts at row %d outside row group size %d", i, page.FirstRow, rg.NumRows())
 				}
+				if page.CompressedOffset > size || page.CompressedSize > size-page.CompressedOffset {
+					return IndexMetadataSet{}, fmt.Errorf("Parquet OffsetIndex page %d exceeds object size", i)
+				}
 			}
 		}
 		for i := range result.ColumnPages {
@@ -179,6 +191,9 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 			result.ColumnPages[i].FirstRow = result.OffsetPages[i].FirstRow
 			result.ColumnPages[i].CompressedOffset = result.OffsetPages[i].CompressedOffset
 			result.ColumnPages[i].CompressedSize = result.OffsetPages[i].CompressedSize
+		}
+		if len(result.ColumnPages) > 0 || len(result.OffsetPages) > 0 {
+			result.Source = "page_index"
 		}
 	}
 	return result, nil
@@ -329,7 +344,7 @@ func normalizeOffsetIndex(index metadata.OffsetIndex) ([]PageMetadata, error) {
 	locations := index.GetPageLocations()
 	result := make([]PageMetadata, 0, len(locations))
 	var previousFirstRow int64
-	var previousOffset int64
+	var previousEnd int64
 	for i, location := range locations {
 		if location == nil {
 			return nil, fmt.Errorf("Parquet OffsetIndex page %d is missing", i)
@@ -340,10 +355,10 @@ func normalizeOffsetIndex(index metadata.OffsetIndex) ([]PageMetadata, error) {
 		if firstRow < 0 || offset < 0 || size <= 0 || offset > math.MaxInt64-size {
 			return nil, fmt.Errorf("Parquet OffsetIndex page %d has invalid location row=%d offset=%d size=%d", i, firstRow, offset, size)
 		}
-		if i > 0 && (firstRow < previousFirstRow || offset < previousOffset) {
+		if i > 0 && (firstRow <= previousFirstRow || offset < previousEnd) {
 			return nil, fmt.Errorf("Parquet OffsetIndex page %d is non-monotonic", i)
 		}
-		previousFirstRow, previousOffset = firstRow, offset
+		previousFirstRow, previousEnd = firstRow, offset+size
 		result = append(result, PageMetadata{PageOrdinal: i, FirstRow: firstRow, CompressedOffset: offset, CompressedSize: size})
 	}
 	return result, nil

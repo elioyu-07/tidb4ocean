@@ -265,6 +265,16 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				r.metrics.SelectedPages += selectedPages
 				r.metrics.PrunedPages += prunedPages
 				r.metrics.RetainedUncertainPages += uncertainPages
+				if len(pageRanges) == 0 && selectedPages == 0 && uncertainPages == 0 && prunedPages > 0 {
+					// Every candidate row group was covered by a complete page index
+					// proof. Avoid reopening those groups through the row-group fallback.
+					// The row-group decision counters above counted them as selected
+					// before page-level proof refined the result.
+					r.metrics.SelectedRowGroups -= int64(len(rowGroups))
+					r.metrics.PrunedRowGroups += int64(len(rowGroups))
+					r.metrics.PrunedFiles++
+					continue
+				}
 			}
 		}
 		started = time.Now()
@@ -436,7 +446,7 @@ func selectPageRangesForReader(groups []RowGroupMetadata, rowGroups []int, predi
 			continue
 		}
 		groupRanges, decisions, err := SelectPageRanges(group, predicates, snapshotID)
-		if err != nil || len(groupRanges) == 0 {
+		if err != nil {
 			return nil, 0, 0, 0
 		}
 		for _, decision := range decisions {
@@ -451,6 +461,12 @@ func selectPageRangesForReader(groups []RowGroupMetadata, rowGroups []int, predi
 			if decision.Decision == "uncertain" {
 				return nil, selectedPages, prunedPages, uncertainPages
 			}
+		}
+		// No ranges with only pruned decisions is a valid page-index result,
+		// but the current row-group decoder still owns the full fallback path.
+		// Keep the counters rather than dropping them from diagnostics.
+		if len(groupRanges) == 0 {
+			continue
 		}
 		ranges = append(ranges, groupRanges...)
 	}

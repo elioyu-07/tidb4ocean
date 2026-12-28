@@ -296,7 +296,9 @@ func (r *remoteReaderAtSeeker) ReadAt(p []byte, offset int64) (int, error) {
 		return n, err
 	}
 	data, err := retry(r.ctx, r.retries, func() ([]byte, error) {
-		return r.store.ReadRange(r.ctx, r.key, offset, length)
+		return withRemoteRequest(r.ctx, func() ([]byte, error) {
+			return r.store.ReadRange(r.ctx, r.key, offset, length)
+		})
 	})
 	external.RecordScanPhase(r.ctx, external.ScanPhaseRead, time.Since(started))
 	copy(p, data)

@@ -71,6 +71,8 @@ func TestNormalizePageIndexesRejectsMalformedMetadata(t *testing.T) {
 	require.Error(t, err)
 	_, err = normalizeOffsetIndex(fakeOffsetIndex{locations: []*metadata.PageLocation{{Offset: 4, CompressedPageSize: 1, FirstRowIndex: 1}, {Offset: 3, CompressedPageSize: 1, FirstRowIndex: 0}}})
 	require.Error(t, err)
+	_, err = normalizeOffsetIndex(fakeOffsetIndex{locations: []*metadata.PageLocation{{Offset: 4, CompressedPageSize: 4, FirstRowIndex: 0}, {Offset: 6, CompressedPageSize: 1, FirstRowIndex: 1}}})
+	require.Error(t, err)
 }
 
 type indexTestBloomHasher struct{}
@@ -123,6 +125,7 @@ func TestLoadIndexMetadataReadsRealDictionaryBloomAndPageIndexFixture(t *testing
 	indexes, err := LoadIndexMetadata(context.Background(), store, "indexed.parquet", footer, 0, 0, 0)
 	require.NoError(t, err)
 	require.True(t, indexes.Validated)
+	require.Equal(t, "page_index", indexes.Source)
 	require.Len(t, indexes.Dictionary, 100)
 	require.NotNil(t, indexes.Bloom)
 	require.True(t, indexes.Bloom.MayContain(int64(42)))

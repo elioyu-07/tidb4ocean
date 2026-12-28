@@ -91,19 +91,6 @@ type RowGroupColumnMetadata struct {
 	Pages        []PageMetadata
 }
 
-// PageMetadata contains optional page-index bounds. A page with no bounds is
-// uncertain and therefore keeps its row group eligible for reading.
-type PageMetadata struct {
-	PageOrdinal      int
-	FirstRow         int64
-	CompressedOffset int64
-	CompressedSize   int64
-	HasMinMax        bool
-	Min              any
-	Max              any
-	NullOnly         bool
-}
-
 // BloomFilter is deliberately tiny so connectors/tests can provide a
 // validated implementation without exposing Parquet internals.
 type BloomFilter interface {
