@@ -19,7 +19,7 @@ implementable and testable.
 **Purpose**: Prepare deterministic fixtures and acceptance artifacts without
 changing the default scan behavior.
 
-- [ ] T001 [P] Add deterministic Parquet fixture-generation helpers for dictionary, Bloom, ColumnIndex, and OffsetIndex variants in `pkg/external/parquet/testdata/` and document fixture provenance.
+- [X] T001 [P] Add deterministic Parquet fixtures for dictionary, Bloom, ColumnIndex, and OffsetIndex variants in `pkg/external/parquet/testdata/` and document fixture provenance in `evidence/acceptance.md`.
 - [X] T002 [P] Add the acceptance evidence schema and validator in `specs/009-parquet-index-pruning/evidence/acceptance.md` and `specs/009-parquet-index-pruning/evidence/validate.py`.
 - [X] T003 [P] Add focused test/build target notes to `specs/009-parquet-index-pruning/quickstart.md` without changing existing CI behavior.
 
