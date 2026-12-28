@@ -1,6 +1,7 @@
 package external_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -111,4 +112,20 @@ func TestDynamicFilterNegotiationPinsDomainAndCapability(t *testing.T) {
 	})
 	require.True(t, negotiated.DynamicFilterAccepted)
 	require.Same(t, &decision.Domain, negotiated.DynamicFilterDomain)
+}
+
+func TestAwaitDynamicFilterTimesOutConservatively(t *testing.T) {
+	decision, timedOut, err := external.AwaitDynamicFilter(context.Background(), make(chan external.DynamicFilterDecision), time.Millisecond)
+	require.NoError(t, err)
+	require.True(t, timedOut)
+	require.True(t, decision.TimedOut)
+	require.Equal(t, external.FallbackDynamicFilterTimeout, decision.FallbackReason)
+}
+
+func TestAwaitDynamicFilterHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, timedOut, err := external.AwaitDynamicFilter(ctx, make(chan external.DynamicFilterDecision), time.Second)
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, timedOut)
 }

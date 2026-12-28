@@ -1,6 +1,7 @@
 package external
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -198,6 +199,40 @@ type DynamicFilterDecision struct {
 	CandidateRowGroups       int64
 	ProcessedRowGroups       int64
 	SkippedRowGroups         int64
+}
+
+// AwaitDynamicFilter bounds the wait before split enumeration. A timeout is a
+// conservative full-scan decision; cancellation is returned to the caller so
+// it can release all reader resources. Late decisions must only be applied by
+// the caller to splits that have not started yet.
+func AwaitDynamicFilter(ctx context.Context, ready <-chan DynamicFilterDecision, timeout time.Duration) (DynamicFilterDecision, bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout < 0 {
+		return DynamicFilterDecision{}, false, fmt.Errorf("dynamic filter wait timeout must be non-negative")
+	}
+	if ready == nil {
+		return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
+	}
+	if timeout == 0 {
+		select {
+		case decision := <-ready:
+			return decision, false, nil
+		default:
+			return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
+		}
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return DynamicFilterDecision{}, false, ctx.Err()
+	case decision := <-ready:
+		return decision, false, nil
+	case <-timer.C:
+		return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
+	}
 }
 
 // DynamicFilterCollector follows Trino's exact-domain -> min/max transition.
