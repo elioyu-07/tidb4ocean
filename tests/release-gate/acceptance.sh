@@ -46,6 +46,14 @@ echo '[3/8] Projection/filter/LIMIT/COUNT and partition pruning'
 sql_lake -e "${PROJECTION_SQL:-SELECT id, payload FROM lake_orders WHERE id > 0 LIMIT 10;}"
 sql_lake -e "${COUNT_SQL:-SELECT COUNT(*) FROM lake_orders;}"
 sql_lake -e "${PARTITION_SQL:-SELECT COUNT(*) FROM lake_orders WHERE region = 'us';}"
+if [[ -n "${COLUMNAR_SELECTIVE_SQL:-}" ]]; then
+  echo '  columnar selective projection'
+  sql_lake -e "$COLUMNAR_SELECTIVE_SQL"
+fi
+if [[ -n "${COLUMNAR_RESIDUAL_SQL:-}" ]]; then
+  echo '  columnar residual filter'
+  sql_lake -e "$COLUMNAR_RESIDUAL_SQL"
+fi
 
 echo '[4/8] Native/External hybrid query'
 sql_lake -e "${HYBRID_SQL:-SELECT n.id, e.payload FROM native_lookup n JOIN lake_orders e ON e.id = n.id LIMIT 10;}"
@@ -53,6 +61,12 @@ sql_lake -e "${HYBRID_SQL:-SELECT n.id, e.payload FROM native_lookup n JOIN lake
 echo '[5/8] EXPLAIN and ScanMetrics'
 sql_lake -e "${EXPLAIN_SQL:-EXPLAIN SELECT id FROM lake_orders WHERE id > 0 LIMIT 10;}"
 sql_lake -e "${METRICS_SQL:-SELECT * FROM information_schema.tidb_external_scan_metrics;}"
+if [[ -n "${COLUMNAR_METRICS_SQL:-}" ]]; then
+  sql_lake -e "$COLUMNAR_METRICS_SQL"
+fi
+if [[ -n "${COLUMNAR_HASH_CMD:-}" ]]; then
+  bash -c "$COLUMNAR_HASH_CMD"
+fi
 
 echo '[6/8] Snapshot stability and visibility'
 sql_lake -e "${SNAPSHOT_SQL:-SELECT COUNT(*) FROM lake_orders;}"

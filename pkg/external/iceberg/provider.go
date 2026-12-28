@@ -404,6 +404,7 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	}
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
 	baseFactory.rowGroupPredicates = metadataPredicatesFromFilter(negotiated.AcceptedFilter, objectContext.SchemaColumns)
+	baseFactory.columnarPredicates = append([]externalparquet.MetadataPredicate(nil), baseFactory.rowGroupPredicates...)
 	baseFactory.limit = negotiated.AcceptedLimit
 	if negotiated.JoinKeySetAccepted && negotiated.JoinKeySet != nil {
 		column := -1
@@ -469,5 +470,6 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 			}
 		}
 	}
+	baseFactory.columnarPredicates = append([]externalparquet.MetadataPredicate(nil), baseFactory.rowGroupPredicates...)
 	return snapshot, splits, baseFactory, nil
 }

@@ -228,5 +228,6 @@ func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
 	readerFactory, ok := factory.(icebergSplitReaderFactory)
 	require.True(t, ok)
 	require.Equal(t, []externalparquet.MetadataPredicate{{Column: 0, Operation: externalparquet.PredicateEqual, Value: "us"}}, readerFactory.rowGroupPredicates)
+	require.Equal(t, readerFactory.rowGroupPredicates, readerFactory.columnarPredicates)
 	require.Equal(t, int64(100), readerFactory.limit)
 }

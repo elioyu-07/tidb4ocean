@@ -89,3 +89,21 @@ go test -race ./pkg/external/parquet ./pkg/external/scan -count=1
 
 For every command, note whether it passed, the result hash (when applicable),
 and any environment-only blocker separately from a product failure.
+
+### Selective/residual release-gate variables
+
+The real-stack acceptance journey can add the feature matrix without changing
+its required Catalog registration contract:
+
+```bash
+COLUMNAR_SELECTIVE_SQL='SELECT id,payload FROM lake_orders WHERE id >= 50000'
+COLUMNAR_RESIDUAL_SQL='SELECT id,payload FROM lake_orders WHERE complex_predicate'
+COLUMNAR_METRICS_SQL='SELECT * FROM information_schema.tidb_external_scan_metrics'
+COLUMNAR_HASH_CMD='tests/release-gate/benchmark_columnar.sh'
+tests/release-gate/run.sh e2e
+```
+
+The supplied SQL must use the same pinned snapshot as the before/after/Spark
+matrix. Record result hashes, selected pages, transferred bytes,
+materialized bytes, and fallback reasons; an absent counter is a blocker, not a
+claimed performance win.

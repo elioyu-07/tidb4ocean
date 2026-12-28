@@ -209,6 +209,7 @@ type icebergSplitReaderFactory struct {
 	files              map[string]string
 	projection         []int
 	rowGroupPredicates []externalparquet.MetadataPredicate
+	columnarPredicates []externalparquet.MetadataPredicate
 	limit              int64
 	collectionColumn   int
 	collectionKeys     map[int64]struct{}
@@ -234,6 +235,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 		Projection:         f.projection,
 		SnapshotID:         split.SnapshotID,
 		RowGroupPredicates: f.rowGroupPredicates,
+		ColumnarPredicates: f.columnarPredicates,
 		Limit:              f.limit,
 		CollectionColumn:   f.collectionColumn,
 		CollectionKeys:     f.collectionKeys,
