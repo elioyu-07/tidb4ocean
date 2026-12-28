@@ -21,3 +21,27 @@ while IFS= read -r row; do
   printf '%s\n' "$row" >>"$OUTPUT"
 done < <(bash -c "$COMMAND")
 echo "wrote benchmark results to $OUTPUT"
+
+if [[ -n "${COLUMNAR_GUARDRAIL_INPUT:-}" ]]; then
+  python3 - "$COLUMNAR_GUARDRAIL_INPUT" <<'PY'
+import csv, sys
+path = sys.argv[1]
+with open(path, newline='') as handle:
+    rows = csv.DictReader(handle)
+    for row in rows:
+        name = row['scenario']
+        before_p50 = float(row['before_p50_ms'])
+        after_p50 = float(row['after_p50_ms'])
+        before_p95 = float(row['before_p95_ms'])
+        after_p95 = float(row['after_p95_ms'])
+        if name in {'equality_hit', 'equality_miss', 'limit', 'selective_range'}:
+            if after_p50 > before_p50 * 1.05 or after_p95 > before_p95 * 1.10:
+                raise SystemExit(f'{name}: regression exceeds 5% P50 / 10% P95')
+        if name == 'selective_projection':
+            before_bytes = float(row['materialized_before_bytes'])
+            after_bytes = float(row['materialized_after_bytes'])
+            if before_bytes > 0 and after_bytes > before_bytes * 0.50 and not row.get('documented_blocker'):
+                raise SystemExit(f'{name}: materialized bytes did not drop by 50%')
+print('columnar benchmark guardrails passed')
+PY
+fi
