@@ -168,6 +168,9 @@ func (v ColumnVector) datumAt(row int) (types.Datum, error) {
 // materialize the remaining columns or rows.
 func (v ColumnVector) ValueAt(row int) (types.Datum, error) { return v.datumAt(row) }
 
+// IsNullAt checks validity without allocating a Datum.
+func (v ColumnVector) IsNullAt(row int) bool { return v.isNull(row) }
+
 func validateSelectionPositions(rowCount int, positions []int) error {
 	previous := -1
 	for _, position := range positions {

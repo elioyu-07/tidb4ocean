@@ -257,6 +257,69 @@ func (e *ProjectionExec) columnarValuesForExpr(batch *external.ColumnarBatch, ex
 	return result, true
 }
 
+// AddColumnarAggregateDiagnostic forwards aggregate counters to the external
+// reader when this projection is part of the fused path.
+func (e *ProjectionExec) AddColumnarAggregateDiagnostic(rows, groups int64) {
+	if child, ok := e.Children(0).(interface{ AddColumnarAggregateDiagnostic(int64, int64) }); ok {
+		child.AddColumnarAggregateDiagnostic(rows, groups)
+	}
+}
+
+// ColumnarVectorForOutput is the typed counterpart of ColumnarValuesForOutput.
+// It handles direct columns and the modulo expression used by the narrow group
+// aggregation path without creating a Datum for every input row.
+func (e *ProjectionExec) ColumnarVectorForOutput(batch *external.ColumnarBatch, output int) (external.ColumnVector, bool) {
+	if output < 0 || output >= len(e.exprs) {
+		return external.ColumnVector{}, false
+	}
+	return e.columnarVectorForExpr(batch, e.exprs[output])
+}
+
+func (e *ProjectionExec) columnarVectorForExpr(batch *external.ColumnarBatch, expr expression.Expression) (external.ColumnVector, bool) {
+	child, ok := e.Children(0).(interface {
+		ColumnarSourceVector(*external.ColumnarBatch, *expression.Column) (external.ColumnVector, bool)
+	})
+	if !ok {
+		return external.ColumnVector{}, false
+	}
+	if column, ok := expr.(*expression.Column); ok {
+		return child.ColumnarSourceVector(batch, column)
+	}
+	scalar, ok := expr.(*expression.ScalarFunction)
+	if !ok {
+		return external.ColumnVector{}, false
+	}
+	if scalar.FuncName.L == ast.Cast && len(scalar.GetArgs()) == 1 {
+		return e.columnarVectorForExpr(batch, scalar.GetArgs()[0])
+	}
+	if scalar.FuncName.L != ast.Mod || len(scalar.GetArgs()) != 2 {
+		return external.ColumnVector{}, false
+	}
+	column, ok := scalar.GetArgs()[0].(*expression.Column)
+	constant, constantOK := scalar.GetArgs()[1].(*expression.Constant)
+	if !ok || !constantOK || constant.Value.IsNull() || constant.Value.Kind() != types.KindInt64 {
+		return external.ColumnVector{}, false
+	}
+	modulus := constant.Value.GetInt64()
+	if modulus == 0 {
+		return external.ColumnVector{}, false
+	}
+	input, ok := child.ColumnarSourceVector(batch, column)
+	if !ok || input.Kind != external.ColumnVectorInt64 {
+		return external.ColumnVector{}, false
+	}
+	values, ok := input.Values.([]int64)
+	if !ok {
+		return external.ColumnVector{}, false
+	}
+	result := make([]int64, input.Length)
+	for index, value := range values {
+		result[index] = value % modulus
+	}
+	validity := append([]bool(nil), input.Validity...)
+	return external.NewInt64ColumnVector(result, validity), true
+}
+
 // Open implements the Executor Open interface.
 func (e *ProjectionExec) Open(ctx context.Context) error {
 	if err := e.BaseExecutorV2.Open(ctx); err != nil {

@@ -712,6 +712,38 @@ func (e *ExternalTableReaderExec) ColumnarSourceColumn(batch *external.ColumnarB
 	return batch.Columns[batchColumn][:batch.RowCount], true
 }
 
+// ColumnarSourceVector maps a planner column to a typed source vector without
+// materializing Datum rows. It is used by the narrow partial-aggregation path;
+// row consumers continue using ColumnarSourceColumn.
+func (e *ExternalTableReaderExec) ColumnarSourceVector(batch *external.ColumnarBatch, column *expression.Column) (external.ColumnVector, bool) {
+	if batch == nil || column == nil || len(batch.TypedColumns) == 0 {
+		return external.ColumnVector{}, false
+	}
+	source := sourceOffsetForColumn(e.tableInfo, column)
+	projection := e.acceptedProjection
+	if len(projection) == 0 {
+		projection = batch.Projection
+	}
+	batchColumn := source
+	if len(projection) > 0 {
+		batchColumn = -1
+		for i, offset := range projection {
+			if offset == source {
+				batchColumn = i
+				break
+			}
+		}
+	}
+	if batchColumn < 0 || batchColumn >= len(batch.TypedColumns) {
+		return external.ColumnVector{}, false
+	}
+	vector := batch.TypedColumns[batchColumn]
+	if vector.Length < batch.RowCount {
+		return external.ColumnVector{}, false
+	}
+	return vector, true
+}
+
 func (e *ExternalTableReaderExec) nextColumnarSum(ctx context.Context, req *chunk.Chunk) error {
 	if e.columnarSumDone {
 		e.publishMetrics()
@@ -1425,12 +1457,21 @@ func (e *ExternalTableReaderExec) publishPushdownDiagnostic() {
 	e.diagnostic.Pushdown = pushdown
 }
 
+func (e *ExternalTableReaderExec) AddColumnarAggregateDiagnostic(rows, groups int64) {
+	e.diagnostic.Columnar.BatchAggregateRows += rows
+	e.diagnostic.Columnar.BatchAggregateGroups += groups
+	e.diagnosticSet = true
+}
+
 func (e *ExternalTableReaderExec) captureDiagnostic() {
 	if e.reader == nil {
 		return
 	}
 	if diagnosticProvider, ok := e.reader.(external.ScanDiagnosticProvider); ok {
+		priorColumnar := e.diagnostic.Columnar
 		e.diagnostic = diagnosticProvider.ScanDiagnostic()
+		e.diagnostic.Columnar.BatchAggregateRows += priorColumnar.BatchAggregateRows
+		e.diagnostic.Columnar.BatchAggregateGroups += priorColumnar.BatchAggregateGroups
 		e.diagnosticSet = true
 		if e.diagnosticSink != nil {
 			_ = e.diagnosticSink.Set("snapshot_id", e.diagnostic.SnapshotID)

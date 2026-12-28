@@ -9,6 +9,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
@@ -42,13 +43,14 @@ type columnarGroupAggState struct {
 // existing HashAgg remains the fallback for every unsupported shape.
 type ColumnarGroupAggExec struct {
 	exec.BaseExecutorV2
-	source *ProjectionExec
-	spec   columnarGroupAggSpec
-	groups map[columnarGroupAggKey]*columnarGroupAggState
-	rows   []columnarGroupAggState
-	keys   []columnarGroupAggKey
-	cursor int
-	done   bool
+	source    *ProjectionExec
+	spec      columnarGroupAggSpec
+	groups    map[columnarGroupAggKey]*columnarGroupAggState
+	rows      []columnarGroupAggState
+	keys      []columnarGroupAggKey
+	inputRows int64
+	cursor    int
+	done      bool
 }
 
 func newColumnarGroupAggExec(vars *variable.SessionVars, schema *expression.Schema, id int, source *ProjectionExec, spec columnarGroupAggSpec) *ColumnarGroupAggExec {
@@ -102,6 +104,27 @@ func (e *ColumnarGroupAggExec) aggregate(ctx context.Context) error {
 			}
 			continue
 		}
+		if groupVector, groupOK := e.source.ColumnarVectorForOutput(batch, e.spec.groupInput); groupOK {
+			if sumVector, sumOK := e.source.ColumnarVectorForOutput(batch, e.spec.sumInput); sumOK {
+				if firstVector, firstOK := e.source.ColumnarVectorForOutput(batch, e.spec.firstInput); firstOK {
+					typedErr := e.aggregateTypedBatch(ctx, groupVector, sumVector, firstVector, batch.RowCount)
+					if typedErr == nil {
+						e.inputRows += int64(batch.RowCount)
+						batch.Release()
+						continue
+					}
+					// Unsupported typed arithmetic (for example Decimal/overflow)
+					// falls through to the existing Datum path, which remains the
+					// correctness fallback. Cancellation is not an optimization
+					// fallback and must stop promptly.
+					if ctx.Err() != nil {
+						batch.Release()
+						return ctx.Err()
+					}
+					e.groups = make(map[columnarGroupAggKey]*columnarGroupAggState)
+				}
+			}
+		}
 		groupValues, ok := e.source.ColumnarValuesForOutput(batch, e.spec.groupInput)
 		if !ok {
 			batch.Release()
@@ -146,10 +169,59 @@ func (e *ColumnarGroupAggExec) aggregate(ctx context.Context) error {
 	for _, key := range e.keys {
 		e.rows = append(e.rows, *e.groups[key])
 	}
+	e.source.AddColumnarAggregateDiagnostic(e.inputRows, int64(len(e.groups)))
+	return nil
+}
+
+func (e *ColumnarGroupAggExec) aggregateTypedBatch(ctx context.Context, groupVector, sumVector, firstVector external.ColumnVector, rowCount int) error {
+	if groupVector.Kind != external.ColumnVectorInt64 || sumVector.Kind != external.ColumnVectorInt64 || groupVector.Length < rowCount || sumVector.Length < rowCount || firstVector.Length < rowCount {
+		return errors.New("typed columnar group aggregate requires int64 vectors")
+	}
+	groups, ok := groupVector.Values.([]int64)
+	if !ok {
+		return errors.New("typed group vector storage is unsupported")
+	}
+	sums, ok := sumVector.Values.([]int64)
+	if !ok {
+		return errors.New("typed sum vector storage is unsupported")
+	}
+	for row := 0; row < rowCount; row++ {
+		if row&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		key := columnarGroupAggKey{null: groupVector.IsNullAt(row)}
+		if !key.null {
+			key.value = groups[row]
+		}
+		state := e.groups[key]
+		if state == nil {
+			state = &columnarGroupAggState{}
+			e.groups[key] = state
+		}
+		state.count++
+		if !state.firstSet {
+			first, err := firstVector.ValueAt(row)
+			if err != nil {
+				return err
+			}
+			state.first = first
+			state.firstSet = true
+		}
+		if !sumVector.IsNullAt(row) {
+			if addInt64Overflow(state.sum, sums[row]) {
+				return errors.New("typed columnar SUM overflow")
+			}
+			state.sum += sums[row]
+			state.sumSeen = true
+		}
+	}
 	return nil
 }
 
 func (e *ColumnarGroupAggExec) aggregateBatch(ctx context.Context, groupValues, sumValues, firstValues []types.Datum) error {
+	e.inputRows += int64(len(groupValues))
 	workers := 1
 	if len(groupValues) >= 32768 {
 		workers = 4
