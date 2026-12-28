@@ -35,6 +35,23 @@ all measured scenarios; this is an observation, not a universal claim about
 Spark or larger clusters. Spark's per-query overhead and local[2] execution are
 included, while Spark startup is excluded.
 
+## Large 10M-row fixture comparison
+
+To avoid drawing conclusions only from the 8-row feature fixture, the same
+persistent-client procedure was run five times on the existing
+`analytics.cancel_orders` table (10,000,005 rows, 14 files):
+
+| Scenario | TiDB P50/P95 ms | Spark P50/P95 ms | Result |
+| --- | ---: | ---: | --- |
+| `COUNT(*)` | 50.90 / 52.34 | 160.53 / 171.91 | 10,000,005 |
+| `COUNT(*) WHERE id>=9000000` | 193.40 / 201.33 | 249.82 / 256.86 | 1,000,005 |
+| `SUM(id) WHERE id>=9000000` | 204.87 / 221.91 | 207.35 / 213.87 | 9,500,049,500,010 |
+| ordered `LIMIT 10` after `id>=9000000` | 349.82 / 353.08 | 381.87 / 394.13 | same 10 rows |
+
+These numbers are also local single-node measurements; the larger fixture makes
+scan and Parquet overhead more representative but is still not a distributed
+throughput benchmark.
+
 ## Scan/pruning observations
 
 - TiDB transform equality: 5 candidate files, 4 row groups pruned, 1 file read,
