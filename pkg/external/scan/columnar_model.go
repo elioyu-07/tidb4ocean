@@ -122,8 +122,11 @@ type BatchAggregateState struct {
 	Identity       AggregateIdentity
 	InputColumn    int
 	GroupKey       []string
+	GroupCounts    map[string]int64
+	GroupSums      map[string]int64
 	Count          int64
 	Sum            int64
+	SumSeen        bool
 	InputRows      int64
 	Partial        bool
 	FallbackReason string
@@ -152,6 +155,8 @@ func MergeAggregateStates(states ...BatchAggregateState) (BatchAggregateState, e
 	}
 	merged := first
 	merged.GroupKey = append([]string(nil), first.GroupKey...)
+	merged.GroupCounts = cloneInt64Map(first.GroupCounts)
+	merged.GroupSums = cloneInt64Map(first.GroupSums)
 	for _, state := range states[1:] {
 		if err := state.Validate(); err != nil {
 			return BatchAggregateState{}, err
@@ -163,7 +168,24 @@ func MergeAggregateStates(states ...BatchAggregateState) (BatchAggregateState, e
 		merged.Sum += state.Sum
 		merged.InputRows += state.InputRows
 		merged.GroupKey = append(merged.GroupKey, state.GroupKey...)
+		for key, count := range state.GroupCounts {
+			merged.GroupCounts[key] += count
+		}
+		for key, sum := range state.GroupSums {
+			merged.GroupSums[key] += sum
+		}
 	}
 	merged.Partial = false
 	return merged, nil
+}
+
+func cloneInt64Map(source map[string]int64) map[string]int64 {
+	if source == nil {
+		return nil
+	}
+	clone := make(map[string]int64, len(source))
+	for key, value := range source {
+		clone[key] = value
+	}
+	return clone
 }
