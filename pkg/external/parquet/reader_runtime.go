@@ -240,6 +240,9 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					return external.ExternalBatch{}, err
 				}
 				for _, decision := range decisions {
+					if decision.Source == "dictionary" || decision.Source == "bloom" || decision.Source == "page_index" {
+						r.metrics.Fallbacks["index_"+decision.Source+"_"+decision.Decision]++
+					}
 					switch decision.Decision {
 					case rowGroupPruned:
 						r.metrics.PrunedRowGroups++

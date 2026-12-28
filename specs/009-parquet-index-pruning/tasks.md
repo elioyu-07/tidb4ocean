@@ -52,7 +52,7 @@ that all stories consume.
 - [X] T011 [US1] Implement the Arrow-backed dictionary adapter in `pkg/external/parquet/index_reader.go`, normalize typed dictionary values into `IndexMetadataSet.dictionary`, and cite `data-model.md: IndexMetadataSet.dictionary` in the implementation comments.
 - [X] T012 [US1] Implement the Arrow-backed Bloom adapter in `pkg/external/parquet/index_reader.go`, validate header/hash/size and expose only conservative `MayContain`; populate `IndexMetadataSet.bloom` and `IndexMetadataSet.validated` per `data-model.md`.
 - [X] T013 [US1] Integrate dictionary/Bloom negative proofs into `PruneRowGroups` in `pkg/external/parquet/reader.go`, preserving min/max and residual fallback for every positive/unknown result.
-- [ ] T014 [US1] Add redacted dictionary/Bloom pruning decisions to existing scan metrics/diagnostics, populating `IndexPruningDecision.source`, `decision`, `unit_kind`, `predicate_kind`, and `reason` from `data-model.md` without paths or SQL.
+- [X] T014 [US1] Add redacted dictionary/Bloom pruning decisions to existing scan metrics/diagnostics, populating `IndexPruningDecision.source`, `decision`, `unit_kind`, `predicate_kind`, and `reason` from `data-model.md` without paths or SQL.
 - [X] T015 [US1] Add an end-to-end `ArrowDecoder`/`Reader` test in `pkg/external/parquet/arrow_decoder_test.go` proving dictionary/Bloom pruning reduces remote work without changing rows, types, NULLs, or ordering.
 
 **Checkpoint**: US1 is independently demonstrable and safe; no page-index work is required to use dictionary/Bloom pruning.
