@@ -446,6 +446,21 @@ func TestPruneRowGroupsUsesMinMaxDictionaryBloomAndRetainsUncertain(t *testing.T
 	require.Equal(t, "bloom", decisions[0].Source)
 }
 
+func TestOptionalIndexLoadGatePrefersFooterCandidates(t *testing.T) {
+	predicate := []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(7)}}
+	require.True(t, shouldLoadOptionalIndexes(15, 1, predicate))
+	require.True(t, shouldLoadOptionalIndexes(1, 1, predicate))
+	require.True(t, shouldLoadOptionalIndexes(10, 5, predicate))
+	require.False(t, shouldLoadOptionalIndexes(15, 14, predicate))
+	require.False(t, shouldLoadOptionalIndexes(15, 0, predicate))
+	require.False(t, shouldLoadOptionalIndexes(15, 1, nil))
+}
+
+func TestPredicateColumnsAreUniqueAndStable(t *testing.T) {
+	columns := predicateColumns([]MetadataPredicate{{Column: 2}, {Column: 1}, {Column: 2}, {Column: 0}})
+	require.Equal(t, []int{2, 1, 0}, columns)
+}
+
 func TestPruneRowGroupsHonorsNullSemanticsAndPageIndex(t *testing.T) {
 	groups := []RowGroupMetadata{
 		{Index: 0, NumRows: 5, Columns: map[int]RowGroupColumnMetadata{

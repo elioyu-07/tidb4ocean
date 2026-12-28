@@ -630,38 +630,87 @@ func InspectRowGroupsFromStore(ctx context.Context, store ObjectStore, key strin
 	if err != nil {
 		return nil, err
 	}
+	return EnrichRowGroupsFromStore(ctx, store, key, footer, retries, groups, nil, nil)
+}
+
+// EnrichRowGroupsFromStore loads optional Parquet indexes for the requested
+// row groups and columns. The footer statistics in groups remain the source
+// of truth; optional index failures retain those statistics and never make a
+// scan fail. Restricting the load set is important for remote objects because
+// dictionary, Bloom, and page-index payloads are separate range reads.
+//
+// A nil rowGroupIndexes or columns means all row groups or all columns,
+// respectively. The function returns a copy of groups so callers can safely
+// retain the cheap footer-only view for fallback and diagnostics.
+func EnrichRowGroupsFromStore(ctx context.Context, store ObjectStore, key string, footer Footer, retries int, groups []RowGroupMetadata, rowGroupIndexes []int, columns []int) ([]RowGroupMetadata, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(groups) == 0 {
+		return groups, nil
+	}
 	if store == nil {
 		return nil, fmt.Errorf("Parquet index reader requires an object store")
+	}
+	enriched := make([]RowGroupMetadata, len(groups))
+	for i, group := range groups {
+		enriched[i] = group
+		enriched[i].Columns = make(map[int]RowGroupColumnMetadata, len(group.Columns))
+		for ordinal, column := range group.Columns {
+			enriched[i].Columns[ordinal] = column
+		}
+	}
+	selectedGroups := make(map[int]struct{}, len(rowGroupIndexes))
+	if len(rowGroupIndexes) > 0 {
+		for _, index := range rowGroupIndexes {
+			selectedGroups[index] = struct{}{}
+		}
+	}
+	selectedColumns := make(map[int]struct{}, len(columns))
+	if len(columns) > 0 {
+		for _, column := range columns {
+			selectedColumns[column] = struct{}{}
+		}
 	}
 	size := footer.MetadataOffset + int64(len(footer.Metadata)) + 8
 	metadataValue, err := metadata.NewFileMetaData(footer.Metadata, nil)
 	if err != nil {
-		return groups, nil
+		return enriched, nil
 	}
 	metadataValue.SetSourceFileSize(size)
 	source := &remoteReaderAtSeeker{ctx: ctx, store: store, key: key, size: size, retries: retries}
 	reader, err := file.NewParquetReader(source, file.WithMetadata(metadataValue))
 	if err != nil {
-		return groups, nil
+		return enriched, nil
 	}
 	defer reader.Close()
-	for rowGroup := range groups {
-		for columnOrdinal := range groups[rowGroup].Columns {
-			indexMetadata, indexErr := loadIndexMetadataFromReader(reader, metadataValue, size, groups[rowGroup].Index, columnOrdinal)
+	for rowGroup := range enriched {
+		if len(selectedGroups) > 0 {
+			if _, ok := selectedGroups[enriched[rowGroup].Index]; !ok {
+				continue
+			}
+		}
+		for columnOrdinal := range enriched[rowGroup].Columns {
+			if len(selectedColumns) > 0 {
+				if _, ok := selectedColumns[columnOrdinal]; !ok {
+					continue
+				}
+			}
+			indexMetadata, indexErr := loadIndexMetadataFromReader(reader, metadataValue, size, enriched[rowGroup].Index, columnOrdinal)
 			if indexErr != nil || !indexMetadata.Validated {
 				continue
 			}
-			column := groups[rowGroup].Columns[columnOrdinal]
+			column := enriched[rowGroup].Columns[columnOrdinal]
 			column.PhysicalType = indexMetadata.PhysicalType
 			column.Dictionary = indexMetadata.Dictionary
 			column.Bloom = indexMetadata.Bloom
 			if len(indexMetadata.ColumnPages) > 0 {
 				column.Pages = indexMetadata.ColumnPages
 			}
-			groups[rowGroup].Columns[columnOrdinal] = column
+			enriched[rowGroup].Columns[columnOrdinal] = column
 		}
 	}
-	return groups, nil
+	return enriched, nil
 }
 
 func statisticsBounds(stats metadata.TypedStatistics) (any, any, bool) {

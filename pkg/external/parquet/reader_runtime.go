@@ -126,6 +126,37 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID}
 }
 
+const maxOptionalIndexCandidates = 4
+
+// shouldLoadOptionalIndexes is the cost gate for remote optional metadata.
+// Footer statistics have already produced candidates, so loading indexes is
+// worthwhile only when the candidate set is bounded or when the footer has
+// already excluded at least half of the row groups. This keeps broad scans on
+// the cheaper row-group path while preserving dictionary/page-index pruning
+// for genuinely selective scans and small fixtures.
+func shouldLoadOptionalIndexes(totalGroups, candidateGroups int, predicates []MetadataPredicate) bool {
+	if totalGroups <= 0 || candidateGroups <= 0 || len(predicates) == 0 {
+		return false
+	}
+	if candidateGroups <= maxOptionalIndexCandidates {
+		return true
+	}
+	return candidateGroups*2 <= totalGroups
+}
+
+func predicateColumns(predicates []MetadataPredicate) []int {
+	columns := make([]int, 0, len(predicates))
+	seen := make(map[int]struct{}, len(predicates))
+	for _, predicate := range predicates {
+		if _, ok := seen[predicate.Column]; ok {
+			continue
+		}
+		seen[predicate.Column] = struct{}{}
+		columns = append(columns, predicate.Column)
+	}
+	return columns
+}
+
 func dynamicFilterDatumInt64(value types.Datum) (int64, bool) {
 	switch value.Kind() {
 	case types.KindInt64:
@@ -218,12 +249,40 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		rowGroups := []int(nil)
 		var pageRanges []PageReadRange
 		if len(r.rowGroupPredicates) > 0 {
-			groups, inspectErr := InspectRowGroupsFromStore(ctx, r.store, key, footer, r.retries)
+			// Footer min/max/null-count are already present in the tail range we
+			// fetched above. Use them as the cheap first pass before opening any
+			// optional Dictionary/Bloom/page-index ranges. Loading optional indexes
+			// for every row group was the primary source of the observed regression
+			// on selective predicates.
+			groups, inspectErr := InspectRowGroups(ctx, footer)
 			if inspectErr != nil {
 				// Metadata is an optimization. If it cannot be decoded, retain
 				// all row groups and make the fallback visible to diagnostics.
 				r.metrics.Fallbacks["row_group_metadata_unavailable"]++
 			} else {
+				footerCandidates, _, candidateErr := PruneRowGroupsBounded(ctx, groups, r.rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold})
+				if candidateErr != nil {
+					return external.ExternalBatch{}, candidateErr
+				}
+				if shouldLoadOptionalIndexes(len(groups), len(footerCandidates), r.rowGroupPredicates) {
+					indexColumns := predicateColumns(r.rowGroupPredicates)
+					enriched, enrichErr := EnrichRowGroupsFromStore(ctx, r.store, key, footer, r.retries, groups, footerCandidates, indexColumns)
+					if enrichErr == nil {
+						groups = enriched
+					} else {
+						if ctx.Err() != nil {
+							return external.ExternalBatch{}, ctx.Err()
+						}
+						// Optional metadata is advisory. Keep the footer-only groups and
+						// make the skipped enrichment visible without failing the scan.
+						r.metrics.Fallbacks["optional_index_unavailable"]++
+					}
+				} else if len(footerCandidates) > 0 {
+					// A broad candidate set is intentionally left on the footer-only
+					// path: optional indexes would inspect most of the file without
+					// reducing enough data to repay their remote-read cost.
+					r.metrics.Fallbacks["optional_index_gate_skipped"]++
+				}
 				var decisions []RowGroupDecision
 				pruneStarted := time.Now()
 				if r.metadataWorkers > 1 && r.metadataThreshold > 0 && len(groups) >= r.metadataThreshold {
