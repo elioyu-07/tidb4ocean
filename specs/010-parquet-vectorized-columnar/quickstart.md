@@ -1,0 +1,72 @@
+# Quickstart: Vectorized Columnar Scan
+
+This guide validates the feature through deterministic tests and the real
+Iceberg REST/MinIO stack. It does not replace the release gate.
+
+## Prerequisites
+
+- Go 1.25.12 and repository dependencies available.
+- Deterministic Parquet fixtures under `pkg/external/parquet/testdata/`.
+- For end-to-end checks: the `tiocean-full` REST Catalog/MinIO/TiDB stack and
+  the pinned `analytics.cancel_orders` snapshot.
+
+## Fast contract checks
+
+```bash
+go test ./pkg/external/... -count=1
+go test -race ./pkg/external/parquet ./pkg/external/iceberg ./pkg/external/scan -count=1
+```
+
+Expected: all tests pass, including columnar ownership, cancellation, fixture
+type conversion, index fallback and decoder equivalence tests.
+
+## Deterministic columnar decoder checks
+
+```bash
+go test ./pkg/external/parquet -run 'Columnar|Page|Dictionary|Bloom|Delete' -count=1
+```
+
+Expected:
+
+- columnar and row materialization produce identical rows and NULLs;
+- dictionary/page selections retain row order;
+- malformed or unsupported metadata falls back without data loss;
+- release is idempotent and no batch can be materialized after release.
+
+## Real Catalog/S3 checks
+
+Start or reuse the full stack with the repository's configured ports, then run
+the canonical release journey:
+
+```bash
+tests/release-gate/run.sh health
+tests/release-gate/run.sh e2e
+```
+
+Run the three-way SQL matrix with one warm-up and three timed executions per
+case:
+
+```sql
+SET CATALOG = lake;
+SELECT COUNT(*), SUM(id) FROM analytics.cancel_orders WHERE id >= 50000;
+SELECT SUM(id) FROM analytics.cancel_orders;
+SELECT id % 10, COUNT(*), SUM(id)
+FROM analytics.cancel_orders
+WHERE id >= 50000
+GROUP BY id % 10 ORDER BY id % 10;
+```
+
+For each query capture result hash, rows, bytes, selected/materialized columns,
+selected/pruned pages, phase timings, batch aggregate state and fallback reason.
+Compare with the pre-feature row path and Spark 3.5.3 using the same snapshot;
+do not claim a speedup when page bytes or materialization counters are absent.
+
+## Acceptance checklist
+
+1. `go test` and focused race pass.
+2. Result hashes match complete-read reference for all enabled scenarios.
+3. Delete-file/snapshot, cancellation and early-close paths pass.
+4. Batch memory and remote budgets remain bounded under repeated runs.
+5. Lake-disabled/native regression passes.
+6. Release-gate evidence records before/after metrics and any documented
+   fallback or blocker.
