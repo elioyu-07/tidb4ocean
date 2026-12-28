@@ -179,6 +179,42 @@ func TestExternalScanStatsQualityTracksUnknownCostInputs(t *testing.T) {
 	require.Equal(t, []string{"bytes", "ndv", "row_width"}, quality.unknownReasons())
 }
 
+func TestExternalScanStatsQualityUsesPinnedPlannerBytes(t *testing.T) {
+	key := &expression.Column{UniqueID: 12, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	scan := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	scan.SetSchema(expression.NewSchema(key))
+	scan.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100, ColNDVs: map[int64]float64{key.UniqueID: 80}})
+	scan.ExternalPlannerStats = &external.ExternalPlannerStats{
+		Rows: 100, RowsKnown: true, Bytes: 4096, BytesKnown: true,
+		SnapshotID: "101", SchemaFingerprint: "schema-v1",
+	}
+	quality := externalScanStatsQuality(scan, []*expression.Column{key})
+	require.True(t, quality.rowsKnown)
+	require.True(t, quality.bytesKnown)
+	require.True(t, quality.ndvKnown)
+	require.True(t, quality.rowWidthKnown)
+	require.Empty(t, quality.unknownReasons())
+}
+
+func TestMixedJoinExplainInfoOmitsUnknownCostForKnownExternalStats(t *testing.T) {
+	key := &expression.Column{UniqueID: 13, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	native := &PhysicalTableScan{Table: &model.TableInfo{}}
+	externalScan := &PhysicalTableScan{Table: &model.TableInfo{IsExternal: true}}
+	native.SetSchema(expression.NewSchema(key.Clone().(*expression.Column)))
+	externalScan.SetSchema(expression.NewSchema(key))
+	for _, scan := range []*PhysicalTableScan{native, externalScan} {
+		scan.SetStats(&property.StatsInfo{StatsVersion: 1, RowCount: 100, ColNDVs: map[int64]float64{key.UniqueID: 80}})
+	}
+	externalScan.ExternalPlannerStats = &external.ExternalPlannerStats{
+		Rows: 100, RowsKnown: true, Bytes: 4096, BytesKnown: true,
+		SnapshotID: "101", SchemaFingerprint: "schema-v1",
+	}
+	join := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
+	join.SetChildren(native, externalScan)
+	info := mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0)
+	require.NotContains(t, info, "external-cost:unknown:")
+}
+
 func TestObservedExternalScanCostUsesRecordedPhases(t *testing.T) {
 	scan := &PhysicalTableScan{Table: &model.TableInfo{ID: 3001, IsExternal: true}}
 	external.SetScanDiagnostic(3001, external.ScanDiagnostic{

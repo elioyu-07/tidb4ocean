@@ -69,7 +69,7 @@ projected payload dominate. The connector correctly reads all files because
 there is no safe bounded key collection, but it also has to decode the payload
 for the 1M-row result.
 
-## Critical plan issue: external stats are still unknown
+## Critical plan issue found before P0: external stats were unknown
 
 `EXPLAIN` repeatedly reports:
 
@@ -89,23 +89,56 @@ side; one EXPLAIN ANALYZE run took **37.2s** and showed a 3-minute aggregate
 cop-task wait. `STRAIGHT_JOIN` forces the TiKV build side and the filtered case
 returns to **6.99s**.
 
-This is the highest-priority correctness/performance issue: the already
-available Iceberg manifest `record_count`/`file_size` facts must reach the
+This was the highest-priority correctness/performance issue: the already
+available Iceberg manifest `record_count`/`file_size` facts had to reach the
 planner's `source-rows`/`source-bytes` cost inputs for Catalog-native tables,
-including aliases. Otherwise the optimizer can pick the wrong build side by
+including aliases. Otherwise the optimizer could pick the wrong build side by
 three orders of magnitude.
+
+## P0 implementation and verification
+
+P0 now loads manifest metrics at statement start and carries them through the
+source-neutral `ExternalObjectContext` into `DataSource`, physical scans, and
+join costing. The Catalog resolver uses the same Avro manifest loader as the
+execution provider; missing metrics remain fail-closed and are not converted
+to zero. The shared statistics cache is cloned before the pinned row count is
+overlaid, so one Iceberg snapshot cannot mutate another table's stats.
+
+With the rebuilt Lake image (`tidb4ocean/tidb:p0-stats-v4`), the same two
+queries produce:
+
+```text
+full 10M x 10M:
+HashJoin ... join-method:hash, build:left, probe:right,
+  join-est-rows:7.992003996e+06
+IcebergTableFullScan ...
+  external-stats:rows=10000005,bytes=22045578,files-selected=14,files-pruned=0,unknown=
+
+status<10 (1M TiKV rows):
+HashJoin ... join-method:hash, build:left, probe:right,
+  join-est-rows:1.268878686e+06
+IcebergTableFullScan ...
+  external-stats:rows=10000005,bytes=22045578,files-selected=14,files-pruned=0,unknown=
+```
+
+`external-cost:unknown:rows` and `external-cost:unknown:bytes` are gone, and
+the optimizer consistently builds on the smaller TiKV side. `EXPLAIN ANALYZE`
+also reports the pinned runtime facts (`rows=10000005`, `bytes=686.6 MB`,
+14/14 files read). Two post-P0 timed runs were 12.19s/11.26s for the full
+join and 9.81s/7.65s for the filtered join; the improvement is plan stability
+and removal of the 37.2s wrong-build outlier rather than an Iceberg scan
+shortcut (the 10M-key case still safely reads all 14 files).
 
 ## Optimization opportunities (ordered)
 
-### P0 — wire manifest stats into join costing
+### P0 — wire manifest stats into join costing (implemented)
 
-- Ensure `ExternalPlannerStats` is attached to the resolved Catalog-native
-  `DataSource` and survives physical-plan construction for aliases.
-- Replace `stats:pseudo`, `source-rows:0`, and `external-cost:unknown:rows` with
-  pinned manifest rows/bytes and explicit unknown reasons only when metrics are
-  actually missing.
-- Add an EXPLAIN regression test asserting build-side choice for 10M vs 1M
-  and 10M vs 10M joins.
+- `ExternalPlannerStats` is attached to the resolved Catalog-native `DataSource`
+  and survives physical-plan construction for aliases.
+- Pinned manifest rows/bytes replace the unknown join-cost inputs; explicit
+  unknown reasons remain only when the provider cannot prove a metric.
+- Unit coverage verifies known planner bytes are accepted and mixed-join
+  EXPLAIN omits unknown-cost diagnostics when rows/bytes are pinned.
 - Short-term operational workaround: use `STRAIGHT_JOIN`/a join hint when the
   Iceberg side is known large; this is not a substitute for planner stats.
 

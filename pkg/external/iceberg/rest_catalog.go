@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/pingcap/tidb/pkg/external"
 	"github.com/pingcap/tidb/pkg/meta/model"
 )
 
@@ -80,6 +81,12 @@ type RESTCatalog struct {
 	BaseURL    string
 	Prefix     string
 	HTTPClient *http.Client
+	// Manifests is optional for metadata-only Catalog operations. The server
+	// runtime wires the same Avro loader used by the execution Provider here so
+	// statement-start planner stats can aggregate the pinned snapshot's
+	// manifest record/file metrics without importing Iceberg into generic
+	// planner code.
+	Manifests ManifestLoader
 }
 
 func (c *RESTCatalog) LoadTable(ctx context.Context, namespace, table string) (TableMetadata, error) {
@@ -212,6 +219,22 @@ type CatalogProvider interface {
 }
 
 var _ CatalogProvider = (*RESTCatalog)(nil)
+
+// PlannerStats exposes source-neutral row/byte facts for Catalog-native
+// planning. RESTCatalog is the Catalog resolver provider, while Provider is
+// the execution implementation; delegate to the latter with the exact pinned
+// context so both paths use the same manifest decoding and fail-closed rules.
+func (c *RESTCatalog) PlannerStats(ctx context.Context, objectContext external.ExternalObjectContext) (external.ExternalPlannerStats, error) {
+	if c == nil || c.Manifests == nil {
+		return external.ExternalPlannerStats{}, nil
+	}
+	provider := &Provider{
+		Namespace: strings.Join(objectContext.Identity.Namespace, "."),
+		Table:     objectContext.Identity.Table,
+		Manifests: c.Manifests,
+	}
+	return provider.PlannerStats(ctx, objectContext)
+}
 
 // SchemaFromMetadata materializes columns from an already pinned metadata
 // record. Keeping this on RESTCatalog lets the Catalog-native resolver use the

@@ -140,6 +140,28 @@ func (a *CatalogStatementResolverAdapter) resolveCatalogTable(ctx context.Contex
 	if err != nil {
 		return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
 	}
+	// Planner stats are statement-start facts, just like the pinned snapshot
+	// and schema. Populate them before materialization so the generic planner
+	// can cost Catalog-native joins from manifest record/file metrics instead of
+	// falling back to pseudo rows. Providers that cannot expose stats retain the
+	// legacy unknown-cost behavior; they must not be guessed here.
+	if statsProvider, ok := provider.(external.PlannerStatsProvider); ok {
+		pinned, err := external.NewExternalObjectContextFromResolvedTable(resolved, input)
+		if err != nil {
+			return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
+		}
+		stats, err := statsProvider.PlannerStats(ctx, pinned)
+		if err != nil {
+			return external.ResolvedExternalTable{}, external.ExternalObjectContextInput{}, nil, TableMetadata{}, err
+		}
+		// A provider may deliberately decline to expose planning metrics (for
+		// example a metadata-only Catalog adapter without a manifest loader).
+		// Preserve the legacy conservative path instead of attaching an empty,
+		// invalid envelope that would make context construction fail.
+		if stats.RowsKnown || stats.BytesKnown {
+			input.PlannerStats = &stats
+		}
+	}
 	return resolved, input, provider, metadata, nil
 }
 

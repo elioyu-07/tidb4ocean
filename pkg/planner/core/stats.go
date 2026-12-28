@@ -512,6 +512,22 @@ func initStats(ds *logicalop.DataSource, colGroups [][]*expression.Column) {
 	if ds.StatisticTable == nil {
 		ds.StatisticTable = getStatsTable(ds.SCtx(), ds.TableInfo, ds.PhysicalTableID)
 	}
+	// Catalog-native Iceberg tables carry exact manifest record counts in the
+	// source-neutral planner envelope. The regular statistics table is a
+	// placeholder for external tables (often row_count=0/10k and Pseudo=true),
+	// which can make join costing choose the Iceberg side as the build side even
+	// when it contains millions of rows. Clone the table statistics locally and
+	// replace only the authoritative row count; never mutate the shared stats
+	// cache. Bounds/file sizes remain connector facts and are rendered through
+	// ExternalPlannerStats.
+	if ds.ExternalPlannerStats != nil && ds.ExternalPlannerStats.RowsKnown &&
+		!math.IsNaN(ds.ExternalPlannerStats.Rows) && !math.IsInf(ds.ExternalPlannerStats.Rows, 0) &&
+		ds.ExternalPlannerStats.Rows >= 0 {
+		statsTable := *ds.StatisticTable
+		statsTable.HistColl = ds.StatisticTable.HistColl
+		statsTable.HistColl.RealtimeCount = int64(math.Round(ds.ExternalPlannerStats.Rows))
+		ds.StatisticTable = &statsTable
+	}
 	tableStats := &property.StatsInfo{
 		RowCount:     float64(ds.StatisticTable.RealtimeCount),
 		ColNDVs:      make(map[int64]float64, ds.Schema().Len()),
@@ -520,6 +536,13 @@ func initStats(ds *logicalop.DataSource, colGroups [][]*expression.Column) {
 	}
 	if ds.StatisticTable.Pseudo {
 		tableStats.StatsVersion = statistics.PseudoVersion
+	}
+	if ds.ExternalPlannerStats != nil && ds.ExternalPlannerStats.RowsKnown {
+		// This is a statement-pinned metadata fact, not pseudo table statistics.
+		// Use a non-pseudo version so mixed-join costing accepts the known row
+		// count while preserving the histogram fallback for columns without
+		// Iceberg NDV metrics.
+		tableStats.StatsVersion = statistics.Version1
 	}
 
 	statsRecord := ds.SCtx().GetSessionVars().StmtCtx.GetUsedStatsInfo(true)

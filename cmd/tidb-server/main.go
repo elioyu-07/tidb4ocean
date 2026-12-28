@@ -431,7 +431,10 @@ func setupExternalConnector() {
 				!strings.EqualFold(strings.TrimSpace(descriptor.Provider), "iceberg-rest") {
 				return nil, fmt.Errorf("%w: %s", external.ErrProviderNotRegistered, descriptor.Provider)
 			}
-			catalog := &iceberg.RESTCatalog{BaseURL: catalogURL}
+			catalog := &iceberg.RESTCatalog{
+				BaseURL:   catalogURL,
+				Manifests: iceberg.AvroManifestLoader{Store: store},
+			}
 			if err := catalog.LoadConfig(ctx); err != nil {
 				return nil, err
 			}

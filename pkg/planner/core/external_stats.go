@@ -67,7 +67,13 @@ func externalScanStatsQuality(scan *PhysicalTableScan, joinKeys []*expression.Co
 	if stats != nil && scan.Schema() != nil && len(scan.Schema().Columns) > 0 {
 		quality.rowWidthKnown = getAvgRowSize(stats, scan.Schema().Columns) > 0
 	}
-	if scan.Table.ID != 0 {
+	// Manifest/file-size facts are available at statement start for
+	// Catalog-native Iceberg scans. Prefer that pinned planner envelope so a
+	// plan does not remain byte-unknown until after its first execution;
+	// retain the runtime diagnostic fallback for legacy providers.
+	if scan.ExternalPlannerStats != nil && scan.ExternalPlannerStats.BytesKnown {
+		quality.bytesKnown = true
+	} else if scan.Table.ID != 0 {
 		if diagnostic, ok := external.LastScanDiagnostic(scan.Table.ID); ok {
 			quality.bytesKnown = diagnostic.Bytes >= 0
 		}

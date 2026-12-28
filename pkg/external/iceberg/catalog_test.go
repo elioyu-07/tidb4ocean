@@ -89,6 +89,28 @@ func TestProviderPlannerStatsPreserveUnknownMetrics(t *testing.T) {
 	require.Contains(t, stats.UnknownReasons, "missing_record_count")
 }
 
+func TestRESTCatalogPlannerStatsUsesPinnedManifestLoader(t *testing.T) {
+	identity, err := external.NewCatalogIdentity("catalog-1", []string{"analytics"}, "orders")
+	require.NoError(t, err)
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 1, SchemaFingerprint: "schema",
+		MetadataLocation: "metadata", SnapshotID: 7, ManifestList: "manifest", Provider: "iceberg-rest",
+	})
+	require.NoError(t, err)
+	catalog := &RESTCatalog{Manifests: manifestTaskLoader{tasks: []ScanTask{
+		{SnapshotID: "7", DataFiles: []string{"f1"}, Metrics: IcebergDataFileMetrics{
+			RecordCount: 12, RecordCountKnown: true, FileSizeBytes: 345, FileSizeKnown: true,
+		}},
+	}}}
+	stats, err := catalog.PlannerStats(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.True(t, stats.RowsKnown)
+	require.Equal(t, float64(12), stats.Rows)
+	require.True(t, stats.BytesKnown)
+	require.Equal(t, int64(345), stats.Bytes)
+	require.Equal(t, int64(1), stats.FilesSelected)
+}
+
 type manifestTaskLoader struct{ tasks []ScanTask }
 
 func (l manifestTaskLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
