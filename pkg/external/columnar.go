@@ -164,6 +164,156 @@ func (v ColumnVector) datumAt(row int) (types.Datum, error) {
 	}
 }
 
+// ValueAt exposes one typed value for filter/aggregate adapters. It does not
+// materialize the remaining columns or rows.
+func (v ColumnVector) ValueAt(row int) (types.Datum, error) { return v.datumAt(row) }
+
+func validateSelectionPositions(rowCount int, positions []int) error {
+	previous := -1
+	for _, position := range positions {
+		if position < 0 || position >= rowCount || position <= previous {
+			return fmt.Errorf("%w: invalid selection position %d", ErrInvalidColumnarBatch, position)
+		}
+		previous = position
+	}
+	return nil
+}
+
+// SetSelection records an ordered selection without decoding any additional
+// column. The selection is batch-local and can be replaced by a later filter.
+func (b *ColumnarBatch) SetSelection(positions []int) error {
+	if b == nil {
+		return fmt.Errorf("%w: nil batch", ErrInvalidColumnarBatch)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.released {
+		return ErrColumnarReleased
+	}
+	if err := validateSelectionPositions(b.RowCount, positions); err != nil {
+		return err
+	}
+	b.Selection = append([]int(nil), positions...)
+	return nil
+}
+
+func selectColumnVector(vector ColumnVector, positions []int) ColumnVector {
+	clone := vector
+	clone.Length = len(positions)
+	clone.Validity = make([]bool, len(positions))
+	if len(vector.Validity) == 0 {
+		clone.Validity = nil
+	}
+	switch values := vector.Values.(type) {
+	case []bool:
+		out := make([]bool, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case []int64:
+		out := make([]int64, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case []uint64:
+		out := make([]uint64, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case []float32:
+		out := make([]float32, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case []float64:
+		out := make([]float64, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case []string:
+		out := make([]string, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	case [][]byte:
+		out := make([][]byte, len(positions))
+		for i, position := range positions {
+			out[i] = append([]byte(nil), values[position]...)
+		}
+		clone.Values = out
+	case []types.Datum:
+		out := make([]types.Datum, len(positions))
+		for i, position := range positions {
+			out[i] = values[position]
+		}
+		clone.Values = out
+	default:
+		clone.Values = nil
+	}
+	if len(vector.Validity) > 0 {
+		for i, position := range positions {
+			clone.Validity[i] = vector.Validity[position]
+		}
+	}
+	clone.Bytes = 0
+	if clone.Values != nil {
+		clone.Bytes = vector.Bytes * int64(len(positions)) / int64(maxInt(vector.Length, 1))
+	}
+	return clone
+}
+
+func maxInt(left, right int) int {
+	if left > right {
+		return left
+	}
+	return right
+}
+
+// SelectRows creates a bounded typed batch for selected row positions. It is
+// the late-materialization seam: rejected rows are never converted to Datum.
+func (b *ColumnarBatch) SelectRows(positions []int) (*ColumnarBatch, error) {
+	if b == nil {
+		return nil, fmt.Errorf("%w: nil batch", ErrInvalidColumnarBatch)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.released {
+		return nil, ErrColumnarReleased
+	}
+	if err := b.validateLocked(); err != nil {
+		return nil, err
+	}
+	if err := validateSelectionPositions(b.RowCount, positions); err != nil {
+		return nil, err
+	}
+	selected := &ColumnarBatch{RowCount: len(positions), Projection: append([]int(nil), b.Projection...), SnapshotID: b.SnapshotID, SchemaFingerprint: b.SchemaFingerprint}
+	if len(b.TypedColumns) > 0 {
+		selected.TypedColumns = make([]ColumnVector, len(b.TypedColumns))
+		for i, vector := range b.TypedColumns {
+			selected.TypedColumns[i] = selectColumnVector(vector, positions)
+			selected.Bytes += selected.TypedColumns[i].Bytes
+		}
+	} else {
+		selected.Columns = make([][]types.Datum, len(b.Columns))
+		for column, values := range b.Columns {
+			selected.Columns[column] = make([]types.Datum, len(positions))
+			for i, position := range positions {
+				selected.Columns[column][i] = values[position]
+			}
+			for _, value := range selected.Columns[column] {
+				selected.Bytes += value.EstimatedMemUsage()
+			}
+		}
+	}
+	return selected, nil
+}
+
 // ColumnarBatch is the source-neutral bounded batch. Columns remains the
 // compatibility Datum view; TypedColumns is the preferred path and is lazily
 // converted only when a row consumer explicitly asks for materialization.
