@@ -52,17 +52,37 @@ func (d ArrowDecoder) DecodePageRanges(ctx context.Context, key string, footer F
 		return ordered[i].RowStart < ordered[j].RowStart
 	})
 	var batches []external.ExternalBatch
+	lastRows := make(map[int]int64)
 	for _, pageRange := range ordered {
 		if pageRange.RowGroup < 0 || pageRange.RowGroup >= reader.NumRowGroups() {
-			return nil, fmt.Errorf("row group index %d out of range", pageRange.RowGroup)
+			return nil, fmt.Errorf("%w: row group index %d out of range", ErrPageRangeUnsupported, pageRange.RowGroup)
+		}
+		if err := validatePageReadRange(pageRange, size); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrPageRangeUnsupported, err)
+		}
+		rowGroup := reader.RowGroup(pageRange.RowGroup)
+		if pageRange.ColumnOrdinal < 0 || pageRange.ColumnOrdinal >= rowGroup.NumColumns() {
+			return nil, fmt.Errorf("%w: column index %d out of range", ErrPageRangeUnsupported, pageRange.ColumnOrdinal)
+		}
+		if pageRange.RowEnd > rowGroup.NumRows() {
+			return nil, fmt.Errorf("%w: row range %d..%d exceeds row group size %d", ErrPageRangeUnsupported, pageRange.RowStart, pageRange.RowEnd, rowGroup.NumRows())
+		}
+		// Selection is page-granular, but callers may coalesce or retry ranges.
+		// Never emit the same row twice if overlapping ranges are supplied.
+		if previousEnd, ok := lastRows[pageRange.RowGroup]; ok && pageRange.RowStart < previousEnd {
+			pageRange.RowStart = previousEnd
+			if pageRange.RowEnd <= pageRange.RowStart {
+				continue
+			}
 		}
 		if pageRange.RowEnd <= pageRange.RowStart {
 			continue
 		}
-		rows, err := decodeFlatRowRange(reader.RowGroup(pageRange.RowGroup), projection, pageRange.RowStart, pageRange.RowEnd)
+		rows, err := decodeFlatRowRange(rowGroup, projection, pageRange.RowStart, pageRange.RowEnd)
 		if err != nil {
 			return nil, err
 		}
+		lastRows[pageRange.RowGroup] = pageRange.RowEnd
 		if len(rows) > 0 {
 			batches = append(batches, external.ExternalBatch{Rows: rows, Bytes: int64(len(rows))})
 		}

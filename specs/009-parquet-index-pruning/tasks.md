@@ -43,7 +43,7 @@ that all stories consume.
 
 ### Tests for User Story 1 (write first, observe red)
 
-- [ ] T008 [P] [US1] Add real-fixture tests in `pkg/external/parquet/index_reader_test.go` that decode dictionary pages for supported physical/logical types and reject unsupported encodings without pruning.
+- [X] T008 [P] [US1] Add real-fixture tests in `pkg/external/parquet/index_reader_test.go` that decode dictionary pages for supported physical/logical types and reject unsupported encodings without pruning.
 - [ ] T009 [P] [US1] Add Bloom reader tests in `pkg/external/parquet/index_reader_test.go` for valid XXH64 filters, false positives, missing filters, malformed headers, and short reads; assert positive/unknown results retain candidates.
 - [X] T010 [P] [US1] Add pruning integration tests in `pkg/external/parquet/reader_test.go` for equality and `IN` dictionary/Bloom misses, hits, NULL behavior, residual predicates, and result equivalence.
 

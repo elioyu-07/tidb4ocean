@@ -106,18 +106,23 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 	defer columnReader.Close()
 
 	// Dictionary pages are optional. A dictionary miss is only used as a
-	// negative proof by evaluateMetadataPredicate.
+	// negative proof by evaluateMetadataPredicate.  A dictionary page is not a
+	// complete value domain when a writer fell back to plain-encoded data pages,
+	// so require encoding statistics proving every data page is dictionary
+	// encoded before exposing the values to the pruning layer.
 	pageReader, err := rg.GetColumnPageReader(column)
 	if err != nil {
 		return IndexMetadataSet{}, err
 	}
 	defer pageReader.Close()
-	if dictionaryPage, dictErr := safeDictionaryPage(pageReader); dictErr == nil && dictionaryPage != nil {
-		values, decodeErr := decodeDictionaryValues(dictionaryPage.Data(), int(dictionaryPage.NumValues()), physicalType)
-		if decodeErr == nil {
-			result.Dictionary = values
+	if dictionaryEncodingSafe(metadataValue, rowGroup, column) {
+		if dictionaryPage, dictErr := safeDictionaryPage(pageReader); dictErr == nil && dictionaryPage != nil {
+			values, decodeErr := decodeDictionaryValuesWithTypeLength(dictionaryPage.Data(), int(dictionaryPage.NumValues()), physicalType, columnReader.Descriptor().TypeLength())
+			if decodeErr == nil {
+				result.Dictionary = values
+			}
+			dictionaryPage.Release()
 		}
-		dictionaryPage.Release()
 	}
 
 	// Bloom filters are stored at column-chunk granularity. Arrow validates the
@@ -147,12 +152,19 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		if offsetErr != nil {
 			return IndexMetadataSet{}, offsetErr
 		}
-		result.OffsetPages = normalizeOffsetIndex(offsetIndex)
-		result.ColumnPages = normalizeColumnIndex(columnIndex, physicalType)
+		var normalizeErr error
+		result.OffsetPages, normalizeErr = normalizeOffsetIndex(offsetIndex)
+		if normalizeErr != nil {
+			return IndexMetadataSet{}, normalizeErr
+		}
+		result.ColumnPages, normalizeErr = normalizeColumnIndex(columnIndex, physicalType)
+		if normalizeErr != nil {
+			return IndexMetadataSet{}, normalizeErr
+		}
+		if len(result.ColumnPages) > 0 && len(result.OffsetPages) > 0 && len(result.ColumnPages) != len(result.OffsetPages) {
+			return IndexMetadataSet{}, fmt.Errorf("Parquet page index length mismatch: column=%d offset=%d", len(result.ColumnPages), len(result.OffsetPages))
+		}
 		for i := range result.ColumnPages {
-			if i >= len(result.OffsetPages) {
-				break
-			}
 			result.ColumnPages[i].PageOrdinal = i
 			result.ColumnPages[i].FirstRow = result.OffsetPages[i].FirstRow
 			result.ColumnPages[i].CompressedOffset = result.OffsetPages[i].CompressedOffset
@@ -160,6 +172,31 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		}
 	}
 	return result, nil
+}
+
+func dictionaryEncodingSafe(fileMetadata *metadata.FileMetaData, rowGroup, column int) bool {
+	if fileMetadata == nil || rowGroup < 0 || rowGroup >= fileMetadata.NumRowGroups() {
+		return false
+	}
+	chunk, err := fileMetadata.RowGroup(rowGroup).ColumnChunk(column)
+	if err != nil || !chunk.HasDictionaryPage() {
+		return false
+	}
+	stats := chunk.EncodingStats()
+	if len(stats) == 0 {
+		return false
+	}
+	seenData := false
+	for _, stat := range stats {
+		if stat.PageType.String() != "DATA_PAGE" && stat.PageType.String() != "DATA_PAGE_V2" {
+			continue
+		}
+		seenData = true
+		if stat.Encoding != parquetformat.Encodings.PlainDict && stat.Encoding != parquetformat.Encodings.RLEDict {
+			return false
+		}
+	}
+	return seenData
 }
 
 func safeDictionaryPage(reader file.PageReader) (page *file.DictionaryPage, err error) {
@@ -241,12 +278,15 @@ func encodeBloomValue(value any, physicalType parquetformat.Type) ([]byte, bool)
 	}
 }
 
-func normalizeColumnIndex(index metadata.ColumnIndex, physicalType parquetformat.Type) []PageMetadata {
+func normalizeColumnIndex(index metadata.ColumnIndex, physicalType parquetformat.Type) ([]PageMetadata, error) {
 	if index == nil {
-		return nil
+		return nil, nil
 	}
 	nullPages := index.GetNullPages()
 	mins, maxs := index.GetMinValues(), index.GetMaxValues()
+	if len(mins) != len(nullPages) || len(maxs) != len(nullPages) {
+		return nil, fmt.Errorf("Parquet ColumnIndex arrays have inconsistent lengths: null=%d min=%d max=%d", len(nullPages), len(mins), len(maxs))
+	}
 	result := make([]PageMetadata, 0, len(nullPages))
 	for i := range nullPages {
 		page := PageMetadata{PageOrdinal: i, NullOnly: i < len(nullPages) && nullPages[i]}
@@ -258,27 +298,45 @@ func normalizeColumnIndex(index metadata.ColumnIndex, physicalType parquetformat
 			}
 		}
 		result = append(result, page)
+		if page.HasMinMax && compareMetadataValues(page.Min, page.Max) > 0 {
+			return nil, fmt.Errorf("Parquet ColumnIndex page %d has reversed bounds", i)
+		}
 	}
-	return result
+	return result, nil
 }
 
-func normalizeOffsetIndex(index metadata.OffsetIndex) []PageMetadata {
+func normalizeOffsetIndex(index metadata.OffsetIndex) ([]PageMetadata, error) {
 	if index == nil {
-		return nil
+		return nil, nil
 	}
 	locations := index.GetPageLocations()
 	result := make([]PageMetadata, 0, len(locations))
+	var previousFirstRow int64
+	var previousOffset int64
 	for i, location := range locations {
 		if location == nil {
-			result = append(result, PageMetadata{PageOrdinal: i})
-			continue
+			return nil, fmt.Errorf("Parquet OffsetIndex page %d is missing", i)
 		}
-		result = append(result, PageMetadata{PageOrdinal: i, FirstRow: location.GetFirstRowIndex(), CompressedOffset: location.GetOffset(), CompressedSize: int64(location.GetCompressedPageSize())})
+		firstRow := location.GetFirstRowIndex()
+		offset := location.GetOffset()
+		size := int64(location.GetCompressedPageSize())
+		if firstRow < 0 || offset < 0 || size <= 0 || offset > math.MaxInt64-size {
+			return nil, fmt.Errorf("Parquet OffsetIndex page %d has invalid location row=%d offset=%d size=%d", i, firstRow, offset, size)
+		}
+		if i > 0 && (firstRow < previousFirstRow || offset < previousOffset) {
+			return nil, fmt.Errorf("Parquet OffsetIndex page %d is non-monotonic", i)
+		}
+		previousFirstRow, previousOffset = firstRow, offset
+		result = append(result, PageMetadata{PageOrdinal: i, FirstRow: firstRow, CompressedOffset: offset, CompressedSize: size})
 	}
-	return result
+	return result, nil
 }
 
 func decodeDictionaryValues(data []byte, count int, physicalType parquetformat.Type) ([]any, error) {
+	return decodeDictionaryValuesWithTypeLength(data, count, physicalType, -1)
+}
+
+func decodeDictionaryValuesWithTypeLength(data []byte, count int, physicalType parquetformat.Type, typeLength int) ([]any, error) {
 	if count < 0 {
 		return nil, fmt.Errorf("negative dictionary value count %d", count)
 	}
@@ -331,6 +389,15 @@ func decodeDictionaryValues(data []byte, count int, physicalType parquetformat.T
 			}
 			length := int(int32(binary.LittleEndian.Uint32(lengthBytes)))
 			chunk, err := read(length)
+			if err != nil {
+				return nil, err
+			}
+			values = append(values, append([]byte(nil), chunk...))
+		case parquetformat.Types.FixedLenByteArray:
+			if typeLength <= 0 {
+				return nil, fmt.Errorf("fixed-length dictionary type has invalid width %d", typeLength)
+			}
+			chunk, err := read(typeLength)
 			if err != nil {
 				return nil, err
 			}

@@ -80,6 +80,16 @@ func TestArrowDecoderReadOptionsUseBoundedPageManager(t *testing.T) {
 	require.Greater(t, stats.RemoteBytes, int64(0))
 }
 
+func TestArrowDecoderRejectsInvalidPageRangeBeforeDecode(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := fixtureStore{data: data}
+	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
+	require.NoError(t, err)
+	_, err = (ArrowDecoder{Store: store, BatchSize: 64}).DecodePageRanges(context.Background(), "test.parquet", foot, nil, []PageReadRange{{Offset: -1, Length: 4, RowStart: 0, RowEnd: 1, RowGroup: 0, ColumnOrdinal: 0}})
+	require.ErrorIs(t, err, ErrPageRangeUnsupported)
+}
+
 func TestArrowDatumRejectsUnsupportedType(t *testing.T) {
 	builder := array.NewTimestampBuilder(memory.DefaultAllocator, &arrow.TimestampType{Unit: arrow.Nanosecond})
 	builder.Append(1)

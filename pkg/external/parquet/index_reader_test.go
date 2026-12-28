@@ -29,6 +29,48 @@ func TestDecodeDictionaryValues(t *testing.T) {
 func TestDecodeDictionaryValuesRejectsTruncatedPage(t *testing.T) {
 	_, err := decodeDictionaryValues([]byte{1, 0}, 1, parquetformat.Types.Int32)
 	require.Error(t, err)
+	values, err := decodeDictionaryValuesWithTypeLength([]byte("abcdef"), 2, parquetformat.Types.FixedLenByteArray, 3)
+	require.NoError(t, err)
+	require.Equal(t, []any{[]byte("abc"), []byte("def")}, values)
+	_, err = decodeDictionaryValues([]byte{1}, 1, parquetformat.Types.Int96)
+	require.Error(t, err)
+}
+
+type fakeColumnIndex struct {
+	nulls []bool
+	mins  [][]byte
+	maxs  [][]byte
+}
+
+func (f fakeColumnIndex) GetNullPages() []bool                   { return f.nulls }
+func (fakeColumnIndex) IsSetNullCounts() bool                    { return false }
+func (fakeColumnIndex) GetNullCounts() []int64                   { return nil }
+func (fakeColumnIndex) GetBoundaryOrder() metadata.BoundaryOrder { return metadata.Ascending }
+func (f fakeColumnIndex) GetMinValues() [][]byte                 { return f.mins }
+func (f fakeColumnIndex) GetMaxValues() [][]byte                 { return f.maxs }
+func (fakeColumnIndex) GetRepetitionLevelHistograms() []int64    { return nil }
+func (fakeColumnIndex) GetDefinitionLevelHistograms() []int64    { return nil }
+
+type fakeOffsetIndex struct {
+	locations []*metadata.PageLocation
+}
+
+func (f fakeOffsetIndex) GetPageLocations() []*metadata.PageLocation { return f.locations }
+func (fakeOffsetIndex) GetUnencodedByteArrayDataBytes() []int64      { return nil }
+
+func TestNormalizePageIndexesRejectsMalformedMetadata(t *testing.T) {
+	_, err := normalizeColumnIndex(fakeColumnIndex{nulls: []bool{false}, mins: [][]byte{{1}}}, parquetformat.Types.Boolean)
+	require.Error(t, err)
+	min := []byte{1, 0, 0, 0}
+	max := []byte{0, 0, 0, 0}
+	_, err = normalizeColumnIndex(fakeColumnIndex{nulls: []bool{false}, mins: [][]byte{min}, maxs: [][]byte{max}}, parquetformat.Types.Int32)
+	require.Error(t, err)
+	_, err = normalizeOffsetIndex(fakeOffsetIndex{locations: []*metadata.PageLocation{nil}})
+	require.Error(t, err)
+	_, err = normalizeOffsetIndex(fakeOffsetIndex{locations: []*metadata.PageLocation{{Offset: 4, CompressedPageSize: 0, FirstRowIndex: 0}}})
+	require.Error(t, err)
+	_, err = normalizeOffsetIndex(fakeOffsetIndex{locations: []*metadata.PageLocation{{Offset: 4, CompressedPageSize: 1, FirstRowIndex: 1}, {Offset: 3, CompressedPageSize: 1, FirstRowIndex: 0}}})
+	require.Error(t, err)
 }
 
 type indexTestBloomHasher struct{}
@@ -81,8 +123,11 @@ func TestLoadIndexMetadataReadsRealDictionaryBloomAndPageIndexFixture(t *testing
 	require.True(t, indexes.Validated)
 	require.Len(t, indexes.Dictionary, 100)
 	require.NotNil(t, indexes.Bloom)
+	require.True(t, indexes.Bloom.MayContain(int64(42)))
+	require.False(t, indexes.Bloom.MayContain(int64(1000000)))
 	require.NotEmpty(t, indexes.ColumnPages)
 	require.NotEmpty(t, indexes.OffsetPages)
+	require.Len(t, indexes.ColumnPages, len(indexes.OffsetPages))
 	require.True(t, indexes.ColumnPages[0].HasMinMax)
 	require.Equal(t, int64(0), indexes.ColumnPages[0].FirstRow)
 }
