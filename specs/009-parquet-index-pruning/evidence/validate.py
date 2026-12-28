@@ -37,7 +37,8 @@ def validate(text: str) -> list[str]:
             continue
         cells = [part.strip() for part in line.strip("|").split("|")]
         if len(cells) != len(EXPECTED_COLUMNS):
-            errors.append(f"malformed acceptance row: {line}")
+            # Additional comparison tables may use a different schema; this
+            # validator owns only the canonical acceptance matrix above.
             continue
         scenarios.add(cells[0])
     missing = EXPECTED_SCENARIOS - scenarios

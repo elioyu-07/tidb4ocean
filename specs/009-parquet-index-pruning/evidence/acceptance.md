@@ -52,3 +52,32 @@ row-group-only reference on the same pinned snapshot.
   compose deployment has REST Catalog and TiDB containers but no available
   MinIO/S3 fixture service for this feature's object-store journey. No release
   latency or end-to-end result claim is made from this run.
+
+## Same-snapshot three-way comparison (2026-12-28)
+
+After rebuilding the Lake binary from this feature `HEAD`, the existing full
+stack was restarted against the pinned `analytics.cancel_orders` snapshot
+(`2937385032606762685`, 10,000,005 rows). TiDB reference used the prior
+`tidb4ocean/tidb:adaptive-filter-v1` image; indexed used the rebuilt
+`tidb4ocean/tidb:index-current` image. Both used one warm-up plus three timed
+runs. Spark 3.5.3 used the same REST Catalog/MinIO snapshot with five timed
+runs. These are local same-host measurements, not an SLA claim.
+
+| Scenario | TiDB reference P50/P95 ms | TiDB indexed P50/P95 ms | Spark P50/P95 ms | Result hash equal | Indexed vs reference |
+|---|---:|---:|---:|---|---:|
+| equality hit `id=2000004` | 116.0 / 122.0 | 328.6 / 349.1 | 193.9 / 235.8 | yes | 2.83x slower |
+| equality miss `id=-1` | 112.3 / 119.2 | 217.4 / 228.8 | 130.1 / 150.8 | yes | 1.94x slower |
+| broad range `id>=50000` | 640.0 / 679.9 | 795.0 / 865.7 | 431.7 / 456.1 | yes | 1.24x slower |
+| selective range `id>=1500000` | 553.3 / 565.4 | 802.5 / 978.3 | 346.0 / 396.8 | yes | 1.45x slower |
+| full `SUM(id)` | 801.4 / 833.0 | 659.9 / 773.2 | 342.2 / 489.9 | yes | 0.82x (faster) |
+| projection `SUM(id), id>=50000` | 732.0 / 830.5 | 970.2 / 1210.6 | 352.0 / 378.6 | yes | 1.33x slower |
+| `LIMIT 100` count | 119.8 / 124.7 | 195.3 / 221.2 | 184.4 / 198.6 | yes | 1.63x slower |
+| residual `(id+0)>=50000` | 838.7 / 962.5 | 910.3 / 1038.0 | 320.0 / 404.2 | yes | 1.09x slower |
+| `GROUP BY id%10` | 963.7 / 1010.3 | 1410.4 / 1428.5 | 508.2 / 524.0 | yes | 1.46x slower |
+
+The indexed run is therefore **not yet a performance win on this existing
+snapshot**: most cases pay index inspection/adapter overhead, while full SUM
+was faster in this sample. Result hashes matched for every case. The current
+SQL metrics view exposed row-group/file counters but not page-level counters in
+this deployment, so page request/byte attribution still needs the final release
+image/schema gate before making a page-pruning claim.
