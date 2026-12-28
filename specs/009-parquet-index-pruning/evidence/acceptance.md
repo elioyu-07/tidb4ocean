@@ -24,3 +24,12 @@ row-group-only reference on the same pinned snapshot.
   feature's external-package tests.
 - Real Catalog/S3 measurements and indexed fixture result hashes remain pending
   until the release image and object-store stack are available.
+
+## Deterministic real-index fixture (2026-12-28)
+
+- Fixture: `pkg/external/parquet/testdata/indexed_dictionary_bloom_page_index.parquet`.
+- `TestLoadIndexMetadataReadsRealDictionaryBloomAndPageIndexFixture`: PASS;
+  dictionary values, Bloom filter, ColumnIndex, and OffsetIndex were decoded.
+- `TestArrowDecoderDecodePageRangesUsesRealFixture`: PASS; selected rows 0..9
+  matched the complete decoder result.
+- `go test -race ./pkg/external/...`: PASS after the fixture integration.
