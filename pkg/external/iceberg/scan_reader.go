@@ -107,7 +107,7 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 		for _, task := range tasks {
 			files = append(files, task.DataFiles...)
 		}
-		options := externalparquet.PushdownOptions{DynamicFilter: p.DynamicFilterDomain}
+		options := externalparquet.PushdownOptions{SnapshotID: strconv.FormatInt(metadata.CurrentSnapshot, 10), DynamicFilter: p.DynamicFilterDomain}
 		result.delegate = externalparquet.NewReaderWithPushdown(p.Store, files, options, p.Decoder, p.Retries)
 	}
 	return result, nil

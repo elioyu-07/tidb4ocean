@@ -35,6 +35,7 @@ type Reader struct {
 	preserveColumnar   bool
 	collectionColumn   int
 	collectionKeys     map[int64]struct{}
+	snapshotID         string
 	delivered          int64
 	fileIdx            int
 	mu                 sync.Mutex
@@ -122,7 +123,7 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 			}
 		}
 	}
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID}
 }
 
 func dynamicFilterDatumInt64(value types.Datum) (int64, bool) {
@@ -261,7 +262,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					continue
 				}
 				var selectedPages, prunedPages, uncertainPages int64
-				pageRanges, selectedPages, prunedPages, uncertainPages = selectPageRangesForReader(groups, rowGroups, r.rowGroupPredicates, "")
+				pageRanges, selectedPages, prunedPages, uncertainPages = selectPageRangesForReader(groups, rowGroups, r.rowGroupPredicates, r.snapshotID)
 				r.metrics.SelectedPages += selectedPages
 				r.metrics.PrunedPages += prunedPages
 				r.metrics.RetainedUncertainPages += uncertainPages

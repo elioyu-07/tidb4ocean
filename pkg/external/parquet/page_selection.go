@@ -35,7 +35,7 @@ func SelectPageRanges(group RowGroupMetadata, predicates []MetadataPredicate, sn
 			continue
 		}
 		for pageOrdinal, page := range pages.Pages {
-			decision := IndexPruningDecision{Source: "page_index", Decision: "selected", UnitKind: "page", UnitOrdinal: pageOrdinal, SnapshotID: snapshotID}
+			decision := IndexPruningDecision{Source: "page_index", Decision: "selected", UnitKind: "page", UnitOrdinal: pageOrdinal, PredicateKind: predicateKind(predicatesForColumn), SnapshotID: snapshotID}
 			mayMatch := true
 			uncertain := false
 			for _, predicate := range predicatesForColumn {
@@ -77,6 +77,24 @@ func SelectPageRanges(group RowGroupMetadata, predicates []MetadataPredicate, sn
 		return ranges[i].Offset < ranges[j].Offset
 	})
 	return coalescePageReadRanges(ranges), decisions, nil
+}
+
+func predicateKind(predicates []MetadataPredicate) string {
+	if len(predicates) == 0 {
+		return "unknown"
+	}
+	switch predicates[0].Operation {
+	case PredicateEqual:
+		return "equality"
+	case PredicateIn:
+		return "in"
+	case PredicateRange:
+		return "range"
+	case PredicateIsNull, PredicateIsNotNull:
+		return "null"
+	default:
+		return "unknown"
+	}
 }
 
 func coalescePageReadRanges(ranges []PageReadRange) []PageReadRange {

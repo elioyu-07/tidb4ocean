@@ -705,7 +705,10 @@ type Decoder interface {
 
 // Reader reads selected objects and presents common ExternalBatch lifecycle.
 type PushdownOptions struct {
-	Projection         []int
+	Projection []int
+	// SnapshotID is copied into page-range decisions so a selected byte range
+	// cannot be accidentally reused across Iceberg snapshots.
+	SnapshotID         string
 	Filter             func([]types.Datum) (bool, error)
 	Limit              int64
 	RowGroupPredicates []MetadataPredicate

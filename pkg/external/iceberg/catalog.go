@@ -232,6 +232,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 	}
 	reader := externalparquet.NewReaderWithPushdown(f.provider.Store, []string{path}, externalparquet.PushdownOptions{
 		Projection:         f.projection,
+		SnapshotID:         split.SnapshotID,
 		RowGroupPredicates: f.rowGroupPredicates,
 		Limit:              f.limit,
 		CollectionColumn:   f.collectionColumn,

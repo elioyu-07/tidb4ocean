@@ -30,6 +30,8 @@ func TestSelectPageRangesPrunesByBoundsAndPreservesUnknown(t *testing.T) {
 	require.Len(t, decisions, 3)
 	require.Equal(t, "pruned", decisions[0].Decision)
 	require.Equal(t, "selected", decisions[1].Decision)
+	require.Equal(t, "equality", decisions[1].PredicateKind)
+	require.Equal(t, "7", decisions[1].SnapshotID)
 	require.Equal(t, "uncertain", decisions[2].Decision)
 }
 
