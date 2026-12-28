@@ -783,6 +783,10 @@ type PushdownOptions struct {
 	MetadataWorkers    int
 	MetadataThreshold  int
 	PreserveColumnar   bool
+	// ColumnarPredicates are connector-safe predicates evaluated over typed
+	// batches before any row materialization. They remain an optimization; the
+	// executor's residual conditions remain authoritative.
+	ColumnarPredicates []MetadataPredicate
 	// CollectionColumn is the projected column index used by an integer
 	// collection predicate. CollectionKeys is bounded by the external
 	// capability negotiation layer and is applied before rows leave the

@@ -28,9 +28,11 @@ type Reader struct {
 	idx                int
 	opened             bool
 	metrics            external.ScanMetrics
+	columnarDiagnostic externalscan.ScanDiagnosticExtension
 	filter             func([]types.Datum) (bool, error)
 	limit              int64
 	rowGroupPredicates []MetadataPredicate
+	columnarPredicates []MetadataPredicate
 	metadataWorkers    int
 	metadataThreshold  int
 	preserveColumnar   bool
@@ -125,7 +127,7 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 			}
 		}
 	}
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, columnarPredicates: append([]MetadataPredicate(nil), options.ColumnarPredicates...), collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
 }
 
 const maxOptionalIndexCandidates = 4
@@ -185,6 +187,7 @@ func (r *Reader) Open(ctx context.Context) error {
 	r.fileIdx = 0
 	r.delivered = 0
 	r.metrics = external.ScanMetrics{SelectedFiles: int64(len(r.files)), Fallbacks: make(map[string]int64)}
+	r.columnarDiagnostic = externalscan.ScanDiagnosticExtension{BatchFallbacks: make(map[string]int64), BatchAdmissionReasons: make(map[string]int64), PhaseTimings: make(map[string]time.Duration)}
 	if len(r.rowGroupPredicates) > 0 {
 		r.metrics.PushedDown = "row_group_predicate"
 	}
@@ -208,6 +211,7 @@ func (r *Reader) ScanDiagnostic() externalscan.ScanDiagnostic {
 	metrics := r.metrics
 	r.mu.Unlock()
 	return externalscan.ScanDiagnostic{
+		Columnar:                   r.columnarDiagnostic,
 		SelectedRowGroups:          metrics.SelectedRowGroups,
 		PrunedRowGroups:            metrics.PrunedRowGroups,
 		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
@@ -390,6 +394,9 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err := r.bindColumnarIdentity(batches); err != nil {
 			return external.ExternalBatch{}, err
 		}
+		if err := r.applyColumnarPredicates(batches); err != nil {
+			return external.ExternalBatch{}, err
+		}
 		if provider, ok := r.decoder.(external.ScanMetricsProvider); ok {
 			readMetrics := provider.ScanMetrics()
 			r.metrics.RemoteRequests += readMetrics.RemoteRequests
@@ -490,6 +497,43 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	r.idx++
 	r.delivered += int64(len(batch.Rows))
 	return batch, nil
+}
+
+func (r *Reader) applyColumnarPredicates(batches []external.ExternalBatch) error {
+	if len(r.columnarPredicates) == 0 {
+		return nil
+	}
+	for index := range batches {
+		if batches[index].Columnar == nil {
+			continue
+		}
+		r.columnarDiagnostic.BatchCount++
+		r.columnarDiagnostic.TypedVectorDecodeRows += int64(batches[index].Columnar.RowCount)
+		r.columnarDiagnostic.TypedVectorDecodeBytes += batches[index].Columnar.Bytes
+		if int64(batches[index].Columnar.RowCount) > r.columnarDiagnostic.MaxBatchRows {
+			r.columnarDiagnostic.MaxBatchRows = int64(batches[index].Columnar.RowCount)
+		}
+		r.columnarDiagnostic.SelectedColumns = predicateColumns(r.columnarPredicates)
+		r.columnarDiagnostic.MaterializedColumns = append([]int(nil), batches[index].Columnar.Projection...)
+		selection, err := FilterColumnarBatch(batches[index].Columnar, r.columnarPredicates, fmt.Sprintf("%s:%d", r.snapshotID, index))
+		if err != nil {
+			r.metrics.Fallbacks["columnar_filter_unsupported"]++
+			r.columnarDiagnostic.BatchFallbacks["columnar_filter_unsupported"]++
+			continue
+		}
+		r.columnarDiagnostic.LateMaterializationRows += int64(len(selection.Positions))
+		if batches[index].Columnar.RowCount > 0 {
+			r.columnarDiagnostic.SelectionDensity = float64(len(selection.Positions)) / float64(batches[index].Columnar.RowCount)
+		}
+		selected, err := batches[index].Columnar.SelectRows(selection.Positions)
+		if err != nil {
+			return err
+		}
+		batches[index].Columnar.Release()
+		batches[index].Columnar = selected
+		batches[index].Bytes = selected.Bytes
+	}
+	return nil
 }
 
 func (r *Reader) bindColumnarIdentity(batches []external.ExternalBatch) error {

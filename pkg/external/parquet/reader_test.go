@@ -553,3 +553,38 @@ func TestReaderCancellationStopsBeforeDeliveringTypedBatch(t *testing.T) {
 	require.NoError(t, batch.Validate())
 	batch.Release()
 }
+
+func TestReaderAppliesColumnarPredicatesBeforeMaterialization(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	batch, err := external.NewTypedColumnarBatch(4, []external.ColumnVector{
+		external.NewInt64ColumnVector([]int64{1, 2, 2, 4}, nil),
+		external.NewStringColumnVector([]string{"wide-a", "wide-b", "wide-c", "wide-d"}, nil),
+	}, []int{0, 1}, "snapshot-1", "schema-1")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
+		PreserveColumnar: true, SnapshotID: "snapshot-1", SchemaFingerprint: "schema-1",
+		ColumnarPredicates: []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(2)}},
+	}, fakeDecoder{batches: []external.ExternalBatch{{Columnar: batch}}}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	got, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.NotNil(t, got.Columnar)
+	require.Equal(t, 2, got.Columnar.RowCount)
+	require.Empty(t, got.Columnar.Columns)
+	rows, err := got.MaterializeRows()
+	require.NoError(t, err)
+	require.Equal(t, int64(2), rows[0][0].GetInt64())
+	require.Equal(t, "wide-c", rows[1][1].GetString())
+	diagnostic := reader.ScanDiagnostic()
+	require.Equal(t, int64(1), diagnostic.Columnar.BatchCount)
+	require.Equal(t, int64(4), diagnostic.Columnar.TypedVectorDecodeRows)
+	require.Equal(t, int64(2), diagnostic.Columnar.LateMaterializationRows)
+	require.InDelta(t, 0.5, diagnostic.Columnar.SelectionDensity, 0.0001)
+	got.Release()
+	require.NoError(t, reader.Close())
+}
