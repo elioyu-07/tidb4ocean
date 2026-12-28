@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"sort"
 
+	parquetformat "github.com/apache/arrow-go/v18/parquet"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
@@ -76,23 +77,31 @@ type MetadataPredicate struct {
 // malformed metadata is represented by HasMinMax=false and is never treated
 // as proof for exclusion.
 type RowGroupColumnMetadata struct {
-	HasMinMax  bool
-	Min        any
-	Max        any
-	NullCount  int64
-	HasNulls   bool
-	Dictionary []any
-	Bloom      BloomFilter
-	Pages      []PageMetadata
+	HasMinMax bool
+	Min       any
+	Max       any
+	NullCount int64
+	HasNulls  bool
+	// PhysicalType is retained when metadata was loaded from a real Parquet
+	// column chunk. It lets optional dictionary/Bloom/page-index values use the
+	// same physical encoding as the predicate without widening generic seams.
+	PhysicalType parquetformat.Type
+	Dictionary   []any
+	Bloom        BloomFilter
+	Pages        []PageMetadata
 }
 
 // PageMetadata contains optional page-index bounds. A page with no bounds is
 // uncertain and therefore keeps its row group eligible for reading.
 type PageMetadata struct {
-	HasMinMax bool
-	Min       any
-	Max       any
-	NullOnly  bool
+	PageOrdinal      int
+	FirstRow         int64
+	CompressedOffset int64
+	CompressedSize   int64
+	HasMinMax        bool
+	Min              any
+	Max              any
+	NullOnly         bool
 }
 
 // BloomFilter is deliberately tiny so connectors/tests can provide a
@@ -124,6 +133,13 @@ type RowGroupDecision struct {
 // metadata/diagnostic hint rather than a correctness risk.
 type RowGroupDecoder interface {
 	DecodeRowGroups(context.Context, string, Footer, []int, []int) ([]external.ExternalBatch, error)
+}
+
+// PageRangeDecoder is an optional extension for simple flat Parquet schemas.
+// Implementations must preserve row order and return an error when a page
+// selection cannot be applied safely; Reader then falls back to row groups.
+type PageRangeDecoder interface {
+	DecodePageRanges(context.Context, string, Footer, []int, []PageReadRange) ([]external.ExternalBatch, error)
 }
 
 // LimitDecoder is an optional decoder extension for scans that have no
@@ -601,6 +617,34 @@ func InspectRowGroups(_ context.Context, footer Footer) ([]RowGroupMetadata, err
 			group.Columns[columnIndex] = column
 		}
 		groups = append(groups, group)
+	}
+	return groups, nil
+}
+
+// InspectRowGroupsFromStore enriches footer row-group statistics with optional
+// dictionary, Bloom, ColumnIndex, and OffsetIndex metadata. Optional index
+// failures are deliberately ignored: callers retain the base row-group
+// metadata and perform a safe complete read rather than returning partial data.
+func InspectRowGroupsFromStore(ctx context.Context, store ObjectStore, key string, footer Footer, retries int) ([]RowGroupMetadata, error) {
+	groups, err := InspectRowGroups(ctx, footer)
+	if err != nil {
+		return nil, err
+	}
+	for rowGroup := range groups {
+		for columnOrdinal := range groups[rowGroup].Columns {
+			indexMetadata, indexErr := LoadIndexMetadata(ctx, store, key, footer, retries, groups[rowGroup].Index, columnOrdinal)
+			if indexErr != nil || !indexMetadata.Validated {
+				continue
+			}
+			column := groups[rowGroup].Columns[columnOrdinal]
+			column.PhysicalType = indexMetadata.PhysicalType
+			column.Dictionary = indexMetadata.Dictionary
+			column.Bloom = indexMetadata.Bloom
+			if len(indexMetadata.ColumnPages) > 0 {
+				column.Pages = indexMetadata.ColumnPages
+			}
+			groups[rowGroup].Columns[columnOrdinal] = column
+		}
 	}
 	return groups, nil
 }

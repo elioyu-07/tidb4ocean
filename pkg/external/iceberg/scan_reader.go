@@ -61,6 +61,9 @@ func (r parquetSplitReader) ScanDiagnostic() externalscan.ScanDiagnostic {
 			SelectedRowGroups:          metrics.SelectedRowGroups,
 			PrunedRowGroups:            metrics.PrunedRowGroups,
 			RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+			SelectedPages:              metrics.SelectedPages,
+			PrunedPages:                metrics.PrunedPages,
+			RetainedUncertainPages:     metrics.RetainedUncertainPages,
 			RemoteRequests:             metrics.RemoteRequests,
 			RemoteBytes:                metrics.RemoteBytes,
 			Prefetches:                 metrics.Prefetches,
@@ -486,6 +489,9 @@ func (r *reader) ScanDiagnostic() externalscan.ScanDiagnostic {
 		ReadFiles: metrics.ReadFiles, SelectedRowGroups: metrics.SelectedRowGroups,
 		PrunedRowGroups:            metrics.PrunedRowGroups,
 		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+		SelectedPages:              metrics.SelectedPages,
+		PrunedPages:                metrics.PrunedPages,
+		RetainedUncertainPages:     metrics.RetainedUncertainPages,
 		Rows:                       metrics.Rows, Bytes: metrics.Bytes, FinalState: externalscan.StateSucceeded,
 	}
 }

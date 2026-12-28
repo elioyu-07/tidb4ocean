@@ -1294,6 +1294,9 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 			metrics.SelectedRowGroups = sourceMetrics.SelectedRowGroups
 			metrics.PrunedRowGroups = sourceMetrics.PrunedRowGroups
 			metrics.RetainedUncertainRowGroups = sourceMetrics.RetainedUncertainRowGroups
+			metrics.SelectedPages = sourceMetrics.SelectedPages
+			metrics.PrunedPages = sourceMetrics.PrunedPages
+			metrics.RetainedUncertainPages = sourceMetrics.RetainedUncertainPages
 			metrics.Fallbacks = sourceMetrics.Fallbacks
 			if sourceMetrics.PushedDown != "" {
 				metrics.PushedDown = sourceMetrics.PushedDown
@@ -1350,6 +1353,9 @@ func (e *ExternalTableReaderExec) publishRuntimeStats() {
 	stats.SelectedRowGroups = e.metrics.SelectedRowGroups
 	stats.PrunedRowGroups = e.metrics.PrunedRowGroups
 	stats.RetainedUncertainRowGroups = e.metrics.RetainedUncertainRowGroups
+	stats.SelectedPages = e.metrics.SelectedPages
+	stats.PrunedPages = e.metrics.PrunedPages
+	stats.RetainedUncertainPages = e.metrics.RetainedUncertainPages
 	if stats == (external.ScanRuntimeStats{}) {
 		return
 	}
@@ -1540,6 +1546,9 @@ func (s *externalTaskRuntimeStats) String() string {
 		"selected_row_groups:"+strconv.FormatInt(s.stats.SelectedRowGroups, 10),
 		"pruned_row_groups:"+strconv.FormatInt(s.stats.PrunedRowGroups, 10),
 		"retained_uncertain_row_groups:"+strconv.FormatInt(s.stats.RetainedUncertainRowGroups, 10),
+		"selected_pages:"+strconv.FormatInt(s.stats.SelectedPages, 10),
+		"pruned_pages:"+strconv.FormatInt(s.stats.PrunedPages, 10),
+		"retained_uncertain_pages:"+strconv.FormatInt(s.stats.RetainedUncertainPages, 10),
 		"retries:"+strconv.FormatInt(s.stats.Retries, 10),
 		"splits:"+strconv.FormatInt(s.stats.SplitCount, 10),
 		"concurrency:"+strconv.FormatInt(s.stats.Concurrency, 10),
@@ -1588,6 +1597,9 @@ func (s *externalTaskRuntimeStats) Merge(other execdetails.RuntimeStats) {
 	s.stats.SelectedRowGroups += tmp.stats.SelectedRowGroups
 	s.stats.PrunedRowGroups += tmp.stats.PrunedRowGroups
 	s.stats.RetainedUncertainRowGroups += tmp.stats.RetainedUncertainRowGroups
+	s.stats.SelectedPages += tmp.stats.SelectedPages
+	s.stats.PrunedPages += tmp.stats.PrunedPages
+	s.stats.RetainedUncertainPages += tmp.stats.RetainedUncertainPages
 	s.stats.Retries += tmp.stats.Retries
 	s.stats.SplitCount += tmp.stats.SplitCount
 	if tmp.stats.Concurrency > s.stats.Concurrency {

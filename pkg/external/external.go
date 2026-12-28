@@ -235,6 +235,9 @@ type ScanMetrics struct {
 	SelectedRowGroups          int64
 	PrunedRowGroups            int64
 	RetainedUncertainRowGroups int64
+	SelectedPages              int64
+	PrunedPages                int64
+	RetainedUncertainPages     int64
 	Fallbacks                  map[string]int64
 	PushedDown                 string
 	Residual                   string
@@ -291,6 +294,9 @@ type ScanRuntimeStats struct {
 	SelectedRowGroups          int64
 	PrunedRowGroups            int64
 	RetainedUncertainRowGroups int64
+	SelectedPages              int64
+	PrunedPages                int64
+	RetainedUncertainPages     int64
 	Retries                    int64
 	SplitCount                 int64
 	Concurrency                int64

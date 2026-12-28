@@ -115,6 +115,9 @@ type ScanDiagnostic struct {
 	SelectedRowGroups          int64
 	PrunedRowGroups            int64
 	RetainedUncertainRowGroups int64
+	SelectedPages              int64
+	PrunedPages                int64
+	RetainedUncertainPages     int64
 	SplitCount                 int64
 	ActiveWork                 int64
 	QueuedWork                 int64
@@ -154,6 +157,9 @@ func (d ScanDiagnostic) Redacted() map[string]any {
 		"selected_row_groups":           d.SelectedRowGroups,
 		"pruned_row_groups":             d.PrunedRowGroups,
 		"retained_uncertain_row_groups": d.RetainedUncertainRowGroups,
+		"selected_pages":                d.SelectedPages,
+		"pruned_pages":                  d.PrunedPages,
+		"retained_uncertain_pages":      d.RetainedUncertainPages,
 		"split_count":                   d.SplitCount,
 		"active_work":                   d.ActiveWork,
 		"queued_work":                   d.QueuedWork,
@@ -306,6 +312,13 @@ func (r *DiagnosticRecorder) AddRowGroups(selected, pruned, uncertain int64) {
 		r.d.Pushdown.DynamicFilter.ProcessedRowGroups += selected + pruned + uncertain
 		r.d.Pushdown.DynamicFilter.SkippedRowGroups += pruned
 	}
+	r.mu.Unlock()
+}
+func (r *DiagnosticRecorder) AddPages(selected, pruned, uncertain int64) {
+	r.mu.Lock()
+	r.d.SelectedPages += selected
+	r.d.PrunedPages += pruned
+	r.d.RetainedUncertainPages += uncertain
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) AddActive(delta int64) {

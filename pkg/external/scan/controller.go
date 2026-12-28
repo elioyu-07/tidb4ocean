@@ -308,6 +308,7 @@ func (p *ParallelController) runSplitAttempt(ctx context.Context, split ScanSpli
 			if provider, ok := reader.(SplitReaderDiagnosticProvider); ok {
 				diagnostic := provider.ScanDiagnostic()
 				p.config.Diagnostic.AddRowGroups(diagnostic.SelectedRowGroups, diagnostic.PrunedRowGroups, diagnostic.RetainedUncertainRowGroups)
+				p.config.Diagnostic.AddPages(diagnostic.SelectedPages, diagnostic.PrunedPages, diagnostic.RetainedUncertainPages)
 				p.config.Diagnostic.AddReadPathMetrics(diagnostic.RemoteRequests, diagnostic.RemoteBytes, diagnostic.Prefetches, diagnostic.CacheHits, diagnostic.CacheMisses, diagnostic.CacheEvictions, diagnostic.MetadataWorkers, diagnostic.MetadataThreshold)
 			}
 		}

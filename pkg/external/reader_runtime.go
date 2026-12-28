@@ -316,6 +316,9 @@ func (r *parallelBatchReader) ScanMetrics() ScanMetrics {
 		SelectedRowGroups:          diagnostic.SelectedRowGroups,
 		PrunedRowGroups:            diagnostic.PrunedRowGroups,
 		RetainedUncertainRowGroups: diagnostic.RetainedUncertainRowGroups,
+		SelectedPages:              diagnostic.SelectedPages,
+		PrunedPages:                diagnostic.PrunedPages,
+		RetainedUncertainPages:     diagnostic.RetainedUncertainPages,
 		Rows:                       diagnostic.Rows,
 		Bytes:                      diagnostic.Bytes,
 	}

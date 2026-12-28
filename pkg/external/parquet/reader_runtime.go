@@ -177,6 +177,9 @@ func (r *Reader) ScanDiagnostic() externalscan.ScanDiagnostic {
 		SelectedRowGroups:          metrics.SelectedRowGroups,
 		PrunedRowGroups:            metrics.PrunedRowGroups,
 		RetainedUncertainRowGroups: metrics.RetainedUncertainRowGroups,
+		SelectedPages:              metrics.SelectedPages,
+		PrunedPages:                metrics.PrunedPages,
+		RetainedUncertainPages:     metrics.RetainedUncertainPages,
 		RemoteRequests:             metrics.RemoteRequests,
 		RemoteBytes:                metrics.RemoteBytes,
 		Prefetches:                 metrics.Prefetches,
@@ -212,8 +215,9 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 			return external.ExternalBatch{}, err
 		}
 		rowGroups := []int(nil)
+		var pageRanges []PageReadRange
 		if len(r.rowGroupPredicates) > 0 {
-			groups, inspectErr := InspectRowGroups(ctx, footer)
+			groups, inspectErr := InspectRowGroupsFromStore(ctx, r.store, key, footer, r.retries)
 			if inspectErr != nil {
 				// Metadata is an optimization. If it cannot be decoded, retain
 				// all row groups and make the fallback visible to diagnostics.
@@ -253,11 +257,33 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					r.idx = 0
 					continue
 				}
+				var selectedPages, prunedPages, uncertainPages int64
+				pageRanges, selectedPages, prunedPages, uncertainPages = selectPageRangesForReader(groups, rowGroups, r.rowGroupPredicates, "")
+				r.metrics.SelectedPages += selectedPages
+				r.metrics.PrunedPages += prunedPages
+				r.metrics.RetainedUncertainPages += uncertainPages
 			}
 		}
 		started = time.Now()
 		var batches []external.ExternalBatch
-		if rowGroups != nil {
+		if len(pageRanges) > 0 {
+			if pageDecoder, ok := r.decoder.(PageRangeDecoder); ok {
+				batches, err = pageDecoder.DecodePageRanges(ctx, key, footer, r.projection, pageRanges)
+				if err != nil {
+					r.metrics.Fallbacks["page_range_decoder_unsupported"]++
+					batches, err = nil, nil
+				}
+			} else {
+				r.metrics.Fallbacks["page_range_decoder_unsupported"]++
+			}
+			if batches == nil && err == nil {
+				if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
+					batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
+				} else {
+					batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
+				}
+			}
+		} else if rowGroups != nil {
 			if r.limit > 0 && r.filter == nil {
 				if limitedDecoder, ok := r.decoder.(RowGroupLimitDecoder); ok {
 					batches, err = limitedDecoder.DecodeRowGroupsWithLimit(ctx, key, footer, r.projection, rowGroups, r.limit)
@@ -386,6 +412,46 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	r.idx++
 	r.delivered += int64(len(batch.Rows))
 	return batch, nil
+}
+
+func selectPageRangesForReader(groups []RowGroupMetadata, rowGroups []int, predicates []MetadataPredicate, snapshotID string) ([]PageReadRange, int64, int64, int64) {
+	columns := make(map[int]struct{})
+	for _, predicate := range predicates {
+		columns[predicate.Column] = struct{}{}
+	}
+	if len(columns) != 1 {
+		return nil, 0, 0, 0
+	}
+	selected := make(map[int]struct{}, len(rowGroups))
+	for _, rowGroup := range rowGroups {
+		selected[rowGroup] = struct{}{}
+	}
+	var ranges []PageReadRange
+	var selectedPages, prunedPages, uncertainPages int64
+	for _, group := range groups {
+		if _, ok := selected[group.Index]; !ok {
+			continue
+		}
+		groupRanges, decisions, err := SelectPageRanges(group, predicates, snapshotID)
+		if err != nil || len(groupRanges) == 0 {
+			return nil, 0, 0, 0
+		}
+		for _, decision := range decisions {
+			switch decision.Decision {
+			case "selected":
+				selectedPages++
+			case "pruned":
+				prunedPages++
+			case "uncertain":
+				uncertainPages++
+			}
+			if decision.Decision == "uncertain" {
+				return nil, selectedPages, prunedPages, uncertainPages
+			}
+		}
+		ranges = append(ranges, groupRanges...)
+	}
+	return ranges, selectedPages, prunedPages, uncertainPages
 }
 
 func (r *Reader) Close() error {
