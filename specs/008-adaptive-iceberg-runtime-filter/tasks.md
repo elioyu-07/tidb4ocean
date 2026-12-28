@@ -83,14 +83,14 @@ payload, no false-negative pruning, and complete-read-equivalent results.
 
 ### Tests for User Story 2 (write first)
 
-- [ ] T021 [P] [US2] Add failing tests for separate pre-partitioned and post-partitioned limits and mode-specific fallback reasons in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget.mode`.
+- [X] T021 [P] [US2] Add failing tests for separate pre-partitioned and post-partitioned limits and mode-specific fallback reasons in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget.mode`.
 - [ ] T022 [P] [US2] Add failing tests for range-too-broad/ineffective, low-selectivity, unorderable type, malformed statistics, delete-content, unsupported-version, and identity-mismatch fallback in `pkg/external/iceberg/dynamic_filter_test.go`.
-- [ ] T023 [P] [US2] Add failing timeout and late-filter tests proving only not-started splits can consume a late domain and already-started work remains semantically valid in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/parallel_controller_test.go`.
+- [X] T023 [P] [US2] Add failing timeout and late-filter tests proving only not-started splits can consume a late domain and already-started work remains semantically valid in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/parallel_controller_test.go`.
 - [ ] T024 [P] [US2] Add failing cancellation/resource tests proving domain buffers, permits, split readers, and object-store requests release on timeout, cancellation, and connector failure in `pkg/external/scan/parallel_controller_test.go` and `pkg/executor/external_table_test.go`.
 
 ### Implementation for User Story 2
 
-- [ ] T025 [US2] Implement mode-specific collection budgets, range-row limits, usefulness checks, timeout state, and classified fallback in `pkg/external/dynamic_filter.go` and `pkg/external/capabilities.go`.
+- [X] T025 [US2] Implement mode-specific collection budgets, range-row limits, usefulness checks, timeout state, and classified fallback in `pkg/external/dynamic_filter.go` and `pkg/external/capabilities.go`.
 - [ ] T026 [US2] Implement bounded filter readiness and late-filter handling in `pkg/external/reader_runtime.go` and `pkg/external/scan/parallel_controller.go`, applying domains only to not-started splits and preserving conservative reads on timeout.
 - [ ] T027 [US2] Ensure Iceberg provider rejects unsupported delete/version/schema/spec content before batch delivery and retains candidates for missing/contradictory bounds in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`.
 - [ ] T028 [US2] Ensure Parquet range/summary candidate checks are monotonic and fail-closed for unsupported or malformed statistics in `pkg/external/parquet/reader_runtime.go`.
