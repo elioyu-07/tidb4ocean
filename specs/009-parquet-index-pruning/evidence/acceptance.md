@@ -44,6 +44,9 @@ row-group-only reference on the same pinned snapshot.
 - `TestMultiPageFixtureSelectionAndDecodeAvoidsDisjointBounds`: PASS; selecting
   equality `5` retained only pages whose bounds could contain the value and
   decoded rows remained below the disjoint `100..109` range.
+- `indexed_multi_page_v2.parquet` and `TestLoadIndexMetadataReadsDataPageV2Fixture`:
+  PASS; Data Page V2 ColumnIndex/OffsetIndex normalization and selection were
+  validated with the same disjoint-range fixture.
 
 - `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
   compose deployment has REST Catalog and TiDB containers but no available

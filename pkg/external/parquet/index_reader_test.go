@@ -137,6 +137,59 @@ func TestLoadIndexMetadataReadsRealDictionaryBloomAndPageIndexFixture(t *testing
 	require.Equal(t, int64(0), indexes.ColumnPages[0].FirstRow)
 }
 
+func TestLoadIndexMetadataRetainsUnknownBloomAndRejectsMalformedPayload(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
+	require.NoError(t, err)
+	base := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	footer, err := ReadFooter(context.Background(), base, "indexed.parquet", 0)
+	require.NoError(t, err)
+	meta, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	require.NoError(t, err)
+	chunk, err := meta.RowGroup(0).ColumnChunk(0)
+	require.NoError(t, err)
+	require.Greater(t, chunk.BloomFilterLength(), int32(0))
+
+	corrupt := append([]byte(nil), data...)
+	corrupt[chunk.BloomFilterOffset()] ^= 0xff
+	corruptStore := &memoryStore{objects: map[string][]byte{"indexed.parquet": corrupt}}
+	_, err = LoadIndexMetadata(context.Background(), corruptStore, "indexed.parquet", footer, 0, 0, 0)
+	require.Error(t, err)
+
+	shortStore := &shortBloomStore{memoryStore: base, offset: chunk.BloomFilterOffset(), length: int64(chunk.BloomFilterLength())}
+	_, err = LoadIndexMetadata(context.Background(), shortStore, "indexed.parquet", footer, 0, 0, 0)
+	require.Error(t, err)
+}
+
+type shortBloomStore struct {
+	*memoryStore
+	offset int64
+	length int64
+}
+
+func (s *shortBloomStore) ReadRange(ctx context.Context, key string, offset, length int64) ([]byte, error) {
+	data, err := s.memoryStore.ReadRange(ctx, key, offset, length)
+	if err != nil {
+		return nil, err
+	}
+	if offset >= s.offset && offset < s.offset+s.length && len(data) > 0 {
+		return data[:len(data)-1], nil
+	}
+	return data, nil
+}
+
+func TestLoadIndexMetadataAllowsMissingBloomFilter(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"plain.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "plain.parquet", 0)
+	require.NoError(t, err)
+	indexes, err := LoadIndexMetadata(context.Background(), store, "plain.parquet", footer, 0, 0, 0)
+	require.NoError(t, err)
+	require.Nil(t, indexes.Bloom)
+	require.Empty(t, indexes.ColumnPages)
+	require.Empty(t, indexes.OffsetPages)
+}
+
 func TestArrowDecoderDecodePageRangesUsesRealFixture(t *testing.T) {
 	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
 	require.NoError(t, err)
@@ -236,4 +289,21 @@ func TestMultiPageFixtureSelectionAndDecodeAvoidsDisjointBounds(t *testing.T) {
 		}
 	}
 	require.Greater(t, rows, 0)
+}
+
+func TestLoadIndexMetadataReadsDataPageV2Fixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_multi_page_v2.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"multi-v2.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "multi-v2.parquet", 0)
+	require.NoError(t, err)
+	indexes, err := LoadIndexMetadata(context.Background(), store, "multi-v2.parquet", footer, 0, 0, 0)
+	require.NoError(t, err)
+	require.Greater(t, len(indexes.ColumnPages), 1)
+	require.Len(t, indexes.ColumnPages, len(indexes.OffsetPages))
+	ranges, _, err := SelectPageRanges(RowGroupMetadata{Index: 0, NumRows: 100000, Columns: map[int]RowGroupColumnMetadata{
+		0: {Pages: indexes.ColumnPages},
+	}}, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}}, "snapshot-v2")
+	require.NoError(t, err)
+	require.NotEmpty(t, ranges)
 }

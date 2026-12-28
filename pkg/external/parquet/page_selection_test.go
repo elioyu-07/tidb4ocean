@@ -67,3 +67,17 @@ func TestSelectPageRangesRetainsMalformedPageMetadata(t *testing.T) {
 	require.Len(t, decisions, 1)
 	require.Equal(t, "uncertain", decisions[0].Decision)
 }
+
+func TestSelectPageRangesKeepsNullOnlyPagesEligible(t *testing.T) {
+	group := RowGroupMetadata{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+		0: {Pages: []PageMetadata{
+			{PageOrdinal: 0, FirstRow: 0, CompressedOffset: 100, CompressedSize: 10, NullOnly: true},
+			{PageOrdinal: 1, FirstRow: 5, CompressedOffset: 110, CompressedSize: 10, HasMinMax: true, Min: int64(1), Max: int64(2)},
+		}},
+	}}
+	ranges, decisions, err := SelectPageRanges(group, []MetadataPredicate{{Column: 0, Operation: PredicateIsNull}}, "snapshot")
+	require.NoError(t, err)
+	require.Len(t, ranges, 1)
+	require.Equal(t, "selected", decisions[0].Decision)
+	require.Equal(t, "uncertain", decisions[1].Decision)
+}

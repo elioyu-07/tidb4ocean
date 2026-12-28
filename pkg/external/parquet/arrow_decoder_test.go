@@ -104,6 +104,35 @@ func TestArrowDecoderDirectReadsAcquireRemoteBudget(t *testing.T) {
 	require.Greater(t, store.maxRemote, int64(0))
 }
 
+func TestArrowDecoderPageRangesMatchCompleteReadForSparsePages(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_multi_page.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"multi.parquet": data}}
+	foot, err := ReadFooter(context.Background(), store, "multi.parquet", 0)
+	require.NoError(t, err)
+	groups, err := InspectRowGroupsFromStore(context.Background(), store, "multi.parquet", foot, 0)
+	require.NoError(t, err)
+	ranges, _, err := SelectPageRanges(groups[0], []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}}, "snapshot")
+	require.NoError(t, err)
+	decoder := ArrowDecoder{Store: store, BatchSize: 1024}
+	indexed, err := decoder.DecodePageRanges(context.Background(), "multi.parquet", foot, []int{0}, ranges)
+	require.NoError(t, err)
+	complete, err := decoder.Decode(context.Background(), "multi.parquet", foot, []int{0})
+	require.NoError(t, err)
+	var indexedRows, expectedRows int
+	for _, batch := range indexed {
+		indexedRows += len(batch.Rows)
+	}
+	for _, batch := range complete {
+		for _, row := range batch.Rows {
+			if row[0].GetInt64() < 100 {
+				expectedRows++
+			}
+		}
+	}
+	require.Equal(t, expectedRows, indexedRows)
+}
+
 func TestArrowDatumRejectsUnsupportedType(t *testing.T) {
 	builder := array.NewTimestampBuilder(memory.DefaultAllocator, &arrow.TimestampType{Unit: arrow.Nanosecond})
 	builder.Append(1)
