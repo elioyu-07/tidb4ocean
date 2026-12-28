@@ -92,7 +92,7 @@ that all stories consume.
 - [ ] T026 [P] [US3] Add lifecycle tests in `pkg/external/parquet/page_manager_test.go` and `pkg/external/scan/controller_test.go` for cancellation, timeout, retry exhaustion, backpressure, LIMIT close, permit release, and no silent partial result.
 - [X] T027 [P] [US3] Add diagnostics redaction/completeness tests in `pkg/external/diagnostics_test.go` or the nearest existing diagnostics test seam for index source, selected/pruned/uncertain units, bytes, requests, and fallback reasons.
 - [ ] T028 [P] [US3] Add Native-disabled and existing Iceberg snapshot/schema identity regression tests in `pkg/executor/external_table_test.go` and `pkg/external/iceberg/provider_context_test.go`.
-- [ ] T029 [P] [US3] Add race coverage commands/tests for `pkg/external/parquet`, `pkg/external/scan`, `pkg/external/iceberg`, and affected executor packages.
+- [X] T029 [P] [US3] Add race coverage commands/tests for `pkg/external/parquet`, `pkg/external/scan`, `pkg/external/iceberg`, and affected executor packages.
 
 ### Implementation for User Story 3
 
