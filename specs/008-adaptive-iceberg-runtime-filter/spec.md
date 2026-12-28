@@ -36,7 +36,7 @@
 
 1. **Given** key 集合超过精确集合阈值，**When** key 分布适合范围表示，**Then** 系统切换到有界范围表示，不发送无界的精确列表。
 2. **Given** key 集合离散、范围过宽或无法从 Iceberg 统计证明剪枝安全，**When** 过滤决策完成，**Then** 系统拒绝该过滤或选择摘要过滤，并保留完整扫描作为安全回退。
-3. **Given** Bloom/摘要过滤存在误报，**When** 扫描返回数据，**Then** 误报只导致额外读取，不能导致正确行被跳过；最终 Join 条件仍被精确校验。
+3. **Given** 某种概率摘要过滤被启用且存在误报，**When** 扫描返回数据，**Then** 误报只导致额外读取，不能导致正确行被跳过；最终 Join 条件仍被精确校验。
 
 ### User Story 3 - Runtime filter decisions are observable and snapshot-safe (Priority: P2)
 

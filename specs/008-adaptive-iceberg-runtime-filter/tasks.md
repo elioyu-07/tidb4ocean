@@ -118,7 +118,7 @@ verify no secrets/raw keys and no cross-snapshot reuse.
 ### Implementation for User Story 3
 
 - [ ] T033 [US3] Emit redacted dynamic-filter diagnostics from `pkg/external/reader_runtime.go` and `pkg/external/scan/diagnostics.go`, including `DynamicFilterDiagnostics` fields from `data-model.md §DynamicFilterDiagnostics`.
-- [ ] T034 [US3] Thread snapshot/schema/spec identity and filter readiness state through `pkg/external/catalog_context.go`, `pkg/external/iceberg/catalog_statement_resolver.go`, and `pkg/external/scan/model.go`.
+- [ ] T034 [US3] Thread `PinnedSnapshotIdentity` fields and filter readiness state through `pkg/external/catalog_context.go`, `pkg/external/iceberg/catalog_statement_resolver.go`, and `pkg/external/scan/model.go`, citing `data-model.md §PinnedSnapshotIdentity`.
 - [ ] T035 [US3] Render representation, transition/fallback, completion, split/row-group application, and source rows/bytes in `pkg/planner/core/explain.go` through the existing source-neutral diagnostics seam only.
 - [ ] T036 [US3] Run the deterministic US3 suite and record redaction, explain stability, snapshot pinning, and cancellation evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us3-observability.md`.
 
@@ -192,3 +192,32 @@ Task T014: split/row-group capability tests in pkg/external/scan/*_test.go
 - Every user-story task carries a `[US#]` label and an exact path.
 - Tests must be written and observed failing before the corresponding implementation task.
 - Do not broaden this feature into generic TiKV/TiDB optimizer or executor tuning.
+
+## Requirement Traceability
+
+| Requirement | Implementing tasks |
+|---|---|
+| FR-001 | T005, T015 |
+| FR-002 | T004, T011, T015 |
+| FR-003 | T011, T028 |
+| FR-004 | T004, T012, T017, T032, T034 |
+| FR-005 | T012, T013, T017, T018, T027, T028 |
+| FR-006 | T004, T013, T018, T028 |
+| FR-007 | T005, T011, T021, T025 |
+| FR-008 | T022, T025, T027, T028, T029 |
+| FR-009 | T006, T030, T033, T035 |
+| FR-010 | T004, T024, T026 |
+| FR-011 | T010, T016, T020 |
+| FR-012 | T004, T011, T020, T029 |
+| FR-013 | T011, T015 |
+| FR-014 | T021, T025 |
+| FR-015 | T014, T017, T018 |
+| FR-016 | T023, T026 |
+| FR-017 | T006, T014, T030, T033, T035 |
+| FR-018 | T011, T015 |
+| SC-001 | T010, T020, T038 |
+| SC-002 | T020, T038 |
+| SC-003 | T010, T012, T013, T020, T029, T038 |
+| SC-004 | T005, T011, T021, T025, T029 |
+| SC-005 | T006, T030, T033, T035, T038 |
+| SC-006 | T022, T023, T024, T027, T029, T032, T038 |
