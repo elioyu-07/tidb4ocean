@@ -14,3 +14,13 @@ row-group-only reference on the same pinned snapshot.
 | selective range page index | indexed |  |  |  |  |  |  |  |  |  |  |  |  |
 | absent/malformed index | indexed |  |  |  |  |  |  |  |  |  |  |  |  |
 | cancellation/early close | indexed |  |  |  |  |  |  |  |  |  |  |  |  |
+
+## Local focused validation (2026-12-28)
+
+- `go test ./pkg/external/... -count=1`: PASS.
+- `go test -race ./pkg/external/...`: PASS.
+- Executor focused run was attempted; the repository's existing `--tags=intest`
+  guard blocked `pkg/executor` without the required tag, unrelated to this
+  feature's external-package tests.
+- Real Catalog/S3 measurements and indexed fixture result hashes remain pending
+  until the release image and object-store stack are available.
