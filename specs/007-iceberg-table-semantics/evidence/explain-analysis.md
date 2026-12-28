@@ -171,6 +171,54 @@ shortcut (the 10M-key case still safely reads all 14 files).
   prove they are safe; otherwise use parallel TopN/merge rather than a single
   large root TopN.
 
+## General optimizations after P0
+
+P0 makes plan selection stable; it is not itself a scan-speed optimization.
+The post-P0 profiles show the larger reusable opportunities are reducing
+Iceberg bytes and removing TiKV/HashJoin wait:
+
+1. **Adaptive external runtime filtering (highest expected gain).** The current
+   `join_key_collection` contract is bounded at 50,000 keys/4 MiB. A 10K-key
+   selective join reduced Iceberg work from 14 files to 1 and measured about
+   4.4x versus the legacy path (417 ms versus 1.85 s); the independent matrix
+   measured roughly 6.3x (390 ms versus 2.47 s). The 100K/1M-key workloads
+   intentionally fell back to all 14 files. A connector-neutral next step is
+   an adaptive min/max range, Bloom/bitmap, or per-file key-summary request,
+   followed by the existing exact residual check. Broad predicates (for
+   example 90% of keys) should continue to reject the filter because there is
+   little pruning value.
+2. **Iceberg partitioning and sort/cluster layout.** The stress table is
+   effectively unpartitioned, so every 10M-key query reads 14/14 files. Layout
+   by common filter/join keys lets partition, file-bound, and row-group
+   statistics prune before Parquet decode. The potential saving is proportional
+   to files/bytes removed, but requires a rewrite and a paired same-snapshot
+   benchmark; it is not claimed as a fixed percentage here.
+3. **TiKV range execution and covering indexes.** In the filtered profile the
+   TiKV IndexRangeScan is 5.79 s of a 7.94 s query. Keep `(status,id)` (or an
+   equivalent covering index), verify there is no avoidable table lookup, and
+   tune Distsql/range concurrency only within CPU/IO limits. This is a general
+   TiKV optimization independent of Iceberg.
+4. **HashJoin pipeline and memory behavior.** Full Join spends 8.15 s fetching
+   the build side; the filtered Join spends 5.8 s. P0 now reliably chooses the
+   smaller build side. Parallel hash build, larger batches, overlapped
+   fetch/probe, and controlled spill can reduce this dominant segment, but must
+   be validated against memory peaks and skew.
+5. **External reader concurrency and metadata caching.** The external task is
+   currently at reader concurrency 2 and manifest planning takes about 50–66
+   ms. Testing 4–8 readers, async prefetch, and manifest/footer/object caches
+   should help repeated or concurrent workloads; the standalone gain is capped
+   by the roughly 2 s Iceberg share of these 8–12 s joins.
+6. **Aggregation and large-result materialization.** The 10M-row Group By still
+   takes about 11 s, so partial aggregation and early column reduction are
+   candidates. The 1M-row ordered result reads about 1.5 GiB; late payload
+   materialization, narrow projection, and parallel TopN help this shape, but
+   cannot remove unavoidable result transfer.
+
+The recommended implementation order is adaptive filtering/layout first,
+then TiKV/HashJoin pipeline work, and finally reader concurrency/caching. Only
+the 4.4x/6.3x selective-key measurements above are observed gains; all other
+items require a paired benchmark before assigning a percentage.
+
 ## Evidence and limitations
 
 The detailed raw EXPLAIN ANALYZE transcript is `/tmp/explain-stress.log` from
