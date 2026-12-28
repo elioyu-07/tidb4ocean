@@ -157,8 +157,11 @@ func (a *CatalogStatementResolverAdapter) resolveCatalogTable(ctx context.Contex
 		// A provider may deliberately decline to expose planning metrics (for
 		// example a metadata-only Catalog adapter without a manifest loader).
 		// Preserve the legacy conservative path instead of attaching an empty,
-		// invalid envelope that would make context construction fail.
-		if stats.RowsKnown || stats.BytesKnown {
+		// invalid envelope that would make context construction fail. A pinned
+		// envelope with unknown rows/bytes is still useful: its UnknownReasons
+		// remain visible to EXPLAIN and the generic planner keeps the safe
+		// fallback policy.
+		if stats.SnapshotID != "" && stats.SchemaFingerprint != "" {
 			input.PlannerStats = &stats
 		}
 	}
