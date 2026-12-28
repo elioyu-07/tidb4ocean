@@ -1,0 +1,135 @@
+{
+  "cases": {
+    "status_1": {
+      "matching_rows": 10000,
+      "spark": {
+        "data_file_bytes": 22045578,
+        "p50_ms": 2287.93,
+        "p95_ms": 2309.58,
+        "result_files": 14,
+        "runtime_filters": [],
+        "skipped_files": 0,
+        "splits": 14
+      },
+      "tidb_legacy": {
+        "p50_ms": 1849.23,
+        "p95_ms": 1930.22,
+        "pushdown": "",
+        "read_files": 14,
+        "source_bytes": 720000360,
+        "source_rows": 10000005
+      },
+      "tidb_optimized": {
+        "p50_ms": 417.31,
+        "p95_ms": 420.32,
+        "pruned_row_groups": 14,
+        "pushdown": "join_key_collection",
+        "read_files": 1,
+        "selected_files": 14,
+        "selected_row_groups": 1,
+        "source_bytes": 75497472,
+        "source_rows": 1048576
+      }
+    },
+    "status_1_limit": {
+      "matching_rows": 10,
+      "spark": {
+        "p50_ms": 3060.86,
+        "p95_ms": 3239.57,
+        "result_files": 14,
+        "runtime_filters": [],
+        "skipped_files": 0
+      },
+      "tidb_legacy": {
+        "p50_ms": 2323.71,
+        "p95_ms": 2492.98,
+        "read_files": 14
+      },
+      "tidb_optimized": {
+        "p50_ms": 515.35,
+        "p95_ms": 534.99,
+        "pushdown": "join_key_collection",
+        "read_files": 1
+      }
+    },
+    "status_1_sum": {
+      "matching_rows": 10000,
+      "spark": {
+        "p50_ms": 2135.46,
+        "p95_ms": 2187.84,
+        "result_files": 14,
+        "runtime_filters": [],
+        "skipped_files": 0
+      },
+      "sum": 4999510000,
+      "tidb_legacy": {
+        "p50_ms": 1331.23,
+        "p95_ms": 1331.74,
+        "read_files": 14
+      },
+      "tidb_optimized": {
+        "p50_ms": 340.62,
+        "p95_ms": 348.85,
+        "pushdown": "join_key_collection",
+        "read_files": 1
+      }
+    },
+    "status_lt_10": {
+      "matching_rows": 100000,
+      "spark": {
+        "p50_ms": 2493.62,
+        "p95_ms": 2511.85,
+        "result_files": 14,
+        "runtime_filters": [],
+        "skipped_files": 0
+      },
+      "tidb_legacy": {
+        "p50_ms": 1794.08,
+        "p95_ms": 1830.88,
+        "read_files": 14,
+        "source_bytes": 720000360,
+        "source_rows": 10000005
+      },
+      "tidb_optimized": {
+        "fallback": "join key collection bound exceeded",
+        "p50_ms": 1919.93,
+        "p95_ms": 1944.13
+      }
+    },
+    "status_lt_90": {
+      "matching_rows": 900000,
+      "spark": {
+        "p50_ms": 6229.53,
+        "p95_ms": 6284.67,
+        "result_files": 14,
+        "runtime_filters": [],
+        "skipped_files": 0
+      },
+      "tidb_legacy": {
+        "p50_ms": 4573.14,
+        "p95_ms": 4810.05,
+        "read_files": 14,
+        "source_bytes": 720000360,
+        "source_rows": 10000005
+      },
+      "tidb_optimized": {
+        "fallback": "full scan / build-side choice",
+        "p50_ms": 6121.9,
+        "p95_ms": 6498.93
+      }
+    }
+  },
+  "environment": {
+    "iceberg": "1.5.2",
+    "iceberg_rest": "28181",
+    "iceberg_rows": 10000005,
+    "iceberg_snapshot": "2937385032606762685",
+    "iceberg_table": "analytics.cancel_orders",
+    "lake_tidb": "24000",
+    "minio": "19010",
+    "native_tidb": "24001",
+    "spark": "3.5.3",
+    "tikv_rows": 1000000,
+    "tikv_table": "hybrid_perf.tikv_large_orders"
+  }
+}
