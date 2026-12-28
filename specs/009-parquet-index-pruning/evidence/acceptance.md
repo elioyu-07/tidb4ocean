@@ -33,3 +33,7 @@ row-group-only reference on the same pinned snapshot.
 - `TestArrowDecoderDecodePageRangesUsesRealFixture`: PASS; selected rows 0..9
   matched the complete decoder result.
 - `go test -race ./pkg/external/...`: PASS after the fixture integration.
+
+- `TestReaderUsesDictionaryMissBeforeDecode`: PASS; sparse fixture values
+  `{0,100}` with predicate `50` was pruned before decode and returned EOF with
+  `PrunedFiles=1`.
