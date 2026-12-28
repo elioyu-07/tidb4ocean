@@ -107,3 +107,21 @@ The supplied SQL must use the same pinned snapshot as the before/after/Spark
 matrix. Record result hashes, selected pages, transferred bytes,
 materialized bytes, and fallback reasons; an absent counter is a blocker, not a
 claimed performance win.
+
+## Current implementation evidence (2026-12-28)
+
+Completed local evidence:
+
+```bash
+go test ./pkg/external/... -count=1
+go test -tags=intest ./pkg/executor -run 'TestColumnar|TestExternalBatch|Test.*GroupedAggregation' -count=1
+go test -race ./pkg/external ./pkg/external/parquet ./pkg/external/scan -run 'Columnar|ReadPlan|Selection|Batch|Runtime' -count=1
+tests/release-gate/columnar_resource_safety.sh
+tests/release-gate/benchmark_columnar.sh
+```
+
+These cover typed decode, ownership/cancellation, filter selection, read-plan
+fallback, typed partial aggregation, diagnostics redaction, and repeated budget
+release. The real REST Catalog/S3 journey and before/after/Spark timing matrix
+remain release-gate work; no speedup is claimed until those counters and hashes
+are captured.

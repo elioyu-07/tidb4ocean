@@ -7,7 +7,7 @@ One bounded batch delivered across the external-source seam.
 | Field | Meaning | Invariants |
 |---|---|---|
 | `RowCount` | Number of logical rows in the batch | non-negative; every selected vector covers this count |
-| `Columns` | Typed vectors for projected columns | column order matches the projection contract |
+| `Columns` / `TypedColumns` | Typed vectors for projected columns; `Columns` remains the explicit Datum compatibility view | column order matches the projection contract |
 | `Projection` | Source/consumer column mapping | immutable while delivered |
 | `Selection` | Optional row bitmap or compact selected-row ranges | rows remain in original order; no duplicate positions |
 | `Nulls` | Per-vector NULL bitmap/validity state | NULL never becomes a zero value |

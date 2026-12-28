@@ -11,7 +11,9 @@ Decode(ctx, key, footer, projection) -> []ExternalBatch, error
 ```
 
 Each returned batch MUST contain exactly one payload (`Rows` or `Columnar`), a
-pinned snapshot identity, a schema fingerprint and byte accounting. The decoder
+pinned snapshot identity, a schema fingerprint and byte accounting. A
+`Columnar` payload prefers source-neutral typed primitive vectors; a Datum row
+view is created only by the explicit materialization adapter. The decoder
 MUST preserve source row order and MUST NOT return rows from a different object
 version.
 
@@ -35,7 +37,8 @@ Filter(batch, predicate, budget) -> (filteredBatch, SelectionStats, error)
 ```
 
 The filter MUST retain NULL and SQL three-valued logic semantics, preserve order,
-and return an unchanged/uncertain batch when the predicate is unsupported. It
+and return an unchanged/uncertain batch when the predicate is unsupported. A
+selected typed batch may compact vectors without materializing rejected rows. It
 MUST release discarded buffers and honor cancellation between batches.
 
 ## Late materialization
