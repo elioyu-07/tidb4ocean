@@ -7,6 +7,7 @@ package parquet
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	parquetformat "github.com/apache/arrow-go/v18/parquet"
@@ -66,4 +67,36 @@ func TestLoadIndexMetadataRejectsCancelledContext(t *testing.T) {
 	cancel()
 	_, err := LoadIndexMetadata(ctx, nil, "file.parquet", Footer{}, 0, 0, 0)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestLoadIndexMetadataReadsRealDictionaryBloomAndPageIndexFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "indexed.parquet", 0)
+	require.NoError(t, err)
+	indexes, err := LoadIndexMetadata(context.Background(), store, "indexed.parquet", footer, 0, 0, 0)
+	require.NoError(t, err)
+	require.True(t, indexes.Validated)
+	require.Len(t, indexes.Dictionary, 100)
+	require.NotNil(t, indexes.Bloom)
+	require.NotEmpty(t, indexes.ColumnPages)
+	require.NotEmpty(t, indexes.OffsetPages)
+	require.True(t, indexes.ColumnPages[0].HasMinMax)
+	require.Equal(t, int64(0), indexes.ColumnPages[0].FirstRow)
+}
+
+func TestArrowDecoderDecodePageRangesUsesRealFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "indexed.parquet", 0)
+	require.NoError(t, err)
+	decoder := ArrowDecoder{Store: store, BatchSize: 16}
+	batches, err := decoder.DecodePageRanges(context.Background(), "indexed.parquet", footer, []int{0}, []PageReadRange{{RowGroup: 0, RowStart: 0, RowEnd: 10, ColumnOrdinal: 0, Offset: 821, Length: 113, Ownership: "queued"}})
+	require.NoError(t, err)
+	require.NotEmpty(t, batches)
+	require.Len(t, batches[0].Rows, 10)
+	require.Equal(t, int64(0), batches[0].Rows[0][0].GetInt64())
+	require.Equal(t, int64(9), batches[0].Rows[9][0].GetInt64())
 }

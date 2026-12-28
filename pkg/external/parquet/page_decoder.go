@@ -102,6 +102,13 @@ func readPrimitiveColumnRange(reader file.ColumnChunkReader, start int64, rowCou
 	if reader.Descriptor().MaxRepetitionLevel() > 0 {
 		return nil, fmt.Errorf("%w: repeated Parquet columns", ErrPageRangeUnsupported)
 	}
+	// Prime the column reader once so dictionary pages are configured before
+	// SeekToRow resets the underlying page reader. Arrow's low-level seek path
+	// otherwise may start on a dictionary-encoded data page with an empty
+	// dictionary decoder.
+	if !reader.HasNext() {
+		return nil, reader.Err()
+	}
 	if err := reader.SeekToRow(start); err != nil {
 		return nil, err
 	}
