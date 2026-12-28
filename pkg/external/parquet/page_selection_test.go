@@ -54,3 +54,14 @@ func TestValidatePageReadRange(t *testing.T) {
 	require.Error(t, validatePageReadRange(PageReadRange{Offset: 90, Length: 20}, 100))
 	require.Error(t, validatePageReadRange(PageReadRange{Offset: 10, Length: 1, RowStart: 5, RowEnd: 4}, 100))
 }
+
+func TestSelectPageRangesRetainsMalformedPageMetadata(t *testing.T) {
+	group := RowGroupMetadata{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+		0: {Pages: []PageMetadata{{PageOrdinal: 0, FirstRow: 0, CompressedOffset: 100, CompressedSize: 0, HasMinMax: true, Min: int64(9), Max: int64(1)}}},
+	}}
+	ranges, decisions, err := SelectPageRanges(group, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}}, "7")
+	require.NoError(t, err)
+	require.Empty(t, ranges)
+	require.Len(t, decisions, 1)
+	require.Equal(t, "uncertain", decisions[0].Decision)
+}

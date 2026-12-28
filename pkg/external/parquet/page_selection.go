@@ -114,6 +114,9 @@ func pageMayMatchPredicate(page PageMetadata, predicate MetadataPredicate) (matc
 	if !page.HasMinMax {
 		return false, false
 	}
+	if boundsOrder := compareMetadataValues(page.Min, page.Max); boundsOrder == minCmpUnknown || boundsOrder > 0 {
+		return false, false
+	}
 	mayMatch := func(value any) bool {
 		minCmp := compareMetadataValues(value, page.Min)
 		maxCmp := compareMetadataValues(value, page.Max)
