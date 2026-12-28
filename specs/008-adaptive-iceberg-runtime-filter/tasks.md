@@ -33,7 +33,7 @@ or executor changes.
 
 - [ ] T004 [P] Add failing contract tests for exact-domain limits, count/size transition, range limits, separate collection modes, identity mismatch, cancellation, timeout, and residual safety in `pkg/external/dynamic_filter_test.go` based on `contracts/dynamic-filter.md`.
 - [X] T005 [P] Add failing data-model validation tests for `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, `max_ranges`, `max_summary_bytes`, and `wait_timeout` in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget`.
-- [ ] T006 [P] Add failing diagnostics tests proving raw key values, credentials, signed URLs, SQL text, and object-store secrets are excluded while collection mode, duration, completion, candidates, processed/skipped splits, row groups, rows, bytes, and fallback reason are retained in `pkg/external/scan/diagnostics_test.go` citing `data-model.md §DynamicFilterDiagnostics`.
+- [X] T006 [P] Add failing diagnostics tests proving raw key values, credentials, signed URLs, SQL text, and object-store secrets are excluded while collection mode, duration, completion, candidates, processed/skipped splits, row groups, rows, bytes, and fallback reason are retained in `pkg/external/scan/diagnostics_test.go` citing `data-model.md §DynamicFilterDiagnostics`.
 - [X] T007 Implement source-neutral `DynamicFilterDomain`, `DynamicFilterBudget`, `DynamicFilterDecision`, and `DynamicFilterDiagnostics` in `pkg/external/dynamic_filter.go`, including all constrained fields from `data-model.md §DynamicFilterBudget`, `§DynamicFilterDomain`, and `§DynamicFilterDecision`.
 - [X] T008 Extend `pkg/external/capabilities.go`, `pkg/external/reader_runtime.go`, and `pkg/external/scan/diagnostics.go` with adaptive-domain capability negotiation, split/row-group acceptance flags, classified fallback reasons, and redacted diagnostics while preserving the existing exact `join_key_collection` adapter.
 - [ ] T009 Run the foundational contract slice and record the red-to-green result in `specs/008-adaptive-iceberg-runtime-filter/evidence/foundation.md`.
@@ -117,7 +117,7 @@ verify no secrets/raw keys and no cross-snapshot reuse.
 
 ### Implementation for User Story 3
 
-- [ ] T033 [US3] Emit redacted dynamic-filter diagnostics from `pkg/external/reader_runtime.go` and `pkg/external/scan/diagnostics.go`, including `DynamicFilterDiagnostics` fields from `data-model.md §DynamicFilterDiagnostics`.
+- [X] T033 [US3] Emit redacted dynamic-filter diagnostics from `pkg/external/reader_runtime.go` and `pkg/external/scan/diagnostics.go`, including `DynamicFilterDiagnostics` fields from `data-model.md §DynamicFilterDiagnostics`.
 - [ ] T034 [US3] Thread `PinnedSnapshotIdentity` fields and filter readiness state through `pkg/external/catalog_context.go`, `pkg/external/iceberg/catalog_statement_resolver.go`, and `pkg/external/scan/model.go`, citing `data-model.md §PinnedSnapshotIdentity`.
 - [ ] T035 [US3] Render representation, transition/fallback, completion, split/row-group application, and source rows/bytes in `pkg/planner/core/explain.go` through the existing source-neutral diagnostics seam only.
 - [ ] T036 [US3] Run the deterministic US3 suite and record redaction, explain stability, snapshot pinning, and cancellation evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us3-observability.md`.
