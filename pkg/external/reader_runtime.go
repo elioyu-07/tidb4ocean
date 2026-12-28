@@ -95,7 +95,14 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	for _, reason := range negotiated.FallbackReasons {
 		fallbacks[string(reason)]++
 	}
-	return externalscan.PushdownDiagnostic{RequestedOperations: requested, AcceptedOperations: accepted, ResidualFilter: negotiated.ResidualFilter, Fallbacks: fallbacks}
+	diagnostic := externalscan.PushdownDiagnostic{RequestedOperations: requested, AcceptedOperations: accepted, ResidualFilter: negotiated.ResidualFilter, Fallbacks: fallbacks}
+	if negotiated.DynamicFilterDomain != nil {
+		diagnostic.DynamicFilter = &externalscan.DynamicFilterDiagnostic{
+			Representation: string(negotiated.DynamicFilterDomain.Representation),
+			CollectionMode: string(negotiated.DynamicFilterDomain.CollectionMode),
+		}
+	}
+	return diagnostic
 }
 
 // NewParallelReaderWithObjectContext uses the optional bounded split seam. It
