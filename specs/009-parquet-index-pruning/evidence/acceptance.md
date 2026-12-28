@@ -37,3 +37,8 @@ row-group-only reference on the same pinned snapshot.
 - `TestReaderUsesDictionaryMissBeforeDecode`: PASS; sparse fixture values
   `{0,100}` with predicate `50` was pruned before decode and returned EOF with
   `PrunedFiles=1`.
+
+- `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
+  compose deployment has REST Catalog and TiDB containers but no available
+  MinIO/S3 fixture service for this feature's object-store journey. No release
+  latency or end-to-end result claim is made from this run.
