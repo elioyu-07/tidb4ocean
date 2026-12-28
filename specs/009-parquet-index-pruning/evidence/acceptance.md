@@ -81,3 +81,11 @@ was faster in this sample. Result hashes matched for every case. The current
 SQL metrics view exposed row-group/file counters but not page-level counters in
 this deployment, so page request/byte attribution still needs the final release
 image/schema gate before making a page-pruning claim.
+
+### Reader-reuse follow-up
+
+Commit `c8bd67c` reuses one Arrow ParquetReader across optional-index loads in a
+file. Spot checks after the change measured equality hit 329 ms P50, equality
+miss 215 ms P50, and full SUM 614 ms P50; this did not materially change the
+selective equality overhead, so the full matrix above remains the conservative
+three-way comparison and further profiling is required.
