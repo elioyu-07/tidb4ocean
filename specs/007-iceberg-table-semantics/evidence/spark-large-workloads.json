@@ -1,0 +1,77 @@
+{
+  "cases": {
+    "filtered_join_count": {
+      "intermediate_rows": 1000000,
+      "result_rows": 1,
+      "spark": {
+        "p50_ms": 9658.5,
+        "p95_ms": 10065.31,
+        "result_rows": 1,
+        "runtime_filters": []
+      },
+      "tidb": {
+        "p50_ms": 7718.17,
+        "p95_ms": 7742.91,
+        "read_files": 14,
+        "source_bytes": 720000360,
+        "source_rows": 10000005
+      }
+    },
+    "full_join_count": {
+      "intermediate_rows": 10000000,
+      "result_rows": 1,
+      "spark": {
+        "p50_ms": 20686.44,
+        "p95_ms": 22400.64,
+        "result_rows": 1,
+        "runtime_filters": []
+      },
+      "tidb": {
+        "p50_ms": 12628.77,
+        "p95_ms": 13266.84,
+        "read_files": 14,
+        "source_bytes": 720000360,
+        "source_rows": 10000005
+      }
+    },
+    "group_by_join": {
+      "intermediate_rows": 10000000,
+      "result_rows": 1000,
+      "spark": {
+        "p50_ms": 30582.85,
+        "p95_ms": 31862.67,
+        "result_rows": 1000,
+        "runtime_filters": []
+      },
+      "tidb": {
+        "p50_ms": 10991.08,
+        "p95_ms": 11398.4,
+        "read_files": 14
+      }
+    },
+    "large_result_1m": {
+      "intermediate_rows": 1000000,
+      "result_rows": 1000000,
+      "spark": {
+        "p50_ms": 16195.34,
+        "p95_ms": 16208.57,
+        "result_rows": 1000000,
+        "runtime_filters": []
+      },
+      "tidb": {
+        "p50_ms": 13043.44,
+        "p95_ms": 13130.0,
+        "read_files": 14
+      }
+    }
+  },
+  "environment": {
+    "iceberg": "1.5.2",
+    "iceberg_files": 14,
+    "iceberg_rows": 10000005,
+    "iceberg_table": "analytics.cancel_orders_big",
+    "spark": "3.5.3",
+    "tikv_rows": 10000000,
+    "tikv_table": "stress_perf.tikv_10m_orders"
+  }
+}
