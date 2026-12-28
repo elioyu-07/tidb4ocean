@@ -103,6 +103,8 @@ func TestBloomAdapterUsesPhysicalEncoding(t *testing.T) {
 	bloom := bloomAdapter{filter: indexTestBloom{values: map[uint64]bool{hasher.Sum64([]byte{42, 0, 0, 0, 0, 0, 0, 0}): true}}, physicalType: parquetformat.Types.Int64}
 	require.True(t, bloom.MayContain(int64(42)))
 	require.False(t, bloom.MayContain(int64(43)))
+	require.True(t, (bloomAdapter{physicalType: parquetformat.Types.Int64}).MayContain(int64(43)))
+	require.True(t, (bloomAdapter{filter: indexTestBloom{}, physicalType: parquetformat.Types.Int96}).MayContain([]byte("unknown")))
 }
 
 func TestLoadIndexMetadataRejectsCancelledContext(t *testing.T) {
@@ -145,6 +147,20 @@ func TestArrowDecoderDecodePageRangesUsesRealFixture(t *testing.T) {
 	require.Len(t, batches[0].Rows, 10)
 	require.Equal(t, int64(0), batches[0].Rows[0][0].GetInt64())
 	require.Equal(t, int64(9), batches[0].Rows[9][0].GetInt64())
+}
+
+func TestArrowDecoderDecodePageRangesNilProjectionReadsAllColumns(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "indexed.parquet", 0)
+	require.NoError(t, err)
+	decoder := ArrowDecoder{Store: store, BatchSize: 16}
+	batches, err := decoder.DecodePageRanges(context.Background(), "indexed.parquet", footer, nil, []PageReadRange{{RowGroup: 0, RowStart: 0, RowEnd: 10, ColumnOrdinal: 0, Offset: 821, Length: 113, Ownership: "queued"}})
+	require.NoError(t, err)
+	require.NotEmpty(t, batches)
+	require.Len(t, batches[0].Rows, 10)
+	require.NotEmpty(t, batches[0].Rows[0])
 }
 
 func TestReaderUsesDictionaryMissBeforeDecode(t *testing.T) {

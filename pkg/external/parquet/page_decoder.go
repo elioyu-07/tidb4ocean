@@ -44,6 +44,18 @@ func (d ArrowDecoder) DecodePageRanges(ctx context.Context, key string, footer F
 		return nil, err
 	}
 	defer reader.Close()
+	if projection == nil {
+		// pqarrow treats a nil projection as "all columns". Preserve that
+		// contract for the page-range path; otherwise a predicate-enabled scan
+		// with no explicit projection would silently return zero-column rows.
+		if reader.NumRowGroups() == 0 {
+			return nil, fmt.Errorf("%w: Parquet file has no row groups", ErrPageRangeUnsupported)
+		}
+		projection = make([]int, reader.RowGroup(0).NumColumns())
+		for i := range projection {
+			projection[i] = i
+		}
+	}
 	ordered := append([]PageReadRange(nil), ranges...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].RowGroup != ordered[j].RowGroup {

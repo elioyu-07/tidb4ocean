@@ -438,6 +438,12 @@ func TestPruneRowGroupsUsesMinMaxDictionaryBloomAndRetainsUncertain(t *testing.T
 	require.Equal(t, rowGroupPruned, decisions[1].Decision)
 	require.Equal(t, "dictionary", decisions[1].Source)
 	require.Equal(t, rowGroupRetainedUncertain, decisions[3].Decision)
+
+	selected, decisions = PruneRowGroups([]RowGroupMetadata{{Index: 4, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{
+		0: {Bloom: testBloom{int64(20): false, int64(21): false}},
+	}}}, []MetadataPredicate{{Column: 0, Operation: PredicateIn, Value: []int64{20, 21}}})
+	require.Empty(t, selected)
+	require.Equal(t, "bloom", decisions[0].Source)
 }
 
 func TestPruneRowGroupsHonorsNullSemanticsAndPageIndex(t *testing.T) {

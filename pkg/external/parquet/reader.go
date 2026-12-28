@@ -231,6 +231,18 @@ func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredica
 				return rowGroupPruned, "dictionary", "dictionary excludes collection values"
 			}
 		}
+		if column.Bloom != nil {
+			mayContain := false
+			for _, candidate := range values {
+				if column.Bloom.MayContain(candidate) {
+					mayContain = true
+					break
+				}
+			}
+			if !mayContain {
+				return rowGroupPruned, "bloom", "Bloom filter excludes collection values"
+			}
+		}
 		if column.HasMinMax {
 			boundsOrder := compareMetadataValues(column.Min, column.Max)
 			if boundsOrder == minCmpUnknown || boundsOrder > 0 {

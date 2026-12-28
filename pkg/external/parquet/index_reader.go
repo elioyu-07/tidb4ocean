@@ -134,7 +134,7 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 	if bloom, bloomErr := bloomReader.GetColumnBloomFilter(column); bloomErr != nil {
 		return IndexMetadataSet{}, bloomErr
 	} else if bloom != nil {
-		result.Bloom = bloomAdapter{filter: bloom, physicalType: physicalType}
+		result.Bloom = bloomAdapter{filter: bloom, physicalType: physicalType, typeLength: columnReader.Descriptor().TypeLength()}
 	}
 
 	// ColumnIndex and OffsetIndex are optional and lazily loaded through Arrow's
@@ -163,6 +163,16 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		}
 		if len(result.ColumnPages) > 0 && len(result.OffsetPages) > 0 && len(result.ColumnPages) != len(result.OffsetPages) {
 			return IndexMetadataSet{}, fmt.Errorf("Parquet page index length mismatch: column=%d offset=%d", len(result.ColumnPages), len(result.OffsetPages))
+		}
+		if len(result.OffsetPages) > 0 {
+			if result.OffsetPages[0].FirstRow != 0 {
+				return IndexMetadataSet{}, fmt.Errorf("Parquet OffsetIndex must begin at row 0, got %d", result.OffsetPages[0].FirstRow)
+			}
+			for i, page := range result.OffsetPages {
+				if page.FirstRow >= rg.NumRows() {
+					return IndexMetadataSet{}, fmt.Errorf("Parquet OffsetIndex page %d starts at row %d outside row group size %d", i, page.FirstRow, rg.NumRows())
+				}
+			}
 		}
 		for i := range result.ColumnPages {
 			result.ColumnPages[i].PageOrdinal = i
@@ -211,11 +221,18 @@ func safeDictionaryPage(reader file.PageReader) (page *file.DictionaryPage, err 
 type bloomAdapter struct {
 	filter       metadata.BloomFilter
 	physicalType parquetformat.Type
+	typeLength   int
 }
 
 func (b bloomAdapter) MayContain(value any) bool {
+	if b.filter == nil {
+		return true
+	}
 	encoded, ok := encodeBloomValue(value, b.physicalType)
 	if !ok {
+		return true
+	}
+	if b.physicalType == parquetformat.Types.FixedLenByteArray && b.typeLength > 0 && len(encoded) != b.typeLength {
 		return true
 	}
 	return b.filter.CheckHash(b.filter.Hasher().Sum64(encoded))
