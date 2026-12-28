@@ -12,6 +12,7 @@ on:
       - "pkg/executor/external_table*"
       - "pkg/executor/infoschema_reader.go"
       - "specs/002-external-scan-parallel/**"
+      - "specs/009-parquet-index-pruning/**"
   pull_request:
     paths:
       - "pkg/external/scan/**"
@@ -21,6 +22,7 @@ on:
       - "pkg/executor/external_table*"
       - "pkg/executor/infoschema_reader.go"
       - "specs/002-external-scan-parallel/**"
+      - "specs/009-parquet-index-pruning/**"
 
 permissions:
   contents: read
@@ -44,3 +46,5 @@ jobs:
         run: go test -race -tags=intest ./pkg/external/... -run 'TestParallel|TestExternal' -count=1
       - name: Verify focused Bazel target declaration
         run: grep -q 'name = "scan_test"' pkg/external/scan/BUILD.bazel
+      - name: Validate Parquet index-pruning evidence schema
+        run: python3 specs/009-parquet-index-pruning/evidence/validate.py
