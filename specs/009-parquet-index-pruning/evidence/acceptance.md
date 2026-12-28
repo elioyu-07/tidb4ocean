@@ -38,6 +38,13 @@ row-group-only reference on the same pinned snapshot.
   `{0,100}` with predicate `50` was pruned before decode and returned EOF with
   `PrunedFiles=1`.
 
+- Fixture: `pkg/external/parquet/testdata/indexed_multi_page.parquet` (100,000
+  deterministic int64 rows, dictionary encoding, 128-byte data pages, Snappy,
+  ColumnIndex and OffsetIndex written by PyArrow 26.0.1).
+- `TestMultiPageFixtureSelectionAndDecodeAvoidsDisjointBounds`: PASS; selecting
+  equality `5` retained only pages whose bounds could contain the value and
+  decoded rows remained below the disjoint `100..109` range.
+
 - `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
   compose deployment has REST Catalog and TiDB containers but no available
   MinIO/S3 fixture service for this feature's object-store journey. No release

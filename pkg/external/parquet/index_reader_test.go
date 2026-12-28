@@ -178,3 +178,59 @@ func TestReaderUsesDictionaryMissBeforeDecode(t *testing.T) {
 	require.Equal(t, int64(1), metrics.PrunedFiles)
 	require.Greater(t, metrics.PrunedRowGroups, int64(0))
 }
+
+func TestReaderPageRangePathKeepsImplicitProjection(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_dictionary_bloom_page_index.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	reader := NewReaderWithPushdown(store, []string{"indexed.parquet"}, PushdownOptions{
+		RowGroupPredicates: []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(0)}},
+	}, ArrowDecoder{Store: store, BatchSize: 16}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.NotEmpty(t, batch.Rows)
+	require.NotEmpty(t, batch.Rows[0])
+}
+
+func TestLoadIndexMetadataReadsMultiPageFixture(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_multi_page.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"multi.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "multi.parquet", 0)
+	require.NoError(t, err)
+	indexes, err := LoadIndexMetadata(context.Background(), store, "multi.parquet", footer, 0, 0, 0)
+	require.NoError(t, err)
+	require.Greater(t, len(indexes.ColumnPages), 1)
+	require.Len(t, indexes.ColumnPages, len(indexes.OffsetPages))
+}
+
+func TestMultiPageFixtureSelectionAndDecodeAvoidsDisjointBounds(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_multi_page.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"multi.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "multi.parquet", 0)
+	require.NoError(t, err)
+	groups, err := InspectRowGroupsFromStore(context.Background(), store, "multi.parquet", footer, 0)
+	require.NoError(t, err)
+	ranges, decisions, err := SelectPageRanges(groups[0], []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}}, "snapshot-1")
+	require.NoError(t, err)
+	require.NotEmpty(t, ranges)
+	pruned := 0
+	for _, decision := range decisions {
+		if decision.Decision == "pruned" {
+			pruned++
+		}
+	}
+	require.Greater(t, pruned, 0)
+	batches, err := (ArrowDecoder{Store: store, BatchSize: 1024}).DecodePageRanges(context.Background(), "multi.parquet", footer, []int{0}, ranges)
+	require.NoError(t, err)
+	var rows int
+	for _, batch := range batches {
+		for _, row := range batch.Rows {
+			rows++
+			require.Less(t, row[0].GetInt64(), int64(100))
+		}
+	}
+	require.Greater(t, rows, 0)
+}
