@@ -225,6 +225,24 @@ object-store caching/prefetch and lifecycle compaction. Only the 4.4x/6.3x
 selective-key measurements above are observed gains; all other items require a
 paired benchmark before assigning a percentage.
 
+### Mature engine references for adaptive filtering
+
+Trino's [Dynamic filtering documentation](https://trino.io/docs/current/admin/dynamic-filtering.html)
+describes the exact state machine we should borrow: collect distinct values up
+to `max-distinct-values`/`max-size`; when those limits are exceeded, switch to
+min/max range collection bounded by `range-row-limit`; push the resulting
+predicate into the connector and use it for split/partition pruning. Trino
+also documents that correlated, monotonic dimension keys make the coarser
+min/max representation useful even when the distinct set is large.
+
+The [Trino Iceberg connector reference](https://trino.io/docs/current/connector/iceberg.html)
+adds `iceberg.domain-compaction-threshold` for compacting oversized OR/IN
+domains and Parquet Bloom-filter column settings. Spark provides a related
+reference in its [runtime Bloom-filter configuration](https://spark.apache.org/docs/latest/configuration.html)
+(`spark.sql.optimizer.runtime.bloomFilter.*`) and adaptive/dynamic partition
+pruning. These are reference designs, not claims that the current TiDB
+connector already implements those exact knobs.
+
 ## Evidence and limitations
 
 The detailed raw EXPLAIN ANALYZE transcript is `/tmp/explain-stress.log` from
