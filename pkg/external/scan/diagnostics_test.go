@@ -61,6 +61,15 @@ func TestScanDiagnosticTracksReadPathMetrics(t *testing.T) {
 	}
 }
 
+func TestScanDiagnosticTracksPageIndexFacts(t *testing.T) {
+	d := NewDiagnosticRecorder(SourceIdentity{}, "101")
+	d.AddPages(4, 7, 2)
+	redacted := d.Snapshot().Redacted()
+	if redacted["selected_pages"] != int64(4) || redacted["pruned_pages"] != int64(7) || redacted["retained_uncertain_pages"] != int64(2) {
+		t.Fatalf("page-index metrics missing: %#v", redacted)
+	}
+}
+
 func TestPushdownDiagnosticRedactsAndTracksTruthfulOperations(t *testing.T) {
 	diagnostic := PushdownDiagnostic{
 		RequestedOperations:    []string{"projection", "filter"},
