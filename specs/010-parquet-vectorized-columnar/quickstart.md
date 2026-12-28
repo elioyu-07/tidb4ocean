@@ -122,6 +122,16 @@ tests/release-gate/benchmark_columnar.sh
 
 These cover typed decode, ownership/cancellation, filter selection, read-plan
 fallback, typed partial aggregation, diagnostics redaction, and repeated budget
-release. The real REST Catalog/S3 journey and before/after/Spark timing matrix
-remain release-gate work; no speedup is claimed until those counters and hashes
-are captured.
+release.
+
+The completed real-environment evidence, including the exact Catalog/S3 gate
+command, EXPLAIN ANALYZE row-group/page decisions, result hashes, fallback
+reasons, and the three-way TiDB-before/TiDB-after/Spark matrix, is recorded in
+[`evidence/real-gate-2026-12-28.md`](evidence/real-gate-2026-12-28.md).
+
+`tests/release-gate/acceptance.sh` supports the optional
+`COLUMNAR_EVIDENCE_FILE=/path/to/file` variable. When set, the selective,
+residual, EXPLAIN, scan-metrics, and result-hash output is tee'd to that file
+for T022/T029 review. The current metrics surface exposes source/transferred
+bytes and row-group decisions, but not typed-vector materialized bytes; this is
+recorded as an observability blocker rather than a claimed performance win.

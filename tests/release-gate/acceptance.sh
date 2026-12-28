@@ -12,6 +12,23 @@ MYSQL=(mysql --protocol=tcp -h 127.0.0.1)
 sql_lake() { "${MYSQL[@]}" -P "$LAKE_PORT" -uroot "$@"; }
 sql_native() { "${MYSQL[@]}" -P "$NATIVE_PORT" -uroot "$@"; }
 
+# When COLUMNAR_EVIDENCE_FILE is set, keep the operator-visible SQL output
+# needed to review page decisions, transferred bytes, residual/fallback facts,
+# and result checks.  The release gate still prints the same output to stdout;
+# this is an opt-in tee rather than a second metrics implementation.
+columnar_sql() {
+  local label=$1
+  local statement=$2
+  if [[ -n "${COLUMNAR_EVIDENCE_FILE:-}" ]]; then
+    {
+      printf '\n-- %s --\n' "$label"
+      sql_lake -e "$statement"
+    } | tee -a "$COLUMNAR_EVIDENCE_FILE"
+  else
+    sql_lake -e "$statement"
+  fi
+}
+
 required_env() {
   if [[ -z "${EXTERNAL_CATALOG_DDL:-}" ]]; then
     echo 'EXTERNAL_CATALOG_DDL must be supplied; legacy EXTERNAL_TABLE_DDL requires ALLOW_LEGACY_EXTERNAL_TABLE_DDL=1' >&2
@@ -48,24 +65,31 @@ sql_lake -e "${COUNT_SQL:-SELECT COUNT(*) FROM lake_orders;}"
 sql_lake -e "${PARTITION_SQL:-SELECT COUNT(*) FROM lake_orders WHERE region = 'us';}"
 if [[ -n "${COLUMNAR_SELECTIVE_SQL:-}" ]]; then
   echo '  columnar selective projection'
-  sql_lake -e "$COLUMNAR_SELECTIVE_SQL"
+  columnar_sql 'columnar selective projection' "$COLUMNAR_SELECTIVE_SQL"
 fi
 if [[ -n "${COLUMNAR_RESIDUAL_SQL:-}" ]]; then
   echo '  columnar residual filter'
-  sql_lake -e "$COLUMNAR_RESIDUAL_SQL"
+  columnar_sql 'columnar residual filter' "$COLUMNAR_RESIDUAL_SQL"
 fi
 
 echo '[4/8] Native/External hybrid query'
 sql_lake -e "${HYBRID_SQL:-SELECT n.id, e.payload FROM native_lookup n JOIN lake_orders e ON e.id = n.id LIMIT 10;}"
 
 echo '[5/8] EXPLAIN and ScanMetrics'
-sql_lake -e "${EXPLAIN_SQL:-EXPLAIN SELECT id FROM lake_orders WHERE id > 0 LIMIT 10;}"
+columnar_sql 'EXPLAIN' "${EXPLAIN_SQL:-EXPLAIN SELECT id FROM lake_orders WHERE id > 0 LIMIT 10;}"
 sql_lake -e "${METRICS_SQL:-SELECT * FROM information_schema.tidb_external_scan_metrics;}"
 if [[ -n "${COLUMNAR_METRICS_SQL:-}" ]]; then
-  sql_lake -e "$COLUMNAR_METRICS_SQL"
+  columnar_sql 'columnar scan metrics' "$COLUMNAR_METRICS_SQL"
 fi
 if [[ -n "${COLUMNAR_HASH_CMD:-}" ]]; then
-  bash -c "$COLUMNAR_HASH_CMD"
+  if [[ -n "${COLUMNAR_EVIDENCE_FILE:-}" ]]; then
+    {
+      printf '\n-- result hashes/benchmark --\n'
+      bash -c "$COLUMNAR_HASH_CMD"
+    } | tee -a "$COLUMNAR_EVIDENCE_FILE"
+  else
+    bash -c "$COLUMNAR_HASH_CMD"
+  fi
 fi
 
 echo '[6/8] Snapshot stability and visibility'
