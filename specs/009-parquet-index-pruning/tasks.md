@@ -45,7 +45,7 @@ that all stories consume.
 
 - [ ] T008 [P] [US1] Add real-fixture tests in `pkg/external/parquet/index_reader_test.go` that decode dictionary pages for supported physical/logical types and reject unsupported encodings without pruning.
 - [ ] T009 [P] [US1] Add Bloom reader tests in `pkg/external/parquet/index_reader_test.go` for valid XXH64 filters, false positives, missing filters, malformed headers, and short reads; assert positive/unknown results retain candidates.
-- [ ] T010 [P] [US1] Add pruning integration tests in `pkg/external/parquet/reader_test.go` for equality and `IN` dictionary/Bloom misses, hits, NULL behavior, residual predicates, and result equivalence.
+- [X] T010 [P] [US1] Add pruning integration tests in `pkg/external/parquet/reader_test.go` for equality and `IN` dictionary/Bloom misses, hits, NULL behavior, residual predicates, and result equivalence.
 
 ### Implementation for User Story 1
 
@@ -53,7 +53,7 @@ that all stories consume.
 - [X] T012 [US1] Implement the Arrow-backed Bloom adapter in `pkg/external/parquet/index_reader.go`, validate header/hash/size and expose only conservative `MayContain`; populate `IndexMetadataSet.bloom` and `IndexMetadataSet.validated` per `data-model.md`.
 - [X] T013 [US1] Integrate dictionary/Bloom negative proofs into `PruneRowGroups` in `pkg/external/parquet/reader.go`, preserving min/max and residual fallback for every positive/unknown result.
 - [ ] T014 [US1] Add redacted dictionary/Bloom pruning decisions to existing scan metrics/diagnostics, populating `IndexPruningDecision.source`, `decision`, `unit_kind`, `predicate_kind`, and `reason` from `data-model.md` without paths or SQL.
-- [ ] T015 [US1] Add an end-to-end `ArrowDecoder`/`Reader` test in `pkg/external/parquet/arrow_decoder_test.go` proving dictionary/Bloom pruning reduces remote work without changing rows, types, NULLs, or ordering.
+- [X] T015 [US1] Add an end-to-end `ArrowDecoder`/`Reader` test in `pkg/external/parquet/arrow_decoder_test.go` proving dictionary/Bloom pruning reduces remote work without changing rows, types, NULLs, or ordering.
 
 **Checkpoint**: US1 is independently demonstrable and safe; no page-index work is required to use dictionary/Bloom pruning.
 

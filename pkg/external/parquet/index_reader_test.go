@@ -7,6 +7,7 @@ package parquet
 
 import (
 	"context"
+	"io"
 	"os"
 	"testing"
 
@@ -99,4 +100,20 @@ func TestArrowDecoderDecodePageRangesUsesRealFixture(t *testing.T) {
 	require.Len(t, batches[0].Rows, 10)
 	require.Equal(t, int64(0), batches[0].Rows[0][0].GetInt64())
 	require.Equal(t, int64(9), batches[0].Rows[9][0].GetInt64())
+}
+
+func TestReaderUsesDictionaryMissBeforeDecode(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_sparse_dictionary_bloom.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"sparse.parquet": data}}
+	reader := NewReaderWithPushdown(store, []string{"sparse.parquet"}, PushdownOptions{
+		Projection:         []int{0},
+		RowGroupPredicates: []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(50)}},
+	}, ArrowDecoder{Store: store, BatchSize: 16}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.ErrorIs(t, err, io.EOF)
+	metrics := reader.ScanMetrics()
+	require.Equal(t, int64(1), metrics.PrunedFiles)
+	require.Greater(t, metrics.PrunedRowGroups, int64(0))
 }
