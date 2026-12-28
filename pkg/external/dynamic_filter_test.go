@@ -129,3 +129,15 @@ func TestAwaitDynamicFilterHonorsCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, timedOut)
 }
+
+func TestDynamicFilterNegotiationFailsClosedForUnknownDomain(t *testing.T) {
+	unknown := &external.DynamicFilterDomain{
+		Representation: external.DynamicFilterUnknown, Column: "id",
+		CollectionMode: external.DynamicFilterPrePartitioned, SnapshotContext: testDynamicFilterSnapshot(),
+	}
+	negotiated := external.Negotiate(external.CapabilitySet{Bits: external.CapabilityDynamicFilterDomain}, external.PushdownRequest{
+		DynamicFilter: unknown, SnapshotContext: unknown.SnapshotContext,
+	})
+	require.False(t, negotiated.DynamicFilterAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackDynamicFilterUnsupported)
+}

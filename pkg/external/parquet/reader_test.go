@@ -198,6 +198,21 @@ func TestPruneRowGroupsAppliesJoinKeyCollectionBounds(t *testing.T) {
 	require.Equal(t, rowGroupPruned, decisions[0].Decision)
 }
 
+func TestPruneRowGroupsAppliesAdaptiveRangeBounds(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(0), Max: int64(99)}}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(200), Max: int64(299)}}},
+	}
+	predicates := []MetadataPredicate{
+		{Column: 0, Operation: PredicateGreaterEqual, Value: int64(100)},
+		{Column: 0, Operation: PredicateLessEqual, Value: int64(199)},
+	}
+	selected, decisions := PruneRowGroups(groups, predicates)
+	require.Empty(t, selected)
+	require.Equal(t, rowGroupPruned, decisions[0].Decision)
+	require.Equal(t, rowGroupPruned, decisions[1].Decision)
+}
+
 func TestPruneRowGroupsBoundedMatchesSerialOrder(t *testing.T) {
 	groups := []RowGroupMetadata{
 		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},

@@ -31,3 +31,13 @@ func TestPruneTasksByDynamicFilterRetainsUnknownBounds(t *testing.T) {
 	require.Equal(t, tasks[1], selected[0])
 	require.Equal(t, tasks[2], selected[1])
 }
+
+func TestPruneTasksByDynamicFilterRejectsOutOfRangeFile(t *testing.T) {
+	domain := external.DynamicFilterDomain{
+		Representation: external.DynamicFilterRange, Column: "id",
+		Ranges:         []external.DynamicFilterInterval{{Min: 100, Max: 199}},
+		CollectionMode: external.DynamicFilterPrePartitioned, SnapshotContext: dynamicFilterSnapshot(),
+	}
+	tasks := []ScanTask{{LowerBounds: map[string]any{"id": int64(0)}, UpperBounds: map[string]any{"id": int64(99)}}}
+	require.Empty(t, pruneTasksByDynamicFilter(tasks, domain))
+}
