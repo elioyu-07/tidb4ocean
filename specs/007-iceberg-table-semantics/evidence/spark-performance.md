@@ -63,7 +63,12 @@ same hash in both engines. Querying the old name fails in TiDB, proving the
 comparison uses the current logical name rather than ordinal fallback.
 Snapshot repeat hashes are stable in both engines.
 
-## Cancellation / failure scenario
+## Failure classification and cancellation scenario
+
+Missing-table failure was measured with seven fresh client calls: TiDB P50/P95
+`14.52/15.29 ms`, Spark P50/P95 `27.48/30.04 ms`. TiDB returned the classified
+`iceberg table not found` error; Spark returned its native
+`TABLE_OR_VIEW_NOT_FOUND` AnalysisException. Both failed without a result.
 
 The existing TiDB release-gate cancellation check remains green: query `2097340`
 was interrupted with no partial result. Spark job-group cancellation was also
