@@ -103,12 +103,57 @@ func cloneCounters(source map[string]int64) map[string]int64 {
 	return copy
 }
 
+// ScanDiagnosticExtension contains redacted facts for the typed batch path.
+// It deliberately stores counts and phase names, never object paths, secrets,
+// raw predicates, or unpinned snapshot metadata.
+type ScanDiagnosticExtension struct {
+	BatchCount                int64
+	AverageBatchRows          int64
+	MaxBatchRows              int64
+	TypedVectorDecodeRows     int64
+	TypedVectorDecodeBytes    int64
+	SelectedColumns           []int
+	MaterializedColumns       []int
+	SelectionDensity          float64
+	LateMaterializationRows   int64
+	BatchAggregateRows        int64
+	BatchAggregateGroups      int64
+	BatchFallbacks            map[string]int64
+	BatchAdmissionReasons     map[string]int64
+	PhaseTimings              map[string]time.Duration
+	MemoryResourceLimitEvents int64
+}
+
+func (d ScanDiagnosticExtension) Redacted() map[string]any {
+	return map[string]any{
+		"batch_count": d.BatchCount, "average_batch_rows": d.AverageBatchRows, "max_batch_rows": d.MaxBatchRows,
+		"typed_vector_decode_rows": d.TypedVectorDecodeRows, "typed_vector_decode_bytes": d.TypedVectorDecodeBytes,
+		"selected_columns":     append([]int(nil), d.SelectedColumns...),
+		"materialized_columns": append([]int(nil), d.MaterializedColumns...),
+		"selection_density":    d.SelectionDensity, "late_materialization_rows": d.LateMaterializationRows,
+		"batch_aggregate_rows": d.BatchAggregateRows, "batch_aggregate_groups": d.BatchAggregateGroups,
+		"batch_fallbacks": cloneCounters(d.BatchFallbacks), "batch_admission_reasons": cloneCounters(d.BatchAdmissionReasons),
+		"phase_timings": cloneDurations(d.PhaseTimings), "memory_resource_limit_events": d.MemoryResourceLimitEvents,
+	}
+}
+
+func cloneDiagnosticExtension(source ScanDiagnosticExtension) ScanDiagnosticExtension {
+	clone := source
+	clone.SelectedColumns = append([]int(nil), source.SelectedColumns...)
+	clone.MaterializedColumns = append([]int(nil), source.MaterializedColumns...)
+	clone.BatchFallbacks = cloneCounters(source.BatchFallbacks)
+	clone.BatchAdmissionReasons = cloneCounters(source.BatchAdmissionReasons)
+	clone.PhaseTimings = cloneDurations(source.PhaseTimings)
+	return clone
+}
+
 // ScanDiagnostic is a redacted, connector-neutral runtime summary. It contains
 // facts needed by EXPLAIN/runtime surfaces, never credential material.
 type ScanDiagnostic struct {
 	SourceIdentity             SourceIdentity
 	SnapshotID                 string
 	Pushdown                   PushdownDiagnostic
+	Columnar                   ScanDiagnosticExtension
 	SelectedFiles              int64
 	PrunedFiles                int64
 	ReadFiles                  int64
@@ -151,6 +196,7 @@ func (d ScanDiagnostic) Redacted() map[string]any {
 		"table":                         d.SourceIdentity.Table,
 		"snapshot_id":                   d.SnapshotID,
 		"pushdown":                      d.Pushdown.Redacted(),
+		"columnar":                      d.Columnar.Redacted(),
 		"selected_files":                d.SelectedFiles,
 		"pruned_files":                  d.PrunedFiles,
 		"read_files":                    d.ReadFiles,
@@ -198,8 +244,88 @@ type DiagnosticRecorder struct {
 }
 
 func NewDiagnosticRecorder(identity SourceIdentity, snapshotID string) *DiagnosticRecorder {
-	return &DiagnosticRecorder{d: ScanDiagnostic{SourceIdentity: identity, SnapshotID: snapshotID, PhaseTimings: make(map[string]time.Duration)}, sensitive: make(map[string]string)}
+	return &DiagnosticRecorder{d: ScanDiagnostic{SourceIdentity: identity, SnapshotID: snapshotID, PhaseTimings: make(map[string]time.Duration), Columnar: ScanDiagnosticExtension{BatchFallbacks: make(map[string]int64), BatchAdmissionReasons: make(map[string]int64), PhaseTimings: make(map[string]time.Duration)}}, sensitive: make(map[string]string)}
 }
+func (r *DiagnosticRecorder) AddColumnarBatch(rows, typedBytes int64) {
+	r.mu.Lock()
+	r.d.Columnar.BatchCount++
+	r.d.Columnar.TypedVectorDecodeRows += rows
+	r.d.Columnar.TypedVectorDecodeBytes += typedBytes
+	if rows > r.d.Columnar.MaxBatchRows {
+		r.d.Columnar.MaxBatchRows = rows
+	}
+	if r.d.Columnar.BatchCount == 1 {
+		r.d.Columnar.AverageBatchRows = rows
+	} else {
+		total := r.d.Columnar.AverageBatchRows*(r.d.Columnar.BatchCount-1) + rows
+		r.d.Columnar.AverageBatchRows = total / r.d.Columnar.BatchCount
+	}
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) SetColumnarColumns(selected, materialized []int) {
+	r.mu.Lock()
+	r.d.Columnar.SelectedColumns = append([]int(nil), selected...)
+	r.d.Columnar.MaterializedColumns = append([]int(nil), materialized...)
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddColumnarFallback(reason string) {
+	if reason == "" {
+		reason = "unspecified"
+	}
+	r.mu.Lock()
+	if r.d.Columnar.BatchFallbacks == nil {
+		r.d.Columnar.BatchFallbacks = make(map[string]int64)
+	}
+	r.d.Columnar.BatchFallbacks[reason]++
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddColumnarAdmission(reason string) {
+	if reason == "" {
+		reason = "unspecified"
+	}
+	r.mu.Lock()
+	if r.d.Columnar.BatchAdmissionReasons == nil {
+		r.d.Columnar.BatchAdmissionReasons = make(map[string]int64)
+	}
+	r.d.Columnar.BatchAdmissionReasons[reason]++
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddColumnarAggregate(rows, groups int64) {
+	r.mu.Lock()
+	r.d.Columnar.BatchAggregateRows += rows
+	r.d.Columnar.BatchAggregateGroups += groups
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) SetColumnarSelectionDensity(density float64, lateRows int64) {
+	r.mu.Lock()
+	r.d.Columnar.SelectionDensity = density
+	r.d.Columnar.LateMaterializationRows += lateRows
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddColumnarPhase(name string, duration time.Duration) {
+	if name == "" {
+		return
+	}
+	r.mu.Lock()
+	if r.d.Columnar.PhaseTimings == nil {
+		r.d.Columnar.PhaseTimings = make(map[string]time.Duration)
+	}
+	r.d.Columnar.PhaseTimings[name] += duration
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddColumnarResourceLimitEvent() {
+	r.mu.Lock()
+	r.d.Columnar.MemoryResourceLimitEvents++
+	r.mu.Unlock()
+}
+
 func (r *DiagnosticRecorder) SetPushdownDiagnostic(diagnostic PushdownDiagnostic) {
 	r.mu.Lock()
 	r.d.Pushdown = PushdownDiagnostic{
@@ -391,6 +517,7 @@ func (r *DiagnosticRecorder) Snapshot() ScanDiagnostic {
 	defer r.mu.Unlock()
 	copy := r.d
 	copy.PhaseTimings = cloneDurations(r.d.PhaseTimings)
+	copy.Columnar = cloneDiagnosticExtension(r.d.Columnar)
 	copy.Pushdown.RequestedOperations = append([]string(nil), r.d.Pushdown.RequestedOperations...)
 	copy.Pushdown.AcceptedOperations = append([]string(nil), r.d.Pushdown.AcceptedOperations...)
 	copy.Pushdown.Fallbacks = cloneCounters(r.d.Pushdown.Fallbacks)

@@ -430,15 +430,53 @@ func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader,
 			continue
 		}
 		original := batches[i].Columnar
-		clone := &ColumnarBatch{RowCount: original.RowCount, Bytes: original.Bytes}
-		clone.Projection = append([]int(nil), original.Projection...)
+		clone := &ColumnarBatch{
+			RowCount: original.RowCount, Bytes: original.Bytes,
+			SnapshotID: original.SnapshotID, SchemaFingerprint: original.SchemaFingerprint,
+			Projection: append([]int(nil), original.Projection...),
+			Selection:  append([]int(nil), original.Selection...),
+		}
 		clone.Columns = make([][]types.Datum, len(original.Columns))
 		for column, values := range original.Columns {
 			clone.Columns[column] = append([]types.Datum(nil), values...)
 		}
+		clone.TypedColumns = make([]ColumnVector, len(original.TypedColumns))
+		for column, vector := range original.TypedColumns {
+			clone.TypedColumns[column] = cloneColumnVector(vector)
+		}
 		batches[i].Columnar = clone
 	}
 	return &mockBatchReader{batches: batches, metrics: ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}}, nil
+}
+
+func cloneColumnVector(original ColumnVector) ColumnVector {
+	clone := original
+	clone.Validity = append([]bool(nil), original.Validity...)
+	clone.DictionaryCodes = append([]int32(nil), original.DictionaryCodes...)
+	clone.Dictionary = append([]types.Datum(nil), original.Dictionary...)
+	switch values := original.Values.(type) {
+	case []bool:
+		clone.Values = append([]bool(nil), values...)
+	case []int64:
+		clone.Values = append([]int64(nil), values...)
+	case []uint64:
+		clone.Values = append([]uint64(nil), values...)
+	case []float32:
+		clone.Values = append([]float32(nil), values...)
+	case []float64:
+		clone.Values = append([]float64(nil), values...)
+	case []string:
+		clone.Values = append([]string(nil), values...)
+	case [][]byte:
+		bytes := make([][]byte, len(values))
+		for i := range values {
+			bytes[i] = append([]byte(nil), values[i]...)
+		}
+		clone.Values = bytes
+	case []types.Datum:
+		clone.Values = append([]types.Datum(nil), values...)
+	}
+	return clone
 }
 
 // Schema implements SchemaProvider for registration tests.

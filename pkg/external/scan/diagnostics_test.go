@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestScanDiagnosticIncludesCommonFactsAndOneSplitNotParallel(t *testing.T) {
@@ -160,4 +162,31 @@ func TestScanDiagnosticCalibrateUsesOnlyObservedCounters(t *testing.T) {
 	if ok || missing.DecodeNanosPerRow != 0 || missing.ReadNanosPerByte != 0 {
 		t.Fatalf("incomplete diagnostic must not calibrate: %#v, ok=%v", missing, ok)
 	}
+}
+
+func TestColumnarDiagnosticExtensionIsRedactedAndSnapshotStable(t *testing.T) {
+	recorder := NewDiagnosticRecorder(SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"analytics"}, Table: "orders"}, "snapshot-1")
+	recorder.AddColumnarBatch(100, 800)
+	recorder.AddColumnarBatch(50, 400)
+	recorder.SetColumnarColumns([]int{0}, []int{0, 1})
+	recorder.SetColumnarSelectionDensity(0.25, 25)
+	recorder.AddColumnarFallback("missing_page_index")
+	recorder.AddColumnarAdmission("batch_beneficial")
+	recorder.AddColumnarAggregate(50, 4)
+	recorder.AddColumnarPhase("decode", time.Millisecond)
+	diagnostic := recorder.Snapshot()
+	require.Equal(t, int64(2), diagnostic.Columnar.BatchCount)
+	require.Equal(t, int64(75), diagnostic.Columnar.AverageBatchRows)
+	require.Equal(t, int64(100), diagnostic.Columnar.MaxBatchRows)
+	require.Equal(t, int64(150), diagnostic.Columnar.TypedVectorDecodeRows)
+	require.Equal(t, int64(1200), diagnostic.Columnar.TypedVectorDecodeBytes)
+	require.Equal(t, int64(25), diagnostic.Columnar.LateMaterializationRows)
+	redacted := diagnostic.Redacted()
+	columnar, ok := redacted["columnar"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, int64(2), columnar["batch_count"])
+	require.NotContains(t, redacted, "credential")
+	require.NotContains(t, redacted, "endpoint")
+	diagnostic.Columnar.BatchFallbacks["changed"] = 100
+	require.Equal(t, int64(1), recorder.Snapshot().Columnar.BatchFallbacks["missing_page_index"])
 }

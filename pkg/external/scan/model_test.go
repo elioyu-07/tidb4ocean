@@ -117,3 +117,28 @@ func TestScanSplitJSONRoundTripPreservesTypedRange(t *testing.T) {
 		t.Fatalf("restored range = %#v, want file range", restored.Range)
 	}
 }
+
+func TestSelectionVectorValidatesOrderAndIdentity(t *testing.T) {
+	selection := SelectionVector{BatchID: "batch", SnapshotID: "snapshot", RowCount: 4, Positions: []int{0, 2, 3}}
+	require.NoError(t, selection.Validate())
+	_, err := (SelectionVector{BatchID: "batch", SnapshotID: "snapshot", RowCount: 4, Positions: []int{2, 1}}).Apply(selection)
+	require.ErrorIs(t, err, ErrInvalidSelection)
+	applied, err := selection.Apply(SelectionVector{BatchID: "batch", SnapshotID: "snapshot", RowCount: 4, Positions: []int{0, 2, 3}})
+	require.NoError(t, err)
+	require.Equal(t, selection.Positions, applied.Positions)
+}
+
+func TestBatchReadPlanRetainsUncertainFallbackReason(t *testing.T) {
+	plan := BatchReadPlan{BatchID: "batch", Snapshot: PinnedSnapshotContext{SourceIdentity: SourceIdentity{CatalogUUID: "catalog", Namespace: []string{"analytics"}, Table: "orders"}, VirtualObjectID: 1, SchemaFingerprint: "schema", SnapshotID: "snapshot", ManifestList: "manifest"}, SchemaFingerprint: "schema", Uncertain: true, FallbackReason: "missing_page_index"}
+	require.NoError(t, plan.Validate())
+	plan.FallbackReason = ""
+	require.ErrorIs(t, plan.Validate(), ErrInvalidReadPlan)
+}
+
+func TestAggregateMergeRejectsDifferentSnapshots(t *testing.T) {
+	base := BatchAggregateState{Identity: AggregateIdentity{Expression: "sum(id)", SnapshotID: "snapshot-a", SchemaFingerprint: "schema"}, InputColumn: 0, Count: 1, Sum: 3, InputRows: 1, Partial: true}
+	other := base
+	other.Identity.SnapshotID = "snapshot-b"
+	_, err := MergeAggregateStates(base, other)
+	require.ErrorIs(t, err, ErrAggregateMismatch)
+}

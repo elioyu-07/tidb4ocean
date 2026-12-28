@@ -58,6 +58,8 @@ func TestArrowDecoderOptionalColumnarBatchMatchesRows(t *testing.T) {
 	require.NotEmpty(t, columnar)
 	require.Nil(t, columnar[0].Rows)
 	require.NotNil(t, columnar[0].Columnar)
+	require.NotEmpty(t, columnar[0].Columnar.TypedColumns)
+	require.Empty(t, columnar[0].Columnar.Columns)
 	rows, err := columnar[0].MaterializeRows()
 	require.NoError(t, err)
 	require.Len(t, rows, columnar[0].Columnar.RowCount)

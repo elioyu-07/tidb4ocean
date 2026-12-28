@@ -70,3 +70,22 @@ do not claim a speedup when page bytes or materialization counters are absent.
 5. Lake-disabled/native regression passes.
 6. Release-gate evidence records before/after metrics and any documented
    fallback or blocker.
+
+## Phase evidence ledger
+
+Record each completed phase with the exact command and result summary. The
+implementation keeps the batch path opt-in, so a failed phase can be disabled
+without changing the native path:
+
+```bash
+# Setup and foundational seam
+./tests/release-gate/benchmark_columnar.sh
+go test ./pkg/external -run 'TestColumnarFixtureManifestIsComplete|TestTypedColumnar' -count=1
+
+# US1 typed decode
+go test ./pkg/external/parquet -run 'Columnar|Arrow' -count=1
+go test -race ./pkg/external/parquet ./pkg/external/scan -count=1
+```
+
+For every command, note whether it passed, the result hash (when applicable),
+and any environment-only blocker separately from a product failure.

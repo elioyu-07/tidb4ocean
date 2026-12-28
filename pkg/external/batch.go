@@ -57,11 +57,17 @@ func NewColumnarBatchEnvelope(splitID, snapshotID, schemaFingerprint string, col
 	if columnar == nil || columnar.RowCount < 0 {
 		return nil, fmt.Errorf("%w: columnar payload is nil or invalid", ErrInvalidBatchPayload)
 	}
-	for i, values := range columnar.Columns {
-		if len(values) < columnar.RowCount {
-			return nil, fmt.Errorf("%w: column %d has %d values, want %d", ErrInvalidBatchPayload, i, len(values), columnar.RowCount)
-		}
+	if err := columnar.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidBatchPayload, err)
 	}
+	if columnar.SnapshotID != "" && columnar.SnapshotID != snapshotID {
+		return nil, fmt.Errorf("%w: snapshot identity mismatch", ErrInvalidBatchPayload)
+	}
+	if columnar.SchemaFingerprint != "" && columnar.SchemaFingerprint != schemaFingerprint {
+		return nil, fmt.Errorf("%w: schema identity mismatch", ErrInvalidBatchPayload)
+	}
+	columnar.SnapshotID = snapshotID
+	columnar.SchemaFingerprint = schemaFingerprint
 	return &BatchEnvelope{SplitID: splitID, SnapshotID: snapshotID, SchemaFingerprint: schemaFingerprint, Columnar: columnar, Bytes: columnar.Bytes, state: BatchStatePlanned}, nil
 }
 

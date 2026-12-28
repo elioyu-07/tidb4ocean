@@ -630,10 +630,14 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 					continue
 				}
 				e.metrics.Rows += int64(batch.Columnar.RowCount)
-				for _, values := range batch.Columnar.Columns {
-					for _, value := range values[:batch.Columnar.RowCount] {
-						e.metrics.Bytes += value.EstimatedMemUsage()
+				if len(batch.Columnar.Columns) > 0 {
+					for _, values := range batch.Columnar.Columns {
+						for _, value := range values[:batch.Columnar.RowCount] {
+							e.metrics.Bytes += value.EstimatedMemUsage()
+						}
 					}
+				} else {
+					e.metrics.Bytes += batch.Columnar.Bytes
 				}
 				return batch.Columnar, nil
 			}
@@ -679,6 +683,13 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 func (e *ExternalTableReaderExec) ColumnarSourceColumn(batch *external.ColumnarBatch, column *expression.Column) ([]types.Datum, bool) {
 	if batch == nil || column == nil {
 		return nil, false
+	}
+	// Typed vectors are converted only when a legacy Datum consumer explicitly
+	// requests a source column. The normal columnar path can keep them typed.
+	if len(batch.Columns) == 0 && len(batch.TypedColumns) > 0 {
+		if _, err := batch.MaterializeRows(); err != nil {
+			return nil, false
+		}
 	}
 	source := sourceOffsetForColumn(e.tableInfo, column)
 	projection := e.acceptedProjection
@@ -954,6 +965,11 @@ func (e *ExternalTableReaderExec) applyColumnarResidual(ctx context.Context, bat
 	}
 	if batch.RowCount < 0 {
 		return false, nil
+	}
+	if len(batch.Columns) == 0 && len(batch.TypedColumns) > 0 {
+		if _, err := batch.MaterializeRows(); err != nil {
+			return false, err
+		}
 	}
 	if e.evalContext == nil {
 		return false, errors.New("external residual evaluation context is missing")

@@ -171,24 +171,19 @@ func recordBatchToExternal(record arrow.Record, columnar bool, projection []int)
 	rowCount := int(record.NumRows())
 	columnCount := int(record.NumCols())
 	if columnar {
-		columns := make([][]types.Datum, columnCount)
-		var bytes int64
+		vectors := make([]external.ColumnVector, columnCount)
 		for col := 0; col < columnCount; col++ {
-			values := make([]types.Datum, rowCount)
-			for row := 0; row < rowCount; row++ {
-				value, err := arrowDatum(record.Column(col), row)
-				if err != nil {
-					return external.ExternalBatch{}, fmt.Errorf("column %d row %d: %w", col, row, err)
-				}
-				values[row] = value
-				bytes += value.EstimatedMemUsage()
+			vector, err := columnVectorFromArrow(record.Column(col))
+			if err != nil {
+				return external.ExternalBatch{}, fmt.Errorf("column %d: %w", col, err)
 			}
-			columns[col] = values
+			vectors[col] = vector
 		}
-		return external.ExternalBatch{
-			Columnar: &external.ColumnarBatch{RowCount: rowCount, Columns: columns, Projection: append([]int(nil), projection...), Bytes: bytes},
-			Bytes:    bytes,
-		}, nil
+		batch, err := external.NewTypedColumnarBatch(rowCount, vectors, projection, "", "")
+		if err != nil {
+			return external.ExternalBatch{}, err
+		}
+		return external.ExternalBatch{Columnar: batch, Bytes: batch.Bytes}, nil
 	}
 	// Keep all Datum values in one backing array. A per-row allocation is
 	// disproportionately expensive for wide scans (100k rows creates 100k
@@ -210,6 +205,176 @@ func recordBatchToExternal(record arrow.Record, columnar bool, projection []int)
 		}
 	}
 	return external.ExternalBatch{Rows: rows, Bytes: bytes}, nil
+}
+
+func columnVectorFromArrow(values arrow.Array) (external.ColumnVector, error) {
+	rowCount := values.Len()
+	validity := arrowValidity(values)
+	var vector external.ColumnVector
+	switch values.DataType().ID() {
+	case arrow.BOOL:
+		items := make([]bool, rowCount)
+		arrayValues := values.(*array.Boolean)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewBoolColumnVector(items, validity)
+	case arrow.INT8:
+		items := make([]int64, rowCount)
+		arrayValues := values.(*array.Int8)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = int64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewInt64ColumnVector(items, validity)
+	case arrow.INT16:
+		items := make([]int64, rowCount)
+		arrayValues := values.(*array.Int16)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = int64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewInt64ColumnVector(items, validity)
+	case arrow.INT32:
+		items := make([]int64, rowCount)
+		arrayValues := values.(*array.Int32)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = int64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewInt64ColumnVector(items, validity)
+	case arrow.INT64:
+		items := make([]int64, rowCount)
+		arrayValues := values.(*array.Int64)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewInt64ColumnVector(items, validity)
+	case arrow.UINT8:
+		items := make([]uint64, rowCount)
+		arrayValues := values.(*array.Uint8)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = uint64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewUint64ColumnVector(items, validity)
+	case arrow.UINT16:
+		items := make([]uint64, rowCount)
+		arrayValues := values.(*array.Uint16)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = uint64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewUint64ColumnVector(items, validity)
+	case arrow.UINT32:
+		items := make([]uint64, rowCount)
+		arrayValues := values.(*array.Uint32)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = uint64(arrayValues.Value(row))
+			}
+		}
+		vector = external.NewUint64ColumnVector(items, validity)
+	case arrow.UINT64:
+		items := make([]uint64, rowCount)
+		arrayValues := values.(*array.Uint64)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewUint64ColumnVector(items, validity)
+	case arrow.FLOAT32:
+		items := make([]float32, rowCount)
+		arrayValues := values.(*array.Float32)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewFloat32ColumnVector(items, validity)
+	case arrow.FLOAT64:
+		items := make([]float64, rowCount)
+		arrayValues := values.(*array.Float64)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewFloat64ColumnVector(items, validity)
+	case arrow.STRING:
+		items := make([]string, rowCount)
+		arrayValues := values.(*array.String)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewStringColumnVector(items, validity)
+	case arrow.LARGE_STRING:
+		items := make([]string, rowCount)
+		arrayValues := values.(*array.LargeString)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = arrayValues.Value(row)
+			}
+		}
+		vector = external.NewStringColumnVector(items, validity)
+	case arrow.BINARY:
+		items := make([][]byte, rowCount)
+		arrayValues := values.(*array.Binary)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = append([]byte(nil), arrayValues.Value(row)...)
+			}
+		}
+		vector = external.NewBytesColumnVector(items, validity)
+	case arrow.LARGE_BINARY:
+		items := make([][]byte, rowCount)
+		arrayValues := values.(*array.LargeBinary)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = append([]byte(nil), arrayValues.Value(row)...)
+			}
+		}
+		vector = external.NewBytesColumnVector(items, validity)
+	case arrow.FIXED_SIZE_BINARY:
+		items := make([][]byte, rowCount)
+		arrayValues := values.(*array.FixedSizeBinary)
+		for row := 0; row < rowCount; row++ {
+			if len(validity) == 0 || validity[row] {
+				items[row] = append([]byte(nil), arrayValues.Value(row)...)
+			}
+		}
+		vector = external.NewBytesColumnVector(items, validity)
+	default:
+		return external.ColumnVector{}, fmt.Errorf("%w: %s", ErrColumnarUnsupported, values.DataType())
+	}
+	vector.Provenance = values.DataType().String()
+	if len(validity) > 0 {
+		vector.Bytes += int64(len(validity))
+	}
+	return vector, nil
+}
+
+func arrowValidity(values arrow.Array) []bool {
+	if values.NullN() == 0 {
+		return nil
+	}
+	validity := make([]bool, values.Len())
+	for row := range validity {
+		validity[row] = !values.IsNull(row)
+	}
+	return validity
 }
 
 func arrowDatum(values arrow.Array, row int) (types.Datum, error) {
