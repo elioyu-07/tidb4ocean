@@ -77,7 +77,67 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 			}
 		}
 	}
+	if options.DynamicFilter != nil && options.CollectionColumn >= 0 {
+		domain := *options.DynamicFilter
+		domainFilter := func(row []types.Datum) (bool, error) {
+			if options.CollectionColumn >= len(row) {
+				return false, nil
+			}
+			value, ok := dynamicFilterDatumInt64(row[options.CollectionColumn])
+			if !ok {
+				return false, nil
+			}
+			switch domain.Representation {
+			case external.DynamicFilterEmpty:
+				return false, nil
+			case external.DynamicFilterExact:
+				for _, candidate := range domain.Values {
+					if value == candidate {
+						return true, nil
+					}
+				}
+				return false, nil
+			case external.DynamicFilterRange:
+				for _, candidate := range domain.Ranges {
+					if candidate.Min <= value && value <= candidate.Max {
+						return true, nil
+					}
+				}
+				return false, nil
+			default:
+				// Summary/unknown are not negative proofs at this seam.
+				return true, nil
+			}
+		}
+		if filter == nil {
+			filter = domainFilter
+		} else {
+			previous := filter
+			filter = func(row []types.Datum) (bool, error) {
+				keep, err := previous(row)
+				if err != nil || !keep {
+					return keep, err
+				}
+				return domainFilter(row)
+			}
+		}
+	}
 	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys}
+}
+
+func dynamicFilterDatumInt64(value types.Datum) (int64, bool) {
+	switch value.Kind() {
+	case types.KindInt64:
+		return value.GetInt64(), true
+	case types.KindUint64:
+		v := value.GetUint64()
+		if v > uint64(^uint64(0)>>1) {
+			return 0, false
+		}
+		return int64(v), true
+	default:
+		return 0, false
+	}
 }
 
 func (r *Reader) Open(ctx context.Context) error {

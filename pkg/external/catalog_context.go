@@ -141,9 +141,10 @@ func encodeParts(parts ...string) string {
 // ExternalObjectContextInput contains pinned metadata needed to construct an
 // immutable ExternalObjectContext. It deliberately has no secret field.
 type ExternalObjectContextInput struct {
-	CatalogName  string
-	DatabaseName string
-	SchemaID     int
+	CatalogName     string
+	DatabaseName    string
+	SchemaID        int
+	PartitionSpecID int
 	// SchemaColumns preserves the pinned physical column order needed by
 	// connector adapters when translating safe predicate names to Parquet
 	// metadata ordinals. It contains names only; no remote or credential data.
@@ -165,6 +166,7 @@ type ExternalObjectContext struct {
 	VirtualObjectID   string                `json:"virtual_object_id"`
 	DatabaseName      string                `json:"database_name"`
 	SchemaID          int                   `json:"schema_id"`
+	PartitionSpecID   int                   `json:"partition_spec_id,omitempty"`
 	SchemaColumns     []string              `json:"schema_columns,omitempty"`
 	SchemaFingerprint string                `json:"schema_fingerprint"`
 	MetadataLocation  string                `json:"metadata_location"`
@@ -194,6 +196,7 @@ func NewExternalObjectContext(identity CatalogIdentity, input ExternalObjectCont
 		VirtualObjectID:   identity.VirtualObjectID(),
 		DatabaseName:      input.DatabaseName,
 		SchemaID:          input.SchemaID,
+		PartitionSpecID:   input.PartitionSpecID,
 		SchemaColumns:     append([]string(nil), input.SchemaColumns...),
 		SchemaFingerprint: input.SchemaFingerprint,
 		MetadataLocation:  input.MetadataLocation,
@@ -223,6 +226,9 @@ func (c ExternalObjectContext) Validate() error {
 	}
 	if c.SnapshotID <= 0 {
 		return fmt.Errorf("%w: snapshot ID must be positive", ErrExternalObjectContextInvalid)
+	}
+	if c.PartitionSpecID < 0 {
+		return fmt.Errorf("%w: partition spec ID must be non-negative", ErrExternalObjectContextInvalid)
 	}
 	if c.PlannerStats != nil {
 		if err := c.PlannerStats.Validate(); err != nil {

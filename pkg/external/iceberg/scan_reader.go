@@ -97,13 +97,14 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 	result := &reader{
 		tasks: tasks, snapshotID: metadata.CurrentSnapshot, prunedFiles: prunedFiles,
 		pushedDown: pushedDown, residual: "sql-filter", sourceIdentity: identity, schemaFingerprint: schemaHash,
+		dynamicFilter: p.DynamicFilterDomain,
 	}
 	if p.Store != nil && p.Decoder != nil {
 		files := make([]string, 0, selectedFileCount(tasks))
 		for _, task := range tasks {
 			files = append(files, task.DataFiles...)
 		}
-		options := externalparquet.PushdownOptions{}
+		options := externalparquet.PushdownOptions{DynamicFilter: p.DynamicFilterDomain}
 		result.delegate = externalparquet.NewReaderWithPushdown(p.Store, files, options, p.Decoder, p.Retries)
 	}
 	return result, nil
@@ -113,6 +114,15 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 	manifestPath := metadata.ManifestLists[metadata.CurrentSnapshot]
 	if manifestPath == "" {
 		return nil, 0, "", fmt.Errorf("%w: manifest list missing for snapshot %d", ErrInvalidMetadata, metadata.CurrentSnapshot)
+	}
+	if p.DynamicFilterDomain != nil {
+		domain := p.DynamicFilterDomain
+		if err := domain.Validate(); err != nil {
+			return nil, 0, "", fmt.Errorf("%w: dynamic filter: %v", externalscan.ErrIdentityMismatch, err)
+		}
+		if domain.SnapshotContext == nil || domain.SnapshotContext.SnapshotID != strconv.FormatInt(metadata.CurrentSnapshot, 10) || domain.SnapshotContext.ManifestList != manifestPath {
+			return nil, 0, "", fmt.Errorf("%w: dynamic filter snapshot does not match planned snapshot", externalscan.ErrIdentityMismatch)
+		}
 	}
 	started := time.Now()
 	var err error
@@ -127,6 +137,12 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 	}
 	allTasks := tasks
 	for _, task := range tasks {
+		if task.SnapshotID != "" && task.SnapshotID != strconv.FormatInt(metadata.CurrentSnapshot, 10) {
+			return nil, 0, "", fmt.Errorf("%w: task snapshot %s does not match %d", externalscan.ErrSnapshotMismatch, task.SnapshotID, metadata.CurrentSnapshot)
+		}
+		if err := task.Metrics.Validate(); err != nil {
+			return nil, 0, "", err
+		}
 		if task.DeleteFilesPresent {
 			return nil, 0, "", fmt.Errorf("%w: snapshot %d", ErrDeleteSemanticsUnsupported, metadata.CurrentSnapshot)
 		}
@@ -212,8 +228,23 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 }
 
 func pruneTasksByDynamicFilter(tasks []ScanTask, domain external.DynamicFilterDomain) []ScanTask {
-	if domain.Representation != external.DynamicFilterRange || len(domain.Ranges) == 0 || domain.Column == "" {
+	if domain.Column == "" {
 		return tasks
+	}
+	// Unknown/summary domains carry no negative proof in the source-neutral
+	// contract. Empty is the only representation that can prove an inner join
+	// has no candidates without opening files.
+	if domain.Representation == external.DynamicFilterEmpty {
+		return nil
+	}
+	if domain.Representation != external.DynamicFilterRange && domain.Representation != external.DynamicFilterExact {
+		return tasks
+	}
+	if domain.Representation == external.DynamicFilterRange && len(domain.Ranges) == 0 {
+		return tasks
+	}
+	if domain.Representation == external.DynamicFilterExact && len(domain.Values) == 0 {
+		return nil
 	}
 	result := make([]ScanTask, 0, len(tasks))
 	for _, task := range tasks {
@@ -224,11 +255,30 @@ func pruneTasksByDynamicFilter(tasks []ScanTask, domain external.DynamicFilterDo
 			result = append(result, task)
 			continue
 		}
+		if lower > upper {
+			// Contradictory statistics are corruption/uncertainty, never
+			// exclusion proof. Keep the complete candidate for residual Join
+			// evaluation and let diagnostics classify the metadata fallback.
+			result = append(result, task)
+			continue
+		}
 		matches := false
-		for _, candidate := range domain.Ranges {
-			if upper >= candidate.Min && lower <= candidate.Max {
-				matches = true
-				break
+		if domain.Representation == external.DynamicFilterExact {
+			for _, value := range domain.Values {
+				if value >= lower && value <= upper {
+					matches = true
+					break
+				}
+			}
+		} else {
+			for _, candidate := range domain.Ranges {
+				if candidate.Min > candidate.Max {
+					continue
+				}
+				if upper >= candidate.Min && lower <= candidate.Max {
+					matches = true
+					break
+				}
 			}
 		}
 		if matches {
@@ -333,6 +383,7 @@ type reader struct {
 	residual          string
 	sourceIdentity    externalscan.SourceIdentity
 	schemaFingerprint string
+	dynamicFilter     *external.DynamicFilterDomain
 	delegate          external.BatchReader
 	opened            bool
 }
@@ -405,6 +456,21 @@ func (r *reader) ScanDiagnostic() externalscan.ScanDiagnostic {
 	for key, value := range metrics.Fallbacks {
 		fallbacks[key] = value
 	}
+	dynamic := (*externalscan.DynamicFilterDiagnostic)(nil)
+	if r.dynamicFilter != nil {
+		dynamic = &externalscan.DynamicFilterDiagnostic{
+			Representation: string(r.dynamicFilter.Representation), CollectionMode: string(r.dynamicFilter.CollectionMode),
+			TransitionReason:          r.dynamicFilter.TransitionReason,
+			CollectionDistinctValues:  int64(len(r.dynamicFilter.Values)),
+			CollectionSerializedBytes: int64(r.dynamicFilter.SerializedBytes),
+			CollectionRangeCount:      int64(len(r.dynamicFilter.Ranges)),
+			Completed:                 r.dynamicFilter.Representation != external.DynamicFilterUnknown,
+			SplitEnumerationAccepted:  true, RowGroupAccepted: r.delegate != nil,
+		}
+		if r.dynamicFilter.SnapshotContext != nil {
+			dynamic.SnapshotID = r.dynamicFilter.SnapshotContext.SnapshotID
+		}
+	}
 	return externalscan.ScanDiagnostic{
 		SourceIdentity: r.sourceIdentity,
 		SnapshotID:     strconv.FormatInt(r.snapshotID, 10),
@@ -414,7 +480,7 @@ func (r *reader) ScanDiagnostic() externalscan.ScanDiagnostic {
 			SelectedUnits:          metrics.SelectedFiles + metrics.SelectedRowGroups,
 			PrunedUnits:            metrics.PrunedFiles + metrics.PrunedRowGroups,
 			RetainedUncertainUnits: metrics.RetainedUncertainRowGroups,
-			Rows:                   metrics.Rows, Bytes: metrics.Bytes, Fallbacks: fallbacks,
+			Rows:                   metrics.Rows, Bytes: metrics.Bytes, Fallbacks: fallbacks, DynamicFilter: dynamic,
 		},
 		SelectedFiles: metrics.SelectedFiles, PrunedFiles: metrics.PrunedFiles,
 		ReadFiles: metrics.ReadFiles, SelectedRowGroups: metrics.SelectedRowGroups,

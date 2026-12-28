@@ -294,6 +294,9 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 				buffer.WriteString(plan.Residual)
 			}
 		}
+		if diagnostic, ok := lakeexternal.LastScanDiagnostic(p.Table.ID); ok && diagnostic.Pushdown.DynamicFilter != nil {
+			buffer.WriteString(externalDynamicFilterExplainInfo(diagnostic.Pushdown.DynamicFilter))
+		}
 		if p.ExternalPlannerStats != nil && !normalized {
 			buffer.WriteString(externalPlannerStatsExplainInfo(p.ExternalPlannerStats))
 		}
@@ -321,6 +324,33 @@ func (p *PhysicalTableScan) OperatorInfo(normalized bool) string {
 			buffer.WriteString(fmt.Sprint(p.AnnIndexExtra.PushDownQueryInfo.TopK))
 		}
 		buffer.WriteString(")")
+	}
+	return buffer.String()
+}
+
+func externalDynamicFilterExplainInfo(filter *lakeexternal.DynamicFilterDiagnostic) string {
+	if filter == nil {
+		return ""
+	}
+	var buffer strings.Builder
+	buffer.WriteString(", dynamic-filter:representation=")
+	buffer.WriteString(filter.Representation)
+	buffer.WriteString(",mode=")
+	buffer.WriteString(filter.CollectionMode)
+	buffer.WriteString(",split-enumeration=")
+	buffer.WriteString(strconv.FormatBool(filter.SplitEnumerationAccepted))
+	buffer.WriteString(",row-group=")
+	buffer.WriteString(strconv.FormatBool(filter.RowGroupAccepted))
+	if filter.TransitionReason != "" {
+		buffer.WriteString(",transition=")
+		buffer.WriteString(filter.TransitionReason)
+	}
+	if filter.FallbackReason != "" {
+		buffer.WriteString(",fallback=")
+		buffer.WriteString(filter.FallbackReason)
+	}
+	if filter.TimedOut {
+		buffer.WriteString(",timeout=true")
 	}
 	return buffer.String()
 }

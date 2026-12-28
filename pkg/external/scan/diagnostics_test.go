@@ -106,12 +106,17 @@ func TestPushdownDiagnosticIncludesAdaptiveFilterFactsWithoutKeys(t *testing.T) 
 		TransitionReason: "exact_limit_exceeded", CollectionDuration: 2 * time.Millisecond,
 		Completed: true, CandidateSplits: 14, ProcessedSplits: 1, SkippedSplits: 13,
 		CandidateRowGroups: 14, ProcessedRowGroups: 1, SkippedRowGroups: 13,
-		Rows: 100, Bytes: 4096,
+		Rows: 100, Bytes: 4096, CollectionDistinctValues: 50001,
+		CollectionSerializedBytes: 400008, CollectionRangeCount: 1,
+		SplitEnumerationAccepted: true, RowGroupAccepted: true, SnapshotID: "101",
 	}}
 	redacted := diagnostic.Redacted()
 	value, ok := redacted["dynamic_filter"].(map[string]any)
 	if !ok || value["representation"] != "range" || value["skipped_splits"] != int64(13) || value["completed"] != true {
 		t.Fatalf("adaptive filter facts missing: %#v", redacted)
+	}
+	if value["collection_distinct_values"] != int64(50001) || value["split_enumeration_accepted"] != true || value["snapshot_id"] != "101" {
+		t.Fatalf("adaptive threshold/stage facts missing: %#v", value)
 	}
 	if _, leaked := value["values"]; leaked {
 		t.Fatal("raw filter values must not be present")

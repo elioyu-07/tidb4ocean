@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"reflect"
 	"sort"
 
@@ -56,6 +57,10 @@ const (
 	PredicateIsNull       PredicateOperation = "is_null"
 	PredicateIsNotNull    PredicateOperation = "is_not_null"
 	PredicateIn           PredicateOperation = "in"
+	// PredicateRange is an OR of inclusive intervals. It is used for adaptive
+	// dynamic domains so multiple compacted ranges remain one bounded metadata
+	// predicate rather than accidentally becoming an unsafe conjunction.
+	PredicateRange PredicateOperation = "range"
 )
 
 // MetadataPredicate is a single conjunct that can be checked against a
@@ -211,6 +216,10 @@ func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredica
 			}
 		}
 		if column.HasMinMax {
+			boundsOrder := compareMetadataValues(column.Min, column.Max)
+			if boundsOrder == minCmpUnknown || boundsOrder > 0 {
+				return rowGroupRetainedUncertain, "minmax", "statistics bounds are malformed"
+			}
 			for _, candidate := range values {
 				minCmp := compareMetadataValues(candidate, column.Min)
 				maxCmp := compareMetadataValues(candidate, column.Max)
@@ -221,6 +230,32 @@ func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredica
 			return rowGroupPruned, "minmax", "row-group bounds exclude collection values"
 		}
 		return rowGroupRetainedUncertain, "row_group", "collection statistics unavailable"
+	}
+	if predicate.Operation == PredicateRange {
+		ranges, ok := predicate.Value.([]external.DynamicFilterInterval)
+		if !ok || len(ranges) == 0 {
+			return rowGroupRetainedUncertain, "minmax", "range values unavailable"
+		}
+		if !column.HasMinMax {
+			return rowGroupRetainedUncertain, "row_group", "range statistics unavailable"
+		}
+		if boundsOrder := compareMetadataValues(column.Min, column.Max); boundsOrder == minCmpUnknown || boundsOrder > 0 {
+			return rowGroupRetainedUncertain, "minmax", "statistics bounds are malformed"
+		}
+		for _, candidate := range ranges {
+			if candidate.Min > candidate.Max {
+				return rowGroupRetainedUncertain, "minmax", "range bounds malformed"
+			}
+			minCmp := compareMetadataValues(column.Max, candidate.Min)
+			maxCmp := compareMetadataValues(column.Min, candidate.Max)
+			if minCmp == minCmpUnknown || maxCmp == minCmpUnknown {
+				return rowGroupRetainedUncertain, "minmax", "range statistics type is incompatible"
+			}
+			if minCmp >= 0 && maxCmp <= 0 {
+				return rowGroupSelected, "minmax", "range may match row-group bounds"
+			}
+		}
+		return rowGroupPruned, "minmax", "row-group bounds exclude ranges"
 	}
 	// Equality can use dictionary and Bloom proofs before min/max. Both are
 	// negative-only proofs: a positive result never excludes a row group.
@@ -242,6 +277,10 @@ func evaluateMetadataPredicate(group RowGroupMetadata, predicate MetadataPredica
 		}
 	}
 	if column.HasMinMax {
+		boundsOrder := compareMetadataValues(column.Min, column.Max)
+		if boundsOrder == minCmpUnknown || boundsOrder > 0 {
+			return rowGroupRetainedUncertain, "minmax", "statistics bounds are malformed"
+		}
 		minCmp := compareMetadataValues(predicate.Value, column.Min)
 		maxCmp := compareMetadataValues(predicate.Value, column.Max)
 		if minCmp == minCmpUnknown || maxCmp == minCmpUnknown {
@@ -330,6 +369,19 @@ func pageMayMatch(page PageMetadata, predicate MetadataPredicate) bool {
 			}
 		}
 		return false
+	case PredicateRange:
+		ranges, ok := predicate.Value.([]external.DynamicFilterInterval)
+		if !ok {
+			return true
+		}
+		for _, candidate := range ranges {
+			upper := compareMetadataValues(page.Max, candidate.Min)
+			lower := compareMetadataValues(page.Min, candidate.Max)
+			if upper != minCmpUnknown && lower != minCmpUnknown && upper >= 0 && lower <= 0 {
+				return true
+			}
+		}
+		return false
 	default:
 		return true
 	}
@@ -343,6 +395,11 @@ const minCmpUnknown = math.MinInt
 func compareMetadataValues(left, right any) int {
 	if left == nil || right == nil {
 		return minCmpUnknown
+	}
+	if l, lok := integerMetadataValue(left); lok {
+		if r, rok := integerMetadataValue(right); rok {
+			return l.Cmp(r)
+		}
 	}
 	if l, ok := numericMetadataValue(left); ok {
 		if r, ok := numericMetadataValue(right); ok {
@@ -379,6 +436,34 @@ func compareMetadataValues(left, right any) int {
 			return 0
 		}
 		return minCmpUnknown
+	}
+}
+
+func integerMetadataValue(value any) (*big.Int, bool) {
+	result := new(big.Int)
+	switch value := value.(type) {
+	case int:
+		return result.SetInt64(int64(value)), true
+	case int8:
+		return result.SetInt64(int64(value)), true
+	case int16:
+		return result.SetInt64(int64(value)), true
+	case int32:
+		return result.SetInt64(int64(value)), true
+	case int64:
+		return result.SetInt64(value), true
+	case uint:
+		return result.SetUint64(uint64(value)), true
+	case uint8:
+		return result.SetUint64(uint64(value)), true
+	case uint16:
+		return result.SetUint64(uint64(value)), true
+	case uint32:
+		return result.SetUint64(uint64(value)), true
+	case uint64:
+		return result.SetUint64(value), true
+	default:
+		return nil, false
 	}
 }
 
@@ -590,4 +675,8 @@ type PushdownOptions struct {
 	// connector.
 	CollectionColumn int
 	CollectionKeys   map[int64]struct{}
+	// DynamicFilter is an optional adaptive candidate domain.  It is applied
+	// as a conservative row predicate in addition to metadata pruning; the
+	// exact Join residual remains authoritative in the executor.
+	DynamicFilter *external.DynamicFilterDomain
 }

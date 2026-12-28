@@ -98,8 +98,19 @@ func pushdownDiagnosticFromNegotiated(request PushdownRequest, negotiated Negoti
 	diagnostic := externalscan.PushdownDiagnostic{RequestedOperations: requested, AcceptedOperations: accepted, ResidualFilter: negotiated.ResidualFilter, Fallbacks: fallbacks}
 	if negotiated.DynamicFilterDomain != nil {
 		diagnostic.DynamicFilter = &externalscan.DynamicFilterDiagnostic{
-			Representation: string(negotiated.DynamicFilterDomain.Representation),
-			CollectionMode: string(negotiated.DynamicFilterDomain.CollectionMode),
+			Representation:            string(negotiated.DynamicFilterDomain.Representation),
+			CollectionMode:            string(negotiated.DynamicFilterDomain.CollectionMode),
+			TransitionReason:          negotiated.DynamicFilterDomain.TransitionReason,
+			SplitEnumerationAccepted:  negotiated.DynamicFilterSplitAccepted,
+			RowGroupAccepted:          negotiated.DynamicFilterRowGroupAccepted,
+			FallbackReason:            string(negotiated.FallbackReason),
+			CollectionDistinctValues:  int64(len(negotiated.DynamicFilterDomain.Values)),
+			CollectionSerializedBytes: int64(negotiated.DynamicFilterDomain.SerializedBytes),
+			CollectionRangeCount:      int64(len(negotiated.DynamicFilterDomain.Ranges)),
+			Completed:                 negotiated.DynamicFilterDomain.Representation != DynamicFilterUnknown,
+		}
+		if negotiated.DynamicFilterDomain.SnapshotContext != nil {
+			diagnostic.DynamicFilter.SnapshotID = negotiated.DynamicFilterDomain.SnapshotContext.SnapshotID
 		}
 	}
 	return diagnostic

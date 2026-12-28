@@ -95,6 +95,16 @@ func TestDynamicFilterBudgetRejectsUnboundedLimits(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDynamicFilterDomainRejectsPayloadOverBudget(t *testing.T) {
+	domain := external.DynamicFilterDomain{
+		Representation: external.DynamicFilterExact, Column: "id", Values: []int64{1, 2, 3}, SerializedBytes: 24,
+		CollectionMode:  external.DynamicFilterPrePartitioned,
+		Budget:          external.DynamicFilterBudget{Mode: external.DynamicFilterPrePartitioned, MaxDistinctValues: 2, MaxSerializedBytes: 16, MaxRangeRows: 10, MaxRanges: 1},
+		SnapshotContext: testDynamicFilterSnapshot(),
+	}
+	require.Error(t, domain.Validate())
+}
+
 func TestDynamicFilterNegotiationPinsDomainAndCapability(t *testing.T) {
 	collector, err := external.NewDynamicFilterCollector("id", external.DefaultDynamicFilterBudget(external.DynamicFilterPrePartitioned), testDynamicFilterSnapshot())
 	require.NoError(t, err)
@@ -140,4 +150,33 @@ func TestDynamicFilterNegotiationFailsClosedForUnknownDomain(t *testing.T) {
 	})
 	require.False(t, negotiated.DynamicFilterAccepted)
 	require.Contains(t, negotiated.FallbackReasons, external.FallbackDynamicFilterUnsupported)
+}
+
+func TestDynamicFilterCollectorFallsBackForIneffectiveRange(t *testing.T) {
+	collector, err := external.NewDynamicFilterCollector("id", external.DynamicFilterBudget{
+		Mode: external.DynamicFilterPostPartitioned, MaxDistinctValues: 1,
+		MaxSerializedBytes: 8, MaxRangeRows: 100, MaxRanges: 1, WaitTimeout: time.Second,
+	}, testDynamicFilterSnapshot())
+	require.NoError(t, err)
+	collector.Add(1)
+	collector.Add(1_000_000_000)
+	decision, err := collector.Decision()
+	require.NoError(t, err)
+	require.Equal(t, external.DynamicFilterUnknown, decision.Domain.Representation)
+	require.Equal(t, external.FallbackDynamicFilterRangeTooBroad, decision.FallbackReason)
+}
+
+func TestDynamicFilterNegotiationTracksSplitAndRowGroupStagesIndependently(t *testing.T) {
+	collector, err := external.NewDynamicFilterCollector("id", external.DefaultDynamicFilterBudget(external.DynamicFilterPrePartitioned), testDynamicFilterSnapshot())
+	require.NoError(t, err)
+	collector.Add(1)
+	decision, err := collector.Decision()
+	require.NoError(t, err)
+	negotiated := external.Negotiate(external.CapabilitySet{Bits: external.CapabilityDynamicFilterDomain | external.CapabilityDynamicFilterSplitEnumeration}, external.PushdownRequest{
+		DynamicFilter: &decision.Domain, SnapshotContext: decision.Domain.SnapshotContext,
+	})
+	require.True(t, negotiated.DynamicFilterAccepted)
+	require.True(t, negotiated.DynamicFilterSplitAccepted)
+	require.False(t, negotiated.DynamicFilterRowGroupAccepted)
+	require.Contains(t, negotiated.FallbackReasons, external.FallbackDynamicFilterRowGroupUnsupported)
 }

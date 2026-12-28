@@ -27,21 +27,27 @@ type PushdownDiagnostic struct {
 // DynamicFilterDiagnostic is a redacted summary of adaptive domain collection
 // and application. It contains no raw values or source credentials.
 type DynamicFilterDiagnostic struct {
-	Representation     string
-	CollectionMode     string
-	TransitionReason   string
-	FallbackReason     string
-	CollectionDuration time.Duration
-	Completed          bool
-	TimedOut           bool
-	CandidateSplits    int64
-	ProcessedSplits    int64
-	SkippedSplits      int64
-	CandidateRowGroups int64
-	ProcessedRowGroups int64
-	SkippedRowGroups   int64
-	Rows               int64
-	Bytes              int64
+	Representation            string
+	CollectionMode            string
+	TransitionReason          string
+	FallbackReason            string
+	CollectionDuration        time.Duration
+	Completed                 bool
+	TimedOut                  bool
+	CandidateSplits           int64
+	ProcessedSplits           int64
+	SkippedSplits             int64
+	CandidateRowGroups        int64
+	ProcessedRowGroups        int64
+	SkippedRowGroups          int64
+	Rows                      int64
+	Bytes                     int64
+	CollectionDistinctValues  int64
+	CollectionSerializedBytes int64
+	CollectionRangeCount      int64
+	SplitEnumerationAccepted  bool
+	RowGroupAccepted          bool
+	SnapshotID                string
 }
 
 func (d PushdownDiagnostic) Redacted() map[string]any {
@@ -72,6 +78,12 @@ func cloneDynamicFilter(source *DynamicFilterDiagnostic) map[string]any {
 		"processed_splits": source.ProcessedSplits, "skipped_splits": source.SkippedSplits,
 		"candidate_row_groups": source.CandidateRowGroups, "processed_row_groups": source.ProcessedRowGroups,
 		"skipped_row_groups": source.SkippedRowGroups, "rows": source.Rows, "bytes": source.Bytes,
+		"collection_distinct_values":  source.CollectionDistinctValues,
+		"collection_serialized_bytes": source.CollectionSerializedBytes,
+		"collection_range_count":      source.CollectionRangeCount,
+		"split_enumeration_accepted":  source.SplitEnumerationAccepted,
+		"row_group_accepted":          source.RowGroupAccepted,
+		"snapshot_id":                 source.SnapshotID,
 	}
 }
 
@@ -203,9 +215,33 @@ func (r *DiagnosticRecorder) SetPushdownDiagnostic(diagnostic PushdownDiagnostic
 	r.mu.Unlock()
 }
 
+// AddDynamicFilterSplitSkipped records a split rejected immediately before
+// admission. It is intentionally separate from PrunedFiles: a late runtime
+// decision may skip a split that was already selected by the manifest planner.
+func (r *DiagnosticRecorder) AddDynamicFilterSplitSkipped() {
+	r.mu.Lock()
+	if r.d.Pushdown.DynamicFilter == nil {
+		r.d.Pushdown.DynamicFilter = &DynamicFilterDiagnostic{}
+	}
+	r.d.Pushdown.DynamicFilter.SkippedSplits++
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) AddDynamicFilterSplitProcessed() {
+	r.mu.Lock()
+	if r.d.Pushdown.DynamicFilter == nil {
+		r.d.Pushdown.DynamicFilter = &DynamicFilterDiagnostic{}
+	}
+	r.d.Pushdown.DynamicFilter.ProcessedSplits++
+	r.mu.Unlock()
+}
+
 func (r *DiagnosticRecorder) SetSplitCount(count int64) {
 	r.mu.Lock()
 	r.d.SplitCount = count
+	if r.d.Pushdown.DynamicFilter != nil && r.d.Pushdown.DynamicFilter.CandidateSplits == 0 {
+		r.d.Pushdown.DynamicFilter.CandidateSplits = count
+	}
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) SetConcurrency(value int64) {
@@ -224,6 +260,10 @@ func (r *DiagnosticRecorder) AddRowsBytes(rows, bytes int64) {
 	r.mu.Lock()
 	r.d.Rows += rows
 	r.d.Bytes += bytes
+	if r.d.Pushdown.DynamicFilter != nil {
+		r.d.Pushdown.DynamicFilter.Rows += rows
+		r.d.Pushdown.DynamicFilter.Bytes += bytes
+	}
 	r.mu.Unlock()
 }
 
@@ -261,6 +301,11 @@ func (r *DiagnosticRecorder) AddRowGroups(selected, pruned, uncertain int64) {
 	r.d.SelectedRowGroups += selected
 	r.d.PrunedRowGroups += pruned
 	r.d.RetainedUncertainRowGroups += uncertain
+	if r.d.Pushdown.DynamicFilter != nil {
+		r.d.Pushdown.DynamicFilter.CandidateRowGroups += selected + pruned + uncertain
+		r.d.Pushdown.DynamicFilter.ProcessedRowGroups += selected + pruned + uncertain
+		r.d.Pushdown.DynamicFilter.SkippedRowGroups += pruned
+	}
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) AddActive(delta int64) {
@@ -293,6 +338,19 @@ func (r *DiagnosticRecorder) MarkCancelled() {
 	r.mu.Lock()
 	r.d.Cancellation = true
 	r.d.FinalState = StateCancelled
+	if r.d.Pushdown.DynamicFilter != nil {
+		r.d.Pushdown.DynamicFilter.Completed = false
+	}
+	r.mu.Unlock()
+}
+
+func (r *DiagnosticRecorder) MarkDynamicFilterTimedOut() {
+	r.mu.Lock()
+	if r.d.Pushdown.DynamicFilter == nil {
+		r.d.Pushdown.DynamicFilter = &DynamicFilterDiagnostic{}
+	}
+	r.d.Pushdown.DynamicFilter.TimedOut = true
+	r.d.Pushdown.DynamicFilter.FallbackReason = "dynamic_filter_timeout"
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) RecordPhase(name string, elapsed time.Duration) {
@@ -303,6 +361,9 @@ func (r *DiagnosticRecorder) RecordPhase(name string, elapsed time.Duration) {
 func (r *DiagnosticRecorder) SetFinalState(state State) {
 	r.mu.Lock()
 	r.d.FinalState = state
+	if r.d.Pushdown.DynamicFilter != nil {
+		r.d.Pushdown.DynamicFilter.Completed = state == StateSucceeded || state == StateFailed
+	}
 	r.mu.Unlock()
 }
 func (r *DiagnosticRecorder) SetSensitive(values ...string) {
@@ -321,5 +382,9 @@ func (r *DiagnosticRecorder) Snapshot() ScanDiagnostic {
 	copy.Pushdown.AcceptedOperations = append([]string(nil), r.d.Pushdown.AcceptedOperations...)
 	copy.Pushdown.Fallbacks = cloneCounters(r.d.Pushdown.Fallbacks)
 	copy.Pushdown.PhaseTimings = cloneDurations(r.d.Pushdown.PhaseTimings)
+	if r.d.Pushdown.DynamicFilter != nil {
+		dynamic := *r.d.Pushdown.DynamicFilter
+		copy.Pushdown.DynamicFilter = &dynamic
+	}
 	return copy
 }

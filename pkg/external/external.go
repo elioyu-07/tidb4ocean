@@ -163,6 +163,7 @@ func NewQueryBudget(limits externalscan.Limits) *externalscan.BudgetPair {
 
 type ScanDiagnostic = externalscan.ScanDiagnostic
 type PushdownDiagnostic = externalscan.PushdownDiagnostic
+type DynamicFilterDiagnostic = externalscan.DynamicFilterDiagnostic
 
 var scanDiagnostics sync.Map // map[int64]ScanDiagnostic
 
@@ -577,6 +578,8 @@ func PinnedSnapshotContextForObject(objectContext ExternalObjectContext) externa
 	return externalscan.PinnedSnapshotContext{
 		SourceIdentity:    externalscan.SourceIdentity{CatalogUUID: objectContext.Identity.CatalogUUID, Namespace: append([]string(nil), objectContext.Identity.Namespace...), Table: objectContext.Identity.Table},
 		VirtualObjectID:   1,
+		SchemaID:          objectContext.SchemaID,
+		PartitionSpecID:   objectContext.PartitionSpecID,
 		SchemaFingerprint: objectContext.SchemaFingerprint,
 		SnapshotID:        strconv.FormatInt(objectContext.SnapshotID, 10),
 		ManifestList:      objectContext.ManifestList,

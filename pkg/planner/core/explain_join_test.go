@@ -15,6 +15,7 @@
 package core
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -51,6 +52,43 @@ func TestMixedJoinExplainInfo(t *testing.T) {
 	nativeOnly := &PhysicalHashJoin{basePhysicalJoin: basePhysicalJoin{}}
 	nativeOnly.SetChildren(native, &PhysicalTableScan{Table: &model.TableInfo{}})
 	require.Empty(t, mixedJoinExplainInfo(&nativeOnly.basePhysicalJoin, "hash", 0))
+}
+
+func TestExternalDynamicFilterExplainInfoIsRedactedAndStageAware(t *testing.T) {
+	cases := []struct {
+		name, representation, fallback string
+		split, rowGroup, timedOut      bool
+	}{
+		{name: "exact", representation: "exact", split: true, rowGroup: true},
+		{name: "range", representation: "range", split: true, rowGroup: false},
+		{name: "summary", representation: "summary", split: false, rowGroup: true},
+		{name: "unknown-timeout", representation: "unknown", fallback: "dynamic_filter_timeout", timedOut: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := externalDynamicFilterExplainInfo(&external.DynamicFilterDiagnostic{
+				Representation: tc.representation, CollectionMode: "post_partitioned",
+				TransitionReason: "exact_limit_exceeded", FallbackReason: tc.fallback,
+				SplitEnumerationAccepted: tc.split, RowGroupAccepted: tc.rowGroup, TimedOut: tc.timedOut,
+			})
+			require.Contains(t, info, "dynamic-filter:representation="+tc.representation)
+			require.Contains(t, info, "split-enumeration="+fmt.Sprint(tc.split))
+			require.Contains(t, info, "row-group="+fmt.Sprint(tc.rowGroup))
+			if tc.timedOut {
+				require.Contains(t, info, "timeout=true")
+			}
+		})
+	}
+	info := externalDynamicFilterExplainInfo(&external.DynamicFilterDiagnostic{
+		Representation: "range", CollectionMode: "post_partitioned",
+		TransitionReason: "exact_limit_exceeded", FallbackReason: "",
+		SplitEnumerationAccepted: true, RowGroupAccepted: false, TimedOut: false,
+	})
+	require.Contains(t, info, "dynamic-filter:representation=range")
+	require.Contains(t, info, "mode=post_partitioned")
+	require.Contains(t, info, "split-enumeration=true")
+	require.Contains(t, info, "row-group=false")
+	require.Contains(t, info, "transition=exact_limit_exceeded")
 }
 
 func TestPhysicalPlanHasExternalScanNested(t *testing.T) {

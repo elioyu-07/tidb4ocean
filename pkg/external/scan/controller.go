@@ -8,6 +8,11 @@ import (
 	"sync"
 )
 
+// ErrDynamicFilterNotReady is returned by DynamicFilterAdmission.Wait when
+// the filter-specific bounded wait expires. It is distinct from the query
+// context deadline, which must still cancel the entire scan.
+var ErrDynamicFilterNotReady = errors.New("dynamic filter readiness timeout")
+
 // SplitReader owns one validated ScanSplit. It must not reload Catalog metadata
 // or substitute a newer Snapshot while reading.
 type SplitReader interface {
@@ -49,6 +54,17 @@ type ControllerConfig struct {
 	// MaxAttempts bounds retries for one split. A zero value uses the V1
 	// default of two total attempts (one initial read plus one retry).
 	MaxAttempts int
+	// DynamicFilterAdmission is optional. Wait is called once before split
+	// enumeration; Admit is called immediately before each split is queued.
+	// Therefore a late decision can only remove work that has not started yet.
+	// A timeout from Wait is treated as a conservative full scan, while
+	// cancellation/fatal errors abort the controller and release resources.
+	DynamicFilterAdmission DynamicFilterAdmission
+}
+
+type DynamicFilterAdmission interface {
+	Wait(context.Context) error
+	Admit(ScanSplit) bool
 }
 
 // ParallelController executes validated file-level splits with bounded local
@@ -118,6 +134,29 @@ func (p *ParallelController) Run(parent context.Context) error {
 		}
 		return p.Succeed()
 	}
+	useDynamicFilter := p.config.DynamicFilterAdmission != nil
+	if useDynamicFilter {
+		if err := p.config.DynamicFilterAdmission.Wait(parent); err != nil {
+			if errors.Is(err, ErrDynamicFilterNotReady) {
+				useDynamicFilter = false
+				if p.config.Diagnostic != nil {
+					p.config.Diagnostic.MarkDynamicFilterTimedOut()
+				}
+			} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				if p.config.Diagnostic != nil {
+					p.config.Diagnostic.MarkCancelled()
+				}
+				_ = p.Cancel(err)
+				return err
+			} else {
+				if p.config.Diagnostic != nil {
+					p.config.Diagnostic.SetFinalState(StateFailed)
+				}
+				_ = p.Fail(err)
+				return err
+			}
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	jobs := make(chan ScanSplit)
@@ -142,6 +181,9 @@ func (p *ParallelController) Run(parent context.Context) error {
 				if !ok {
 					return
 				}
+				if useDynamicFilter && p.config.Diagnostic != nil {
+					p.config.Diagnostic.AddDynamicFilterSplitProcessed()
+				}
 				if err := p.runSplit(ctx, split); err != nil {
 					recordErr(err)
 					return
@@ -158,10 +200,19 @@ func (p *ParallelController) Run(parent context.Context) error {
 	}
 produce:
 	for _, split := range p.config.Splits {
+		if useDynamicFilter && !p.config.DynamicFilterAdmission.Admit(split) {
+			if p.config.Diagnostic != nil {
+				p.config.Diagnostic.AddDynamicFilterSplitSkipped()
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			break produce
 		case jobs <- split:
+			// The select above intentionally only admits a split once the
+			// worker handoff is possible. A filter arriving after another
+			// worker started cannot affect that in-flight split.
 		}
 	}
 	close(jobs)

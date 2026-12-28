@@ -62,6 +62,30 @@ func (f fakeFactory) NewSplitReader(_ context.Context, split ScanSplit) (SplitRe
 	return f.readers[split.SplitID], nil
 }
 
+type lateSplitAdmission struct {
+	allow map[string]bool
+}
+
+func (a lateSplitAdmission) Wait(context.Context) error { return nil }
+func (a lateSplitAdmission) Admit(split ScanSplit) bool { return a.allow[split.SplitID] }
+
+func TestParallelControllerLateAdmissionOnlySkipsNotStartedSplits(t *testing.T) {
+	splits := []ScanSplit{testSplit("admit-a"), testSplit("admit-b")}
+	readers := map[string]*fakeSplitReader{
+		splits[0].SplitID: {batches: []ExternalBatch{{SplitID: splits[0].SplitID, SnapshotID: splits[0].SnapshotID, Rows: "a"}}},
+		splits[1].SplitID: {batches: []ExternalBatch{{SplitID: splits[1].SplitID, SnapshotID: splits[1].SnapshotID, Rows: "b"}}},
+	}
+	consumer := &collectingConsumer{}
+	cfg := testControllerConfig(splits, fakeFactory{readers: readers}, consumer)
+	cfg.Diagnostic = NewDiagnosticRecorder(cfg.Snapshot.SourceIdentity, cfg.Snapshot.SnapshotID)
+	cfg.DynamicFilterAdmission = lateSplitAdmission{allow: map[string]bool{"admit-a": true}}
+	controller, err := NewParallelController(cfg, 1)
+	require.NoError(t, err)
+	require.NoError(t, controller.Run(context.Background()))
+	require.Equal(t, []string{"admit-a"}, consumer.ids)
+	require.Equal(t, int64(1), cfg.Diagnostic.Snapshot().Pushdown.DynamicFilter.SkippedSplits)
+}
+
 type diagnosticSplitReader struct{ split ScanSplit }
 
 func (r *diagnosticSplitReader) Open(context.Context, ScanSplit) error { return nil }

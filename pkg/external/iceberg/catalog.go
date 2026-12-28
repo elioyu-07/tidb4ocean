@@ -161,7 +161,7 @@ func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.
 	identity := externalscan.SourceIdentity{CatalogUUID: objectContext.Identity.CatalogUUID,
 		Namespace: append([]string(nil), objectContext.Identity.Namespace...), Table: objectContext.Identity.Table}
 	snapshot := externalscan.PinnedSnapshotContext{SourceIdentity: identity, VirtualObjectID: virtualObjectID,
-		SchemaFingerprint: objectContext.SchemaFingerprint, SnapshotID: strconv.FormatInt(objectContext.SnapshotID, 10),
+		SchemaID: objectContext.SchemaID, PartitionSpecID: objectContext.PartitionSpecID, SchemaFingerprint: objectContext.SchemaFingerprint, SnapshotID: strconv.FormatInt(objectContext.SnapshotID, 10),
 		ManifestList: objectContext.ManifestList}
 	files := make(map[string]string)
 	var splits []externalscan.ScanSplit
@@ -172,6 +172,8 @@ func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.
 			files[splitID] = path
 			splits = append(splits, externalscan.ScanSplit{ContractVersion: externalscan.CurrentContractVersion,
 				SplitID: splitID, SourceIdentity: identity, VirtualObjectID: virtualObjectID,
+				SchemaID:          objectContext.SchemaID,
+				PartitionSpecID:   objectContext.PartitionSpecID,
 				SchemaFingerprint: objectContext.SchemaFingerprint, SnapshotID: snapshot.SnapshotID,
 				ManifestList: objectContext.ManifestList, Range: externalscan.FileRange{Path: path},
 				AuthorizationRef: nonEmptyAuthorizationRef(objectContext), ResultOwner: splitID})
@@ -210,6 +212,7 @@ type icebergSplitReaderFactory struct {
 	limit              int64
 	collectionColumn   int
 	collectionKeys     map[int64]struct{}
+	dynamicFilter      *external.DynamicFilterDomain
 }
 
 func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split externalscan.ScanSplit) (externalscan.SplitReader, error) {
@@ -233,6 +236,7 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 		Limit:              f.limit,
 		CollectionColumn:   f.collectionColumn,
 		CollectionKeys:     f.collectionKeys,
+		DynamicFilter:      f.dynamicFilter,
 		PreserveColumnar:   true,
 	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil

@@ -213,6 +213,30 @@ func TestPruneRowGroupsAppliesAdaptiveRangeBounds(t *testing.T) {
 	require.Equal(t, rowGroupPruned, decisions[1].Decision)
 }
 
+func TestPruneRowGroupsAppliesMultipleAdaptiveRanges(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(0), Max: int64(9)}}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(100), Max: int64(109)}}},
+		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(200), Max: int64(209)}}},
+	}
+	predicates := []MetadataPredicate{{Column: 0, Operation: PredicateRange, Value: []external.DynamicFilterInterval{{Min: 5, Max: 7}, {Min: 105, Max: 106}}}}
+	selected, decisions := PruneRowGroups(groups, predicates)
+	require.Equal(t, []int{0, 1}, selected)
+	require.Equal(t, rowGroupPruned, decisions[2].Decision)
+}
+
+func TestPruneRowGroupsRetainsMalformedAndUnsupportedRangeStatistics(t *testing.T) {
+	groups := []RowGroupMetadata{
+		{Index: 0, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(9), Max: int64(0)}}},
+		{Index: 1, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: "a", Max: "z"}}},
+	}
+	predicates := []MetadataPredicate{{Column: 0, Operation: PredicateRange, Value: []external.DynamicFilterInterval{{Min: 1, Max: 2}}}}
+	selected, decisions := PruneRowGroups(groups, predicates)
+	require.Equal(t, []int{0, 1}, selected)
+	require.Equal(t, rowGroupRetainedUncertain, decisions[0].Decision)
+	require.Equal(t, rowGroupRetainedUncertain, decisions[1].Decision)
+}
+
 func TestPruneRowGroupsBoundedMatchesSerialOrder(t *testing.T) {
 	groups := []RowGroupMetadata{
 		{Index: 2, NumRows: 10, Columns: map[int]RowGroupColumnMetadata{0: {HasMinMax: true, Min: int64(20), Max: int64(29)}}},

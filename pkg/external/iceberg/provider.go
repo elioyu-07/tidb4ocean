@@ -34,8 +34,10 @@ type Provider struct {
 	PartitionPredicates []PartitionPredicate
 	// DynamicFilterDomain is statement-scoped and validated against the pinned
 	// snapshot before it is used to prune manifest-derived file tasks.
-	DynamicFilterDomain *external.DynamicFilterDomain
-	CatalogUUID         string
+	DynamicFilterDomain           *external.DynamicFilterDomain
+	DynamicFilterSplitEnumeration bool
+	DynamicFilterRowGroup         bool
+	CatalogUUID                   string
 	// PinnedSchemaFingerprint is set only for statement-scoped parallel plans
 	// built from ExternalObjectContext, where the Catalog schema body is not
 	// reloaded at execution time.
@@ -101,6 +103,7 @@ func ContextInputFromMetadata(metadata TableMetadata) (external.ExternalObjectCo
 	}
 	return external.ExternalObjectContextInput{
 		SchemaID:          metadata.CurrentSchemaID,
+		PartitionSpecID:   metadata.DefaultSpecID,
 		SchemaColumns:     schemaColumns,
 		SchemaFingerprint: fingerprint,
 		MetadataLocation:  metadata.MetadataLocation,
@@ -275,7 +278,7 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 // an optimization and never the correctness authority.
 func (p *Provider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
 	return external.CapabilitySet{
-		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount | external.CapabilityJoinKeyCollection | external.CapabilityDynamicFilterDomain,
+		Bits: external.CapabilityProjection | external.CapabilityFilter | external.CapabilityLimit | external.CapabilityMetadataPruning | external.CapabilityRowCount | external.CapabilityJoinKeyCollection | external.CapabilityDynamicFilterDomain | external.CapabilityDynamicFilterSplitEnumeration | external.CapabilityDynamicFilterRowGroup,
 		FilterOperations: []external.FilterOperation{
 			external.FilterEqual,
 			external.FilterNotEqual,
@@ -389,6 +392,8 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	optimizedProvider := *p
 	optimizedProvider.PartitionPredicates = parsePartitionPredicates(negotiated.AcceptedFilter)
 	optimizedProvider.DynamicFilterDomain = negotiated.DynamicFilterDomain
+	optimizedProvider.DynamicFilterSplitEnumeration = negotiated.DynamicFilterSplitAccepted
+	optimizedProvider.DynamicFilterRowGroup = negotiated.DynamicFilterRowGroupAccepted
 	snapshot, splits, factory, err := optimizedProvider.PlanParallelScan(ctx, objectContext)
 	if err != nil {
 		return externalscan.PinnedSnapshotContext{}, nil, nil, err
@@ -432,18 +437,35 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 				break
 			}
 		}
+		if column >= 0 && len(baseFactory.projection) == 0 {
+			baseFactory.collectionColumn = column
+		}
 		if column >= 0 {
+			if negotiated.DynamicFilterRowGroupAccepted {
+				baseFactory.dynamicFilter = domain
+			}
 			for projectedIndex, sourceIndex := range baseFactory.projection {
 				if sourceIndex != column {
 					continue
 				}
 				baseFactory.collectionColumn = projectedIndex
-				if domain.Representation == external.DynamicFilterRange && len(domain.Ranges) > 0 {
+				if negotiated.DynamicFilterRowGroupAccepted && domain.Representation == external.DynamicFilterRange && len(domain.Ranges) > 0 {
 					baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates,
-						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateGreaterEqual, Value: domain.Ranges[0].Min},
-						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateLessEqual, Value: domain.Ranges[0].Max})
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateRange, Value: append([]external.DynamicFilterInterval(nil), domain.Ranges...)})
+				} else if negotiated.DynamicFilterRowGroupAccepted && domain.Representation == external.DynamicFilterExact && len(domain.Values) > 0 {
+					baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates,
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateIn, Value: append([]int64(nil), domain.Values...)})
 				}
 				break
+			}
+			if negotiated.DynamicFilterRowGroupAccepted && len(baseFactory.projection) == 0 {
+				if domain.Representation == external.DynamicFilterRange && len(domain.Ranges) > 0 {
+					baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates,
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateRange, Value: append([]external.DynamicFilterInterval(nil), domain.Ranges...)})
+				} else if domain.Representation == external.DynamicFilterExact && len(domain.Values) > 0 {
+					baseFactory.rowGroupPredicates = append(baseFactory.rowGroupPredicates,
+						externalparquet.MetadataPredicate{Column: column, Operation: externalparquet.PredicateIn, Value: append([]int64(nil), domain.Values...)})
+				}
 			}
 		}
 	}

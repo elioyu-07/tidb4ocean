@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 func validSplit() ScanSplit {
@@ -64,6 +66,19 @@ func TestPinnedSnapshotContextRejectsSplitMismatch(t *testing.T) {
 	if err := ctx.ValidateSplit(split); err == nil {
 		t.Fatal("snapshot mismatch must fail closed")
 	}
+}
+
+func TestPinnedSnapshotContextRejectsSchemaAndPartitionSpecRollover(t *testing.T) {
+	ctx := PinnedSnapshotContext{
+		SourceIdentity: validSplit().SourceIdentity, VirtualObjectID: 42,
+		SchemaID: 7, PartitionSpecID: 3, SchemaFingerprint: "schema-abc",
+		SnapshotID: "101", ManifestList: "manifest-101",
+	}
+	split := validSplit()
+	split.SchemaID, split.PartitionSpecID = 8, 3
+	require.ErrorIs(t, ctx.ValidateSplit(split), ErrSchemaMismatch)
+	split.SchemaID, split.PartitionSpecID = 7, 4
+	require.ErrorIs(t, ctx.ValidateSplit(split), ErrIdentityMismatch)
 }
 
 func TestControllerStateTerminalTransitions(t *testing.T) {

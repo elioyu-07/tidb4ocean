@@ -35,6 +35,10 @@ const (
 	// exact/range domain contract. It is separate from the legacy exact-key bit
 	// so connectors can opt in incrementally.
 	CapabilityDynamicFilterDomain
+	// Stage capabilities are independent because a connector may have a
+	// manifest/split planner but no Parquet row-group adapter (or vice versa).
+	CapabilityDynamicFilterSplitEnumeration
+	CapabilityDynamicFilterRowGroup
 )
 
 const (
@@ -90,24 +94,26 @@ const (
 	FallbackProjectionUnsupported FallbackReason = "projection_unsupported"
 	FallbackFilterUnsupported     FallbackReason = "filter_unsupported"
 	// FallbackUnsupportedFilter is kept as a readable alias for callers.
-	FallbackUnsupportedFilter          FallbackReason = FallbackFilterUnsupported
-	FallbackPartialFilter              FallbackReason = "filter_partial"
-	FallbackLimitUnsupported           FallbackReason = "limit_unsupported"
-	FallbackRowCountUnsupported        FallbackReason = "row_count_unsupported"
-	FallbackRowCountUnavailable        FallbackReason = "row_count_unavailable"
-	FallbackSnapshotInvalid            FallbackReason = "snapshot_invalid"
-	FallbackJoinKeyUnsupported         FallbackReason = "join_key_collection_unsupported"
-	FallbackJoinKeyTooManyKeys         FallbackReason = "join_key_collection_too_many_keys"
-	FallbackJoinKeyTooManyBytes        FallbackReason = "join_key_collection_too_many_bytes"
-	FallbackJoinKeyDuplicate           FallbackReason = "join_key_collection_not_deduplicated"
-	FallbackJoinKeyNull                FallbackReason = "join_key_collection_null_key"
-	FallbackJoinKeyColumn              FallbackReason = "join_key_collection_column_missing"
-	FallbackDynamicFilterRangeRows     FallbackReason = "dynamic_filter_range_rows_limit"
-	FallbackDynamicFilterRangeTooBroad FallbackReason = "dynamic_filter_range_too_broad"
-	FallbackDynamicFilterTimeout       FallbackReason = "dynamic_filter_timeout"
-	FallbackDynamicFilterLate          FallbackReason = "dynamic_filter_late"
-	FallbackDynamicFilterUnsupported   FallbackReason = "dynamic_filter_unsupported"
-	FallbackCancelled                  FallbackReason = "cancelled"
+	FallbackUnsupportedFilter                FallbackReason = FallbackFilterUnsupported
+	FallbackPartialFilter                    FallbackReason = "filter_partial"
+	FallbackLimitUnsupported                 FallbackReason = "limit_unsupported"
+	FallbackRowCountUnsupported              FallbackReason = "row_count_unsupported"
+	FallbackRowCountUnavailable              FallbackReason = "row_count_unavailable"
+	FallbackSnapshotInvalid                  FallbackReason = "snapshot_invalid"
+	FallbackJoinKeyUnsupported               FallbackReason = "join_key_collection_unsupported"
+	FallbackJoinKeyTooManyKeys               FallbackReason = "join_key_collection_too_many_keys"
+	FallbackJoinKeyTooManyBytes              FallbackReason = "join_key_collection_too_many_bytes"
+	FallbackJoinKeyDuplicate                 FallbackReason = "join_key_collection_not_deduplicated"
+	FallbackJoinKeyNull                      FallbackReason = "join_key_collection_null_key"
+	FallbackJoinKeyColumn                    FallbackReason = "join_key_collection_column_missing"
+	FallbackDynamicFilterRangeRows           FallbackReason = "dynamic_filter_range_rows_limit"
+	FallbackDynamicFilterRangeTooBroad       FallbackReason = "dynamic_filter_range_too_broad"
+	FallbackDynamicFilterTimeout             FallbackReason = "dynamic_filter_timeout"
+	FallbackDynamicFilterLate                FallbackReason = "dynamic_filter_late"
+	FallbackDynamicFilterUnsupported         FallbackReason = "dynamic_filter_unsupported"
+	FallbackDynamicFilterSplitUnsupported    FallbackReason = "dynamic_filter_split_enumeration_unsupported"
+	FallbackDynamicFilterRowGroupUnsupported FallbackReason = "dynamic_filter_row_group_unsupported"
+	FallbackCancelled                        FallbackReason = "cancelled"
 )
 
 // JoinKeySet is the connector-neutral, bounded integer key vector used by
@@ -243,21 +249,23 @@ type NegotiatedPushdown struct {
 	Filter     string
 	Limit      int64
 
-	AcceptedProjection    []int
-	AcceptedFilter        string
-	AcceptedLimit         int64
-	LimitAccepted         bool
-	RowCountRequested     bool
-	RowCountAccepted      bool
-	JoinKeySetAccepted    bool
-	JoinKeySet            *JoinKeySet
-	DynamicFilterAccepted bool
-	DynamicFilterDomain   *DynamicFilterDomain
-	JoinKeyColumn         string
-	ResidualFilter        string
-	FallbackReason        FallbackReason
-	FallbackReasons       []FallbackReason
-	SnapshotContext       *externalscan.PinnedSnapshotContext
+	AcceptedProjection            []int
+	AcceptedFilter                string
+	AcceptedLimit                 int64
+	LimitAccepted                 bool
+	RowCountRequested             bool
+	RowCountAccepted              bool
+	JoinKeySetAccepted            bool
+	JoinKeySet                    *JoinKeySet
+	DynamicFilterAccepted         bool
+	DynamicFilterDomain           *DynamicFilterDomain
+	DynamicFilterSplitAccepted    bool
+	DynamicFilterRowGroupAccepted bool
+	JoinKeyColumn                 string
+	ResidualFilter                string
+	FallbackReason                FallbackReason
+	FallbackReasons               []FallbackReason
+	SnapshotContext               *externalscan.PinnedSnapshotContext
 }
 
 // Negotiate accepts only operations declared by the Connector. Rejected or
@@ -347,13 +355,40 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 			result.addFallback(FallbackSnapshotInvalid)
 		} else if err := request.DynamicFilter.Validate(); err != nil {
 			result.addFallback(FallbackDynamicFilterUnsupported)
+		} else if request.DynamicFilter.TypeIdentity != "" && !supportedDynamicFilterType(request.DynamicFilter.TypeIdentity) {
+			result.addFallback(FallbackDynamicFilterUnsupported)
 		} else if request.DynamicFilter.Representation == DynamicFilterUnknown {
 			result.addFallback(FallbackDynamicFilterUnsupported)
 		} else {
 			result.DynamicFilterAccepted = true
+			// Older connectors advertised only the domain bit. Preserve their
+			// behavior while allowing new connectors to opt into each stage
+			// independently with explicit capability bits.
+			result.DynamicFilterSplitAccepted = capabilities.Supports(CapabilityDynamicFilterSplitEnumeration)
+			result.DynamicFilterRowGroupAccepted = capabilities.Supports(CapabilityDynamicFilterRowGroup)
+			if !capabilities.Supports(CapabilityDynamicFilterSplitEnumeration) && !capabilities.Supports(CapabilityDynamicFilterRowGroup) {
+				result.DynamicFilterSplitAccepted = true
+				result.DynamicFilterRowGroupAccepted = true
+			} else {
+				if !result.DynamicFilterSplitAccepted {
+					result.addFallback(FallbackDynamicFilterSplitUnsupported)
+				}
+				if !result.DynamicFilterRowGroupAccepted {
+					result.addFallback(FallbackDynamicFilterRowGroupUnsupported)
+				}
+			}
 		}
 	}
 	return result
+}
+
+func supportedDynamicFilterType(typeIdentity string) bool {
+	switch strings.ToLower(strings.TrimSpace(typeIdentity)) {
+	case "int", "integer", "int64", "long", "bigint", "signed":
+		return true
+	default:
+		return false
+	}
 }
 
 // NegotiateValidated is the error-returning form used by execution seams that

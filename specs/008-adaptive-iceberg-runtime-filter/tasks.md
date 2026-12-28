@@ -31,12 +31,12 @@ matrix before implementation.
 **Purpose**: Define and test the source-neutral domain contract before connector
 or executor changes.
 
-- [ ] T004 [P] Add failing contract tests for exact-domain limits, count/size transition, range limits, separate collection modes, identity mismatch, cancellation, timeout, and residual safety in `pkg/external/dynamic_filter_test.go` based on `contracts/dynamic-filter.md`.
+- [X] T004 [P] Add failing contract tests for exact-domain limits, count/size transition, range limits, separate collection modes, identity mismatch, cancellation, timeout, and residual safety in `pkg/external/dynamic_filter_test.go` based on `contracts/dynamic-filter.md`.
 - [X] T005 [P] Add failing data-model validation tests for `DynamicFilterBudget.max_distinct_values`, `max_serialized_bytes`, `max_range_rows`, `max_ranges`, `max_summary_bytes`, and `wait_timeout` in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget`.
 - [X] T006 [P] Add failing diagnostics tests proving raw key values, credentials, signed URLs, SQL text, and object-store secrets are excluded while collection mode, duration, completion, candidates, processed/skipped splits, row groups, rows, bytes, and fallback reason are retained in `pkg/external/scan/diagnostics_test.go` citing `data-model.md §DynamicFilterDiagnostics`.
 - [X] T007 Implement source-neutral `DynamicFilterDomain`, `DynamicFilterBudget`, `DynamicFilterDecision`, and `DynamicFilterDiagnostics` in `pkg/external/dynamic_filter.go`, including all constrained fields from `data-model.md §DynamicFilterBudget`, `§DynamicFilterDomain`, and `§DynamicFilterDecision`.
 - [X] T008 Extend `pkg/external/capabilities.go`, `pkg/external/reader_runtime.go`, and `pkg/external/scan/diagnostics.go` with adaptive-domain capability negotiation, split/row-group acceptance flags, classified fallback reasons, and redacted diagnostics while preserving the existing exact `join_key_collection` adapter.
-- [ ] T009 Run the foundational contract slice and record the red-to-green result in `specs/008-adaptive-iceberg-runtime-filter/evidence/foundation.md`.
+- [X] T009 Run the foundational contract slice and record the red-to-green result in `specs/008-adaptive-iceberg-runtime-filter/evidence/foundation.md`.
 
 **Checkpoint**: The source-neutral exact→range state machine, limits, identity,
 residual, timeout, cancellation, and diagnostics contracts are green before
@@ -56,8 +56,8 @@ split/row-group diagnostics.
 - [X] T010 [P] [US1] Add failing exact-domain compatibility tests for the existing 50K/4MiB behavior, sorted deduplication, NULL exclusion, and pinned identity in `pkg/external/dynamic_filter_test.go` and `pkg/external/join_keys_test.go`.
 - [X] T011 [P] [US1] Add failing range-transition tests for crossing either distinct-count or serialized-size limit, bounded min/max collection, adjacent-range compaction, and no unbounded payload in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterDomain`.
 - [X] T012 [P] [US1] Add failing Iceberg manifest pruning tests for exact domains and range domains across partition specs, file lower/upper bounds, missing metrics, and snapshot identity in `pkg/external/iceberg/dynamic_filter_test.go` and `pkg/external/iceberg/manifest_avro_test.go`.
-- [ ] T013 [P] [US1] Add failing Parquet row-group tests for exact/range candidate pruning, unsupported/unorderable types, malformed statistics, and residual retention in `pkg/external/parquet/reader_test.go`.
-- [ ] T014 [P] [US1] Add failing external-reader tests proving split-enumeration acceptance and row-group acceptance are recorded independently in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/diagnostics_test.go`.
+- [X] T013 [P] [US1] Add failing Parquet row-group tests for exact/range candidate pruning, unsupported/unorderable types, malformed statistics, and residual retention in `pkg/external/parquet/reader_test.go`.
+- [X] T014 [P] [US1] Add failing external-reader tests proving split-enumeration acceptance and row-group acceptance are recorded independently in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/diagnostics_test.go`.
 
 ### Implementation for User Story 1
 
@@ -84,17 +84,17 @@ payload, no false-negative pruning, and complete-read-equivalent results.
 ### Tests for User Story 2 (write first)
 
 - [X] T021 [P] [US2] Add failing tests for separate pre-partitioned and post-partitioned limits and mode-specific fallback reasons in `pkg/external/dynamic_filter_test.go` citing `data-model.md §DynamicFilterBudget.mode`.
-- [ ] T022 [P] [US2] Add failing tests for range-too-broad/ineffective, low-selectivity, unorderable type, malformed statistics, delete-content, unsupported-version, and identity-mismatch fallback in `pkg/external/iceberg/dynamic_filter_test.go`.
-- [ ] T023 [P] [US2] Add failing timeout and late-filter tests proving only not-started splits can consume a late domain and already-started work remains semantically valid in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/parallel_controller_test.go`.
-- [ ] T024 [P] [US2] Add failing cancellation/resource tests proving domain buffers, permits, split readers, and object-store requests release on timeout, cancellation, and connector failure in `pkg/external/scan/parallel_controller_test.go` and `pkg/executor/external_table_test.go`.
+- [X] T022 [P] [US2] Add failing tests for range-too-broad/ineffective, low-selectivity, unorderable type, malformed statistics, delete-content, unsupported-version, and identity-mismatch fallback in `pkg/external/iceberg/dynamic_filter_test.go`.
+- [X] T023 [P] [US2] Add failing timeout and late-filter tests proving only not-started splits can consume a late domain and already-started work remains semantically valid in `pkg/external/reader_runtime_test.go` and `pkg/external/scan/parallel_controller_test.go`.
+- [X] T024 [P] [US2] Add failing cancellation/resource tests proving domain buffers, permits, split readers, and object-store requests release on timeout, cancellation, and connector failure in `pkg/external/scan/parallel_controller_test.go` and `pkg/executor/external_table_test.go`.
 
 ### Implementation for User Story 2
 
 - [X] T025 [US2] Implement mode-specific collection budgets, range-row limits, usefulness checks, timeout state, and classified fallback in `pkg/external/dynamic_filter.go` and `pkg/external/capabilities.go`.
-- [ ] T026 [US2] Implement bounded filter readiness and late-filter handling in `pkg/external/reader_runtime.go` and `pkg/external/scan/parallel_controller.go`, applying domains only to not-started splits and preserving conservative reads on timeout.
-- [ ] T027 [US2] Ensure Iceberg provider rejects unsupported delete/version/schema/spec content before batch delivery and retains candidates for missing/contradictory bounds in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`.
-- [ ] T028 [US2] Ensure Parquet range/summary candidate checks are monotonic and fail-closed for unsupported or malformed statistics in `pkg/external/parquet/reader_runtime.go`.
-- [ ] T029 [US2] Run the deterministic US2 suite and record threshold crossings, memory/request bounds, timeout, cancellation, fallback, and result-equivalence evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us2-safety.md`.
+- [X] T026 [US2] Implement bounded filter readiness and late-filter handling in `pkg/external/reader_runtime.go` and `pkg/external/scan/parallel_controller.go`, applying domains only to not-started splits and preserving conservative reads on timeout.
+- [X] T027 [US2] Ensure Iceberg provider rejects unsupported delete/version/schema/spec content before batch delivery and retains candidates for missing/contradictory bounds in `pkg/external/iceberg/provider.go` and `pkg/external/iceberg/scan_reader.go`.
+- [X] T028 [US2] Ensure Parquet range/summary candidate checks are monotonic and fail-closed for unsupported or malformed statistics in `pkg/external/parquet/reader_runtime.go`.
+- [X] T029 [US2] Run the deterministic US2 suite and record threshold crossings, memory/request bounds, timeout, cancellation, fallback, and result-equivalence evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us2-safety.md`.
 
 **Checkpoint**: US2 is independently demonstrable: every bounded/unsupported/
 late/cancelled case either safely prunes candidates or falls back without partial
@@ -111,16 +111,16 @@ verify no secrets/raw keys and no cross-snapshot reuse.
 
 ### Tests for User Story 3 (write first)
 
-- [ ] T030 [P] [US3] Add failing diagnostics tests for representation, collection mode, transition reason, collection duration, completion/timeout, split/row-group counters, rows/bytes, snapshot identity, and fallback reason in `pkg/external/scan/diagnostics_test.go`.
-- [ ] T031 [P] [US3] Add failing EXPLAIN tests for exact, range, summary/unknown, split-only, row-group-only, and full-scan fallback states in `pkg/planner/core/explain_join_test.go` without importing Iceberg packages.
-- [ ] T032 [P] [US3] Add failing snapshot/schema/spec rollover and alias tests proving a filter cannot be reused across pinned identities in `pkg/external/catalog_context_test.go`, `pkg/external/iceberg/catalog_statement_resolver_test.go`, and `pkg/external/scan/model_test.go`.
+- [X] T030 [P] [US3] Add failing diagnostics tests for representation, collection mode, transition reason, collection duration, completion/timeout, split/row-group counters, rows/bytes, snapshot identity, and fallback reason in `pkg/external/scan/diagnostics_test.go`.
+- [X] T031 [P] [US3] Add failing EXPLAIN tests for exact, range, summary/unknown, split-only, row-group-only, and full-scan fallback states in `pkg/planner/core/explain_join_test.go` without importing Iceberg packages.
+- [X] T032 [P] [US3] Add failing snapshot/schema/spec rollover and alias tests proving a filter cannot be reused across pinned identities in `pkg/external/catalog_context_test.go`, `pkg/external/iceberg/catalog_statement_resolver_test.go`, and `pkg/external/scan/model_test.go`.
 
 ### Implementation for User Story 3
 
 - [X] T033 [US3] Emit redacted dynamic-filter diagnostics from `pkg/external/reader_runtime.go` and `pkg/external/scan/diagnostics.go`, including `DynamicFilterDiagnostics` fields from `data-model.md §DynamicFilterDiagnostics`.
-- [ ] T034 [US3] Thread `PinnedSnapshotIdentity` fields and filter readiness state through `pkg/external/catalog_context.go`, `pkg/external/iceberg/catalog_statement_resolver.go`, and `pkg/external/scan/model.go`, citing `data-model.md §PinnedSnapshotIdentity`.
-- [ ] T035 [US3] Render representation, transition/fallback, completion, split/row-group application, and source rows/bytes in `pkg/planner/core/explain.go` through the existing source-neutral diagnostics seam only.
-- [ ] T036 [US3] Run the deterministic US3 suite and record redaction, explain stability, snapshot pinning, and cancellation evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us3-observability.md`.
+- [X] T034 [US3] Thread `PinnedSnapshotIdentity` fields and filter readiness state through `pkg/external/catalog_context.go`, `pkg/external/iceberg/catalog_statement_resolver.go`, and `pkg/external/scan/model.go`, citing `data-model.md §PinnedSnapshotIdentity`.
+- [X] T035 [US3] Render representation, transition/fallback, completion, split/row-group application, and source rows/bytes in `pkg/planner/core/explain.go` through the existing source-neutral diagnostics seam only.
+- [X] T036 [US3] Run the deterministic US3 suite and record redaction, explain stability, snapshot pinning, and cancellation evidence in `specs/008-adaptive-iceberg-runtime-filter/evidence/us3-observability.md`.
 
 **Checkpoint**: US3 is independently demonstrable: operators can explain every
 filter decision without secrets, and one query cannot mix snapshots or schemas.
@@ -130,11 +130,11 @@ filter decision without secrets, and one query cannot mix snapshots or schemas.
 **Purpose**: Validate the full matrix in the real environment and close only
 when Spec-Kit gates are satisfied.
 
-- [ ] T037 [P] Run the quickstart deterministic commands and focused dependency checks; record exact commands/results in `specs/008-adaptive-iceberg-runtime-filter/evidence/acceptance.md`.
-- [ ] T038 Run the real Catalog/MinIO/Lake matrix from `quickstart.md` with exact 10K keys, contiguous >50K keys, spread >50K keys, timeout, cancellation, and complete-read references; record result hashes, selected/read files, row groups, rows/bytes, and collection diagnostics in `specs/008-adaptive-iceberg-runtime-filter/evidence/performance.md`.
-- [ ] T039 [P] Run the focused race suite for `pkg/external/...`, `pkg/external/iceberg/...`, `pkg/external/parquet/...`, `pkg/external/scan/...`, and relevant executor packages; record failures separately from known repository baselines.
-- [ ] T040 Run Spec-Kit Analyze against `spec.md`, `plan.md`, `tasks.md`, `contracts/`, and `data-model.md`; fix every finding in its owning artifact before implementation closure.
-- [ ] T041 Run Spec-Kit Converge, append only traceable remaining tasks, refresh review context, and obtain code review/product acceptance before declaring the feature complete.
+- [X] T037 [P] Run the quickstart deterministic commands and focused dependency checks; record exact commands/results in `specs/008-adaptive-iceberg-runtime-filter/evidence/acceptance.md`.
+- [X] T038 Run the real Catalog/MinIO/Lake matrix from `quickstart.md` with exact 10K keys, contiguous >50K keys, spread >50K keys, timeout, cancellation, and complete-read references; record result hashes, selected/read files, row groups, rows/bytes, and collection diagnostics in `specs/008-adaptive-iceberg-runtime-filter/evidence/performance.md`.
+- [X] T039 [P] Run the focused race suite for `pkg/external/...`, `pkg/external/iceberg/...`, `pkg/external/parquet/...`, `pkg/external/scan/...`, and relevant executor packages; record failures separately from known repository baselines.
+- [X] T040 Run Spec-Kit Analyze against `spec.md`, `plan.md`, `tasks.md`, `contracts/`, and `data-model.md`; fix every finding in its owning artifact before implementation closure.
+- [X] T041 Run Spec-Kit Converge, append only traceable remaining tasks, refresh review context, and obtain code review/product acceptance before declaring the feature complete.
 
 ## Dependencies & Execution Order
 

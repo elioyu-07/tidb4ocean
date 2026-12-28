@@ -98,6 +98,8 @@ type ScanSplit struct {
 	SplitID           string         `json:"split_id"`
 	SourceIdentity    SourceIdentity `json:"source_identity"`
 	VirtualObjectID   int64          `json:"virtual_object_id"`
+	SchemaID          int            `json:"schema_id,omitempty"`
+	PartitionSpecID   int            `json:"partition_spec_id,omitempty"`
 	SchemaFingerprint string         `json:"schema_fingerprint"`
 	SnapshotID        string         `json:"snapshot_id"`
 	ManifestList      string         `json:"manifest_list"`
@@ -143,6 +145,8 @@ func (s ScanSplit) MarshalJSON() ([]byte, error) {
 		SplitID           string         `json:"split_id"`
 		SourceIdentity    SourceIdentity `json:"source_identity"`
 		VirtualObjectID   int64          `json:"virtual_object_id"`
+		SchemaID          int            `json:"schema_id,omitempty"`
+		PartitionSpecID   int            `json:"partition_spec_id,omitempty"`
 		SchemaFingerprint string         `json:"schema_fingerprint"`
 		SnapshotID        string         `json:"snapshot_id"`
 		ManifestList      string         `json:"manifest_list"`
@@ -152,7 +156,7 @@ func (s ScanSplit) MarshalJSON() ([]byte, error) {
 		ResultOwner       string         `json:"result_owner"`
 	}
 	return json.Marshal(wire{ContractVersion: s.ContractVersion, SplitID: s.SplitID, SourceIdentity: s.SourceIdentity,
-		VirtualObjectID: s.VirtualObjectID, SchemaFingerprint: s.SchemaFingerprint, SnapshotID: s.SnapshotID,
+		VirtualObjectID: s.VirtualObjectID, SchemaID: s.SchemaID, PartitionSpecID: s.PartitionSpecID, SchemaFingerprint: s.SchemaFingerprint, SnapshotID: s.SnapshotID,
 		ManifestList: s.ManifestList, RangeKind: s.Range.Kind(), Range: s.Range,
 		AuthorizationRef: s.AuthorizationRef, ResultOwner: s.ResultOwner})
 }
@@ -163,6 +167,8 @@ func (s *ScanSplit) UnmarshalJSON(data []byte) error {
 		SplitID           string          `json:"split_id"`
 		SourceIdentity    SourceIdentity  `json:"source_identity"`
 		VirtualObjectID   int64           `json:"virtual_object_id"`
+		SchemaID          int             `json:"schema_id,omitempty"`
+		PartitionSpecID   int             `json:"partition_spec_id,omitempty"`
 		SchemaFingerprint string          `json:"schema_fingerprint"`
 		SnapshotID        string          `json:"snapshot_id"`
 		ManifestList      string          `json:"manifest_list"`
@@ -200,6 +206,7 @@ func (s *ScanSplit) UnmarshalJSON(data []byte) error {
 	}
 	*s = ScanSplit{ContractVersion: value.ContractVersion, SplitID: value.SplitID,
 		SourceIdentity: value.SourceIdentity, VirtualObjectID: value.VirtualObjectID,
+		SchemaID: value.SchemaID, PartitionSpecID: value.PartitionSpecID,
 		SchemaFingerprint: value.SchemaFingerprint, SnapshotID: value.SnapshotID,
 		ManifestList: value.ManifestList, Range: splitRange,
 		AuthorizationRef: value.AuthorizationRef, ResultOwner: value.ResultOwner}
@@ -208,11 +215,16 @@ func (s *ScanSplit) UnmarshalJSON(data []byte) error {
 
 // PinnedSnapshotContext is immutable statement-level metadata shared by splits.
 type PinnedSnapshotContext struct {
-	SourceIdentity    SourceIdentity `json:"source_identity"`
-	VirtualObjectID   int64          `json:"virtual_object_id"`
-	SchemaFingerprint string         `json:"schema_fingerprint"`
-	SnapshotID        string         `json:"snapshot_id"`
-	ManifestList      string         `json:"manifest_list"`
+	SourceIdentity  SourceIdentity `json:"source_identity"`
+	VirtualObjectID int64          `json:"virtual_object_id"`
+	// SchemaID and PartitionSpecID are optional compatibility fields for V1
+	// callers.  When present they pin the Iceberg schema/spec used to produce
+	// file statistics; they are compared on every split and filter install.
+	SchemaID          int    `json:"schema_id,omitempty"`
+	PartitionSpecID   int    `json:"partition_spec_id,omitempty"`
+	SchemaFingerprint string `json:"schema_fingerprint"`
+	SnapshotID        string `json:"snapshot_id"`
+	ManifestList      string `json:"manifest_list"`
 }
 
 func (c PinnedSnapshotContext) Validate() error {
@@ -245,6 +257,12 @@ func (c PinnedSnapshotContext) ValidateSplit(s ScanSplit) error {
 	}
 	if s.SchemaFingerprint != c.SchemaFingerprint {
 		return ErrSchemaMismatch
+	}
+	if c.SchemaID != 0 && s.SchemaID != c.SchemaID {
+		return ErrSchemaMismatch
+	}
+	if c.PartitionSpecID != 0 && s.PartitionSpecID != c.PartitionSpecID {
+		return ErrIdentityMismatch
 	}
 	if s.SnapshotID != c.SnapshotID || s.ManifestList != c.ManifestList {
 		return ErrSnapshotMismatch

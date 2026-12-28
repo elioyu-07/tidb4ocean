@@ -84,14 +84,20 @@ func (r DynamicFilterInterval) Validate() error {
 // connector after collection. Values are sorted/deduplicated; NULL keys are
 // counted separately and never included in equality domains.
 type DynamicFilterDomain struct {
-	Representation  DynamicFilterRepresentation
-	Column          string
-	Values          []int64
-	Ranges          []DynamicFilterInterval
-	NullCount       int
-	SerializedBytes int
-	CollectionMode  DynamicFilterCollectionMode
-	SnapshotContext *externalscan.PinnedSnapshotContext
+	Representation DynamicFilterRepresentation
+	Column         string
+	// TypeIdentity is the connector-neutral Join-key type fingerprint.  Empty
+	// preserves the legacy int64 seam; non-empty values must match the pinned
+	// schema contract before a connector can accept the domain.
+	TypeIdentity     string
+	Values           []int64
+	Ranges           []DynamicFilterInterval
+	NullCount        int
+	SerializedBytes  int
+	CollectionMode   DynamicFilterCollectionMode
+	Budget           DynamicFilterBudget
+	TransitionReason string
+	SnapshotContext  *externalscan.PinnedSnapshotContext
 }
 
 func (d DynamicFilterDomain) Validate() error {
@@ -106,6 +112,22 @@ func (d DynamicFilterDomain) Validate() error {
 	}
 	if d.NullCount < 0 || d.SerializedBytes < 0 {
 		return fmt.Errorf("dynamic filter counts must be non-negative")
+	}
+	if d.Budget.Mode != "" {
+		if err := d.Budget.Validate(); err != nil {
+			return err
+		}
+		if d.Budget.Mode != d.CollectionMode {
+			return fmt.Errorf("dynamic filter budget mode %q does not match domain mode %q", d.Budget.Mode, d.CollectionMode)
+		}
+		if d.Representation == DynamicFilterExact {
+			if len(d.Values) > d.Budget.MaxDistinctValues || d.SerializedBytes > d.Budget.MaxSerializedBytes {
+				return fmt.Errorf("exact dynamic filter exceeds collection budget")
+			}
+		}
+		if d.Representation == DynamicFilterRange && len(d.Ranges) > d.Budget.MaxRanges {
+			return fmt.Errorf("range dynamic filter exceeds max ranges")
+		}
 	}
 	if d.CollectionMode != DynamicFilterPrePartitioned && d.CollectionMode != DynamicFilterPostPartitioned {
 		return fmt.Errorf("invalid dynamic filter collection mode %q", d.CollectionMode)
@@ -199,6 +221,13 @@ type DynamicFilterDecision struct {
 	CandidateRowGroups       int64
 	ProcessedRowGroups       int64
 	SkippedRowGroups         int64
+	// Stage acceptance is deliberately independent: a connector may prune
+	// manifests during split enumeration while retaining all row groups (or
+	// vice versa).  The flags are copied into diagnostics by the reader seam.
+	CollectionDistinctValues  int64
+	CollectionSerializedBytes int64
+	CollectionRangeCount      int64
+	SnapshotID                string
 }
 
 // AwaitDynamicFilter bounds the wait before split enumeration. A timeout is a
@@ -217,7 +246,10 @@ func AwaitDynamicFilter(ctx context.Context, ready <-chan DynamicFilterDecision,
 	}
 	if timeout == 0 {
 		select {
-		case decision := <-ready:
+		case decision, ok := <-ready:
+			if !ok {
+				return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
+			}
 			return decision, false, nil
 		default:
 			return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
@@ -228,7 +260,10 @@ func AwaitDynamicFilter(ctx context.Context, ready <-chan DynamicFilterDecision,
 	select {
 	case <-ctx.Done():
 		return DynamicFilterDecision{}, false, ctx.Err()
-	case decision := <-ready:
+	case decision, ok := <-ready:
+		if !ok {
+			return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
+		}
 		return decision, false, nil
 	case <-timer.C:
 		return DynamicFilterDecision{FallbackReason: FallbackDynamicFilterTimeout, TimedOut: true}, true, nil
@@ -249,6 +284,7 @@ type DynamicFilterCollector struct {
 	hasRange   bool
 	fallback   FallbackReason
 	transition string
+	started    time.Time
 }
 
 func NewDynamicFilterCollector(column string, budget DynamicFilterBudget, snapshot *externalscan.PinnedSnapshotContext) (*DynamicFilterCollector, error) {
@@ -264,7 +300,7 @@ func NewDynamicFilterCollector(column string, budget DynamicFilterBudget, snapsh
 	if err := snapshot.Validate(); err != nil {
 		return nil, err
 	}
-	return &DynamicFilterCollector{budget: budget, column: column, snapshot: snapshot, values: make(map[int64]struct{})}, nil
+	return &DynamicFilterCollector{budget: budget, column: column, snapshot: snapshot, values: make(map[int64]struct{}), started: time.Now()}, nil
 }
 
 func (c *DynamicFilterCollector) AddNull() {
@@ -337,10 +373,32 @@ func (c *DynamicFilterCollector) Decision() (DynamicFilterDecision, error) {
 	if c == nil {
 		return DynamicFilterDecision{}, fmt.Errorf("dynamic filter collector is nil")
 	}
-	domain := DynamicFilterDomain{Column: c.column, NullCount: c.nullCount, CollectionMode: c.budget.Mode, SnapshotContext: c.snapshot}
+	domain := DynamicFilterDomain{Column: c.column, NullCount: c.nullCount, CollectionMode: c.budget.Mode, Budget: c.budget, TransitionReason: c.transition, SnapshotContext: c.snapshot}
 	if c.fallback != "" {
 		domain.Representation = DynamicFilterUnknown
-		return DynamicFilterDecision{Domain: domain, FallbackReason: c.fallback, TransitionReason: c.transition}, nil
+		return DynamicFilterDecision{Domain: domain, FallbackReason: c.fallback, TransitionReason: c.transition,
+			CollectionDistinctValues: int64(len(c.values)), CollectionSerializedBytes: int64(len(c.values) * 8),
+			SnapshotID: c.snapshot.SnapshotID, CollectionDuration: time.Since(c.started)}, nil
+	}
+	if c.hasRange {
+		// A min/max envelope that is orders of magnitude wider than the
+		// observed keys is effectively a full scan. Refuse to advertise a
+		// misleading range; this is a usefulness guard, not a correctness
+		// requirement, and the residual Join remains authoritative.
+		span := uint64(0)
+		if c.rangeMax >= c.rangeMin {
+			span = uint64(c.rangeMax) - uint64(c.rangeMin)
+			if c.rangeMax < 0 || c.rangeMin < 0 {
+				span = uint64(c.rangeMax - c.rangeMin)
+			}
+		}
+		if c.rangeRows > 0 && span > uint64(c.rangeRows)*1024 {
+			domain.Representation = DynamicFilterUnknown
+			return DynamicFilterDecision{Domain: domain, FallbackReason: FallbackDynamicFilterRangeTooBroad,
+				TransitionReason: c.transition, CollectionDistinctValues: int64(c.rangeRows),
+				CollectionSerializedBytes: 16, SnapshotID: c.snapshot.SnapshotID,
+				CollectionDuration: time.Since(c.started), Completed: true}, nil
+		}
 	}
 	if c.hasRange {
 		domain.Representation = DynamicFilterRange
@@ -360,5 +418,12 @@ func (c *DynamicFilterCollector) Decision() (DynamicFilterDecision, error) {
 	if err := domain.Validate(); err != nil {
 		return DynamicFilterDecision{}, err
 	}
-	return DynamicFilterDecision{Domain: domain, TransitionReason: c.transition}, nil
+	decision := DynamicFilterDecision{Domain: domain, TransitionReason: c.transition,
+		CollectionDistinctValues: int64(len(c.values)), CollectionSerializedBytes: int64(domain.SerializedBytes),
+		SnapshotID: c.snapshot.SnapshotID, CollectionDuration: time.Since(c.started), Completed: true}
+	if c.hasRange {
+		decision.CollectionDistinctValues = int64(c.rangeRows)
+		decision.CollectionRangeCount = int64(len(domain.Ranges))
+	}
+	return decision, nil
 }
