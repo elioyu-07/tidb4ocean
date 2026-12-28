@@ -773,7 +773,10 @@ type PushdownOptions struct {
 	Projection []int
 	// SnapshotID is copied into page-range decisions so a selected byte range
 	// cannot be accidentally reused across Iceberg snapshots.
-	SnapshotID         string
+	SnapshotID string
+	// SchemaFingerprint binds columnar batches to the schema used by the
+	// pinned snapshot. It is optional for legacy callers.
+	SchemaFingerprint  string
 	Filter             func([]types.Datum) (bool, error)
 	Limit              int64
 	RowGroupPredicates []MetadataPredicate

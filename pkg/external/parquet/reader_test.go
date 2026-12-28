@@ -492,3 +492,64 @@ func TestSelectPageRangesForReaderCountsFullyPrunedPages(t *testing.T) {
 	require.Equal(t, int64(1), pruned)
 	require.Equal(t, int64(0), uncertain)
 }
+
+func TestReaderCloseReleasesUndeliveredTypedBatches(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	first, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{1}, nil)}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	second, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{2}, nil)}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReader(store, []string{"orders.parquet"}, nil, fakeDecoder{batches: []external.ExternalBatch{{Columnar: first}, {Columnar: second}}}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.NoError(t, first.Validate()) // the returned batch remains caller-owned
+	require.ErrorIs(t, second.Validate(), external.ErrColumnarReleased)
+	first.Release()
+}
+
+func TestReaderBindsTypedBatchToPinnedSnapshotAndSchema(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	batch, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{7}, nil)}, nil, "", "")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{PreserveColumnar: true, SnapshotID: "snapshot-1", SchemaFingerprint: "schema-1"}, fakeDecoder{batches: []external.ExternalBatch{{Columnar: batch}}}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	got, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "snapshot-1", got.Columnar.SnapshotID)
+	require.Equal(t, "schema-1", got.Columnar.SchemaFingerprint)
+	got.Columnar.Release()
+	require.NoError(t, reader.Close())
+}
+
+func TestReaderCancellationStopsBeforeDeliveringTypedBatch(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	batch, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{7}, nil)}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{PreserveColumnar: true}, fakeDecoder{batches: []external.ExternalBatch{{Columnar: batch}}}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = reader.Next(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoError(t, reader.Close())
+	// No decode happened, so ownership remains with the caller.
+	require.NoError(t, batch.Validate())
+	batch.Release()
+}

@@ -8,6 +8,7 @@ package parquet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -36,6 +37,7 @@ type Reader struct {
 	collectionColumn   int
 	collectionKeys     map[int64]struct{}
 	snapshotID         string
+	schemaFingerprint  string
 	delivered          int64
 	fileIdx            int
 	mu                 sync.Mutex
@@ -123,7 +125,7 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 			}
 		}
 	}
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
 }
 
 const maxOptionalIndexCandidates = 4
@@ -385,6 +387,9 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
+		if err := r.bindColumnarIdentity(batches); err != nil {
+			return external.ExternalBatch{}, err
+		}
 		if provider, ok := r.decoder.(external.ScanMetricsProvider); ok {
 			readMetrics := provider.ScanMetrics()
 			r.metrics.RemoteRequests += readMetrics.RemoteRequests
@@ -487,6 +492,31 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	return batch, nil
 }
 
+func (r *Reader) bindColumnarIdentity(batches []external.ExternalBatch) error {
+	for index := range batches {
+		batch := batches[index].Columnar
+		if batch == nil {
+			continue
+		}
+		if r.snapshotID != "" && batch.SnapshotID != "" && batch.SnapshotID != r.snapshotID {
+			return fmt.Errorf("columnar batch snapshot %q does not match pinned snapshot %q", batch.SnapshotID, r.snapshotID)
+		}
+		if r.schemaFingerprint != "" && batch.SchemaFingerprint != "" && batch.SchemaFingerprint != r.schemaFingerprint {
+			return fmt.Errorf("columnar batch schema %q does not match pinned schema %q", batch.SchemaFingerprint, r.schemaFingerprint)
+		}
+		if batch.SnapshotID == "" {
+			batch.SnapshotID = r.snapshotID
+		}
+		if batch.SchemaFingerprint == "" {
+			batch.SchemaFingerprint = r.schemaFingerprint
+		}
+		if batches[index].SnapshotID == "" {
+			batches[index].SnapshotID = batch.SnapshotID
+		}
+	}
+	return nil
+}
+
 func selectPageRangesForReader(groups []RowGroupMetadata, rowGroups []int, predicates []MetadataPredicate, snapshotID string) ([]PageReadRange, int64, int64, int64) {
 	columns := make(map[int]struct{})
 	for _, predicate := range predicates {
@@ -536,6 +566,13 @@ func selectPageRangesForReader(groups []RowGroupMetadata, rowGroups []int, predi
 func (r *Reader) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// The reader owns batches that have been decoded but not yet returned.
+	// Release only that suffix: a caller may still be consuming the batch most
+	// recently returned by Next. This makes early close/cancellation leak-safe
+	// without invalidating a live consumer buffer.
+	for index := r.idx; index < len(r.batches); index++ {
+		r.batches[index].Release()
+	}
 	r.opened = false
 	r.batches = nil
 	r.idx = 0

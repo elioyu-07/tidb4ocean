@@ -153,3 +153,36 @@ func (s fixtureStore) Size(context.Context, string) (int64, error) { return int6
 func (s fixtureStore) ReadRange(_ context.Context, _ string, offset, length int64) ([]byte, error) {
 	return s.data[offset : offset+length], nil
 }
+
+func TestColumnVectorFromArrowPreservesTypedValuesAndNulls(t *testing.T) {
+	builder := array.NewInt64Builder(memory.DefaultAllocator)
+	builder.Append(10)
+	builder.AppendNull()
+	builder.Append(30)
+	values := builder.NewArray()
+	builder.Release()
+	defer values.Release()
+	vector, err := columnVectorFromArrow(values)
+	require.NoError(t, err)
+	require.Equal(t, external.ColumnVectorInt64, vector.Kind)
+	require.Equal(t, 3, vector.Length)
+	require.Equal(t, []bool{true, false, true}, vector.Validity)
+	batch, err := external.NewTypedColumnarBatch(3, []external.ColumnVector{vector}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	rows, err := batch.MaterializeRows()
+	require.NoError(t, err)
+	require.Equal(t, int64(10), rows[0][0].GetInt64())
+	require.True(t, rows[1][0].IsNull())
+	require.Equal(t, int64(30), rows[2][0].GetInt64())
+}
+
+func TestColumnVectorFromArrowRejectsNestedType(t *testing.T) {
+	builder := array.NewListBuilder(memory.DefaultAllocator, arrow.PrimitiveTypes.Int64)
+	builder.Append(true)
+	builder.ValueBuilder().(*array.Int64Builder).Append(1)
+	values := builder.NewArray()
+	builder.Release()
+	defer values.Release()
+	_, err := columnVectorFromArrow(values)
+	require.ErrorIs(t, err, ErrColumnarUnsupported)
+}
