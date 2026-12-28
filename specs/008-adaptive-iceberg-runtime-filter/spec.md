@@ -78,6 +78,12 @@
 - **FR-010**: 系统 MUST 保证过滤协商、扫描、取消和失败路径释放全部临时内存、并发许可和对象存储请求资源。
 - **FR-011**: 系统 MUST 保持现有小 key `join_key_collection` 结果语义不变，并对精确集合、范围、摘要和完整扫描返回相同的正确结果。
 - **FR-012**: 系统 MUST 提供可复现的阈值配置与决策测试，使 key 刚好跨越阈值时的表示切换、回退和诊断稳定可验证。
+- **FR-013**: 过滤收集器 MUST 先在 `max-distinct-values` 与 `max-size` 限制内维护去重的精确值域；任一限制被超过时 MUST 切换为按 Join key 列收集 min/max range，而不是继续扩大精确值列表。
+- **FR-014**: 系统 MUST 为未分区/广播式收集和已分区收集分别记录并应用 collection limits（distinct values、serialized size、range rows），避免把一个执行阶段的阈值错误套用到另一个阶段。
+- **FR-015**: 系统 MUST 支持在 Iceberg split 枚举阶段使用动态过滤跳过不匹配的 partition/data file，并在 worker 读取阶段将同一过滤继续下推到 Parquet row group；连接器不支持某一阶段时必须显式记录“不支持”并保留安全读取路径。
+- **FR-016**: 系统 MUST 为等待 build-side dynamic filter 设置有界等待时间；过滤未完成时可以先以保守方式枚举/读取，过滤完成后只能作用于尚未开始的 split，不能改变已返回的数据语义。
+- **FR-017**: 系统 MUST 对过滤收集和应用记录 collection duration、filter completion、split candidates/processed/skipped、row groups skipped 和最终读取规模，使诊断能回答“是否收集、是否下推、是否真正剪枝”。
+- **FR-018**: 系统 MUST 对大 OR/IN domain 做安全 compaction（优先合并相邻范围）；压缩后的 domain 只能扩大候选集合，不能缩小到可能漏读的范围。
 
 ### Key Entities
 
@@ -104,6 +110,8 @@
 - 现有 `join_key_collection` 是第一阶段精确过滤能力，结果语义和 residual 校验可复用。
 - Iceberg manifest、data-file 和 Parquet row-group 统计可能缺失或不完整，未知状态必须保持保守行为。
 - 第一阶段优先实现精确集合到 min/max range 的两级状态机；Bloom/bitmap 作为可选后续表示，除非测试证明其收益和安全边界明确。
+- Trino 的 distinct-values → min/max 机制是第一阶段的规范参考；第一阶段只承诺当前 Iceberg inner equi-join seam，Trino 支持的其他 Join 类型/比较运算需单独声明兼容性，不默认扩 scope。
+- 过滤收益依赖 build-side key 与 Iceberg 文件/分区组织的相关性；key 分布宽、范围重叠大时，系统应像 Trino 一样保留过滤但接受低收益或安全回退，而不是强行生成超大 predicate。
 - 过滤仅作用于一个 statement-pinned snapshot；快照刷新、跨查询学习和跨租户共享过滤不在本特性范围内。
 - 本特性只覆盖 Iceberg 扫描与过滤协商，不改变 TiKV/TiDB 通用 Join、索引或执行器策略。
 - 结果正确性、取消清理、敏感信息脱敏和 Native TiDB 隔离仍沿用现有外部扫描契约。
