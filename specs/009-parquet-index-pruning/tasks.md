@@ -108,7 +108,7 @@ that all stories consume.
 - [X] T034 [P] Run `go test ./pkg/external/parquet/... ./pkg/external/iceberg/... ./pkg/external/scan/...` and affected executor tests; record exact commands/results in `evidence/acceptance.md`.
 - [X] T035 [P] Run `go test -race` for the focused packages and update evidence with classified unrelated baseline failures.
 - [ ] T036 Run `python3 specs/009-parquet-index-pruning/evidence/validate.py` and the real Catalog/S3 release gate after rebuilding the Lake image; verify result equivalence and redaction/resource checks.
-- [ ] T037 Run `$speckit-analyze` against spec/plan/tasks/contracts/data-model, resolve every finding in its owning artifact, and record `evidence/analyze-report.md`.
+- [X] T037 Run `$speckit-analyze` against spec/plan/tasks/contracts/data-model, resolve every finding in its owning artifact, and record `evidence/analyze-report.md`.
 - [ ] T038 Run `$speckit-converge`, append only traceable follow-up tasks, refresh review context, and obtain code review/product acceptance before closing the feature.
 
 ## Dependencies & Execution Order
