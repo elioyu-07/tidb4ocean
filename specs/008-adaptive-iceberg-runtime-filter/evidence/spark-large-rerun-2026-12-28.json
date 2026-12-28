@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-28",
+  "environment": {
+    "tidb": "127.0.0.1:24000",
+    "iceberg_rest": "127.0.0.1:28181",
+    "minio": "127.0.0.1:19010",
+    "spark": "3.5.x local[2]",
+    "iceberg_runtime": "1.5.2",
+    "snapshot": "2937385032606762685",
+    "tikv_rows": 10000000,
+    "iceberg_rows": 10000005,
+    "iceberg_files": 14,
+    "warmups": 1,
+    "timed_repetitions": 2
+  },
+  "tidb": {
+    "full_join_count": {"p50_ms": 12226.783919148147, "p95_ms": 12599.450304638594, "result_rows": [1,1], "external": {"selected_files":14,"read_files":14,"rows":10000005,"bytes":720000360,"pushed_down":"dynamic_filter","final_state":"succeeded"}},
+    "filtered_join_count_status_lt_10": {"p50_ms": 7850.659461924806, "p95_ms": 8060.3665439412, "result_rows": [1,1], "external": {"selected_files":14,"read_files":14,"rows":10000005,"bytes":720000360,"pushed_down":"dynamic_filter","final_state":"succeeded"}},
+    "group_by_join": {"p50_ms": 12684.309733798727, "p95_ms": 12976.085466798395, "result_rows": [1000,1000], "external": {"selected_files":14,"read_files":14,"rows":10000005,"bytes":720000360,"pushed_down":"dynamic_filter","final_state":"succeeded"}},
+    "large_result_1m": {"p50_ms": 12665.622940985486, "p95_ms": 12833.22420483455, "result_rows": [1000000,1000000], "external": {"selected_files":14,"read_files":14,"rows":10000005,"bytes":720000360,"pushed_down":"dynamic_filter","final_state":"succeeded"}}
+  },
+  "spark": {
+    "full_join_count": {"p50_ms": 18343.83937646635, "p95_ms": 18735.435004811734, "result_rows": [1,1]},
+    "filtered_join_count_status_lt_10": {"p50_ms": 16775.881596608087, "p95_ms": 16944.51786018908, "result_rows": [1,1]},
+    "group_by_join": {"p50_ms": 28033.791451947764, "p95_ms": 28322.71291408688, "result_rows": [1000,1000]},
+    "large_result_1m": {"p50_ms": 24404.971366282552, "p95_ms": 24628.828515764326, "result_rows": [1000000,1000000]}
+  }
+}
