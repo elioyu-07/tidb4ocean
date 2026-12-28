@@ -18,6 +18,7 @@ import (
 	"sort"
 
 	parquetformat "github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/file"
 	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
@@ -629,9 +630,24 @@ func InspectRowGroupsFromStore(ctx context.Context, store ObjectStore, key strin
 	if err != nil {
 		return nil, err
 	}
+	if store == nil {
+		return nil, fmt.Errorf("Parquet index reader requires an object store")
+	}
+	size := footer.MetadataOffset + int64(len(footer.Metadata)) + 8
+	metadataValue, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	if err != nil {
+		return groups, nil
+	}
+	metadataValue.SetSourceFileSize(size)
+	source := &remoteReaderAtSeeker{ctx: ctx, store: store, key: key, size: size, retries: retries}
+	reader, err := file.NewParquetReader(source, file.WithMetadata(metadataValue))
+	if err != nil {
+		return groups, nil
+	}
+	defer reader.Close()
 	for rowGroup := range groups {
 		for columnOrdinal := range groups[rowGroup].Columns {
-			indexMetadata, indexErr := LoadIndexMetadata(ctx, store, key, footer, retries, groups[rowGroup].Index, columnOrdinal)
+			indexMetadata, indexErr := loadIndexMetadataFromReader(reader, metadataValue, size, groups[rowGroup].Index, columnOrdinal)
 			if indexErr != nil || !indexMetadata.Validated {
 				continue
 			}

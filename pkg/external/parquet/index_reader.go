@@ -93,6 +93,13 @@ func LoadIndexMetadata(ctx context.Context, store ObjectStore, key string, foote
 		return IndexMetadataSet{}, err
 	}
 	defer reader.Close()
+	return loadIndexMetadataFromReader(reader, metadataValue, size, rowGroup, column)
+}
+
+// loadIndexMetadataFromReader reuses one Arrow file reader across all columns
+// and row groups of an object. Creating a reader per optional index used to
+// repeat footer/page-index setup and dominated selective scans.
+func loadIndexMetadataFromReader(reader *file.Reader, metadataValue *metadata.FileMetaData, size int64, rowGroup int, column int) (IndexMetadataSet, error) {
 	if rowGroup < 0 || rowGroup >= reader.NumRowGroups() {
 		return IndexMetadataSet{}, fmt.Errorf("row group index %d out of range", rowGroup)
 	}
