@@ -229,7 +229,12 @@ func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, []externalparquet.MetadataPredicate{{Column: 0, Operation: externalparquet.PredicateEqual, Value: "us"}}, readerFactory.rowGroupPredicates)
 	require.Equal(t, readerFactory.rowGroupPredicates, readerFactory.columnarPredicates)
-	require.Equal(t, int64(100), readerFactory.limit)
+	// A stale combined request must not truncate before columnar filtering.
+	require.Zero(t, readerFactory.limit)
+
+	_, _, factory, err = provider.PlanParallelScanWithPushdown(context.Background(), objectContext, external.NegotiatedPushdown{AcceptedLimit: 100, LimitAccepted: true})
+	require.NoError(t, err)
+	require.Equal(t, int64(100), factory.(icebergSplitReaderFactory).limit)
 }
 
 func TestIcebergColumnarSplitDeliveryIdentity(t *testing.T) {

@@ -440,3 +440,83 @@ func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
 	require.Zero(t, metrics.Rows)
 	require.Zero(t, metrics.Bytes)
 }
+
+// pruningLimitProvider accepts filters for pruning, not for exact row
+// selection. Any accepted limit truncates the source before TiDB sees it.
+type pruningLimitProvider struct {
+	external.MockProvider
+	view external.MaterializedExternalTable
+}
+
+func (p pruningLimitProvider) ResolveAndMaterializeCatalogTable(context.Context, external.CatalogTableReference) (external.MaterializedExternalTable, error) {
+	return p.view, nil
+}
+
+func (pruningLimitProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityFilter | external.CapabilityLimit}, nil
+}
+
+func (p pruningLimitProvider) NewReaderWithPushdown(ctx context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
+	rows := make([][]types.Datum, 0, 100)
+	for i := int64(1); i <= 100; i++ {
+		if request.LimitAccepted && i > request.AcceptedLimit {
+			break
+		}
+		rows = append(rows, types.MakeDatums(i))
+	}
+	return external.MockProvider{Batches: []external.ExternalBatch{{Rows: rows}}}.NewReader(ctx, p.view.TableInfo)
+}
+
+func TestExternalLimitAfterResidual(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	tk.MustExec("use test")
+	tk.MustExec("create table dst(id bigint)")
+	catalog, err := external.NewExternalCatalogDescriptor("lake", "limit-1", "limit-test", "cred-limit")
+	require.NoError(t, err)
+	id, err := external.NewCatalogIdentity(catalog.UUID, []string{"analytics"}, "src")
+	require.NoError(t, err)
+	view, err := external.MaterializeExternalTable(external.ResolvedExternalTable{
+		Catalog: catalog, Identity: id, LogicalDatabase: id.NamespaceKey(), VirtualObjectID: id.VirtualObjectID(),
+	}, external.ExternalObjectContextInput{
+		SchemaID: 1, SchemaFingerprint: "v1", SchemaColumns: []string{"id"},
+		MetadataLocation: "metadata.json", SnapshotID: 1, ManifestList: "manifest.avro",
+	}, []*metamodel.ColumnInfo{{ID: 1, Name: model.NewCIStr("id"), State: metamodel.StatePublic, FieldType: *types.NewFieldType(mysql.TypeLonglong)}})
+	require.NoError(t, err)
+	// The test stats handle requires a real schema ID even for virtual tables.
+	db, ok := domain.GetDomain(tk.Session()).InfoSchema().SchemaByName(model.NewCIStr("test"))
+	require.True(t, ok)
+	view.TableInfo.DBID = db.ID
+	provider := pruningLimitProvider{view: view}
+	auth := external.NewMemoryCatalogAuthorizer()
+	auth.GrantUsage("reader", catalog)
+	auth.GrantSelect("reader", id)
+	external.SetCatalogAuthorizationBinding(tk.Session(), external.CatalogAuthorizationBinding{
+		Principal:  func() string { return "reader" },
+		Authorizer: func() external.CatalogAuthorizer { return auth },
+	})
+	tk.Session().SetValue(external.CatalogReferenceMaterializerKey{}, provider)
+	external.RegisterProvider(view.TableInfo.ID, provider)
+	t.Cleanup(func() { external.UnregisterProvider(view.TableInfo.ID) })
+
+	const scan = "select id from lake.analytics.src"
+	const match = scan + " where id=99"
+	tk.MustQuery(match).Check(testkit.Rows("99"))
+	got := tk.MustQuery(match + " limit 1")
+	tk.MustExec("insert into dst " + match + " limit 1")
+	affected := tk.Session().AffectedRows()
+	tk.MustQuery("show warnings").Check(testkit.Rows())
+	stored := testkit.NewTestKit(t, store).MustQuery("select id from test.dst")
+	t.Run("read", func(t *testing.T) {
+		require.Equal(t, testkit.Rows("99"), got.Rows())
+	})
+	t.Run("write", func(t *testing.T) {
+		require.Equal(t, uint64(1), affected)
+		require.Equal(t, testkit.Rows("99"), stored.Rows())
+	})
+	tk.MustQuery(scan + " where id>=99 limit 1 offset 1").Check(testkit.Rows("100"))
+	tk.MustQuery(scan + " where id=101 limit 1").Check(testkit.Rows())
+}

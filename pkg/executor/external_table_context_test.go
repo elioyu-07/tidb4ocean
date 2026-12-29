@@ -470,8 +470,21 @@ func TestExternalTableReaderExecNegotiatesPushdownFromPinnedPlan(t *testing.T) {
 	require.Equal(t, []string{"projection", "filter"}, exec.diagnostic.Pushdown.AcceptedOperations)
 	require.NoError(t, exec.Close())
 
-	// With a fully accepted filter, the same source limit is safe to push.
+	// Even a fully accepted filter can be used for metadata pruning only.
 	exec.SetPushdownFilter("id = 1")
+	require.NoError(t, exec.openReader(context.Background()))
+	require.Equal(t, "id = 1", provider.request.AcceptedFilter)
+	require.Zero(t, provider.request.Limit)
+	require.NoError(t, exec.Close())
+
+	// A non-serializable residual must also prevent source truncation.
+	exec.SetPushdownFilter("")
+	exec.SetResidualConditions([]expression.Expression{column})
+	require.NoError(t, exec.openReader(context.Background()))
+	require.Zero(t, provider.request.Limit)
+	require.NoError(t, exec.Close())
+
+	exec.SetResidualConditions(nil)
 	require.NoError(t, exec.openReader(context.Background()))
 	require.Equal(t, int64(100), provider.request.Limit)
 	require.NoError(t, exec.Close())

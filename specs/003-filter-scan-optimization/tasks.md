@@ -167,3 +167,9 @@ unit tests:
 3. Add US2 metadata pruning and work-reduction evidence.
 4. Add US3 diagnostics and release gate.
 5. Do not start P4 distributed worker assignment until this feature converges and is accepted.
+
+## Phase 8: Convergence — US1 filtered LIMIT (#39)
+
+- [x] T046 [US1] Reproduce late matches and silent short writes in executor SQL tests, and exercise safe and unsafe bounds in the negotiation tests (FR-001–004, SC-001).
+- [x] T047 [US1] Prevent pre-filter truncation at the external adapter and capability boundary while preserving plain LIMIT and safe pruning (FR-002–004, FR-010).
+- [x] T048 [US1] Recheck local Iceberg/Parquet, mixed and native SQL, cancellation, error and race cases. Record scope and limits on #39; T043–T045 remain release work.

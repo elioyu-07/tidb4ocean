@@ -405,7 +405,12 @@ func (p *Provider) PlanParallelScanWithPushdown(ctx context.Context, objectConte
 	baseFactory.projection = append([]int(nil), negotiated.AcceptedProjection...)
 	baseFactory.rowGroupPredicates = metadataPredicatesFromFilter(negotiated.AcceptedFilter, objectContext.SchemaColumns)
 	baseFactory.columnarPredicates = append([]externalparquet.MetadataPredicate(nil), baseFactory.rowGroupPredicates...)
-	baseFactory.limit = negotiated.AcceptedLimit
+	// Older callers can supply combined filter + limit decisions. A Parquet
+	// decoder stops before columnar filtering, even on retained row groups.
+	if negotiated.LimitAccepted && negotiated.AcceptedFilter == "" && negotiated.Filter == "" &&
+		negotiated.ResidualFilter == "" && negotiated.JoinKeySet == nil && negotiated.DynamicFilterDomain == nil {
+		baseFactory.limit = negotiated.AcceptedLimit
+	}
 	if negotiated.JoinKeySetAccepted && negotiated.JoinKeySet != nil {
 		column := -1
 		for index, name := range objectContext.SchemaColumns {

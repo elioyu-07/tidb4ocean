@@ -362,14 +362,15 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 		pinnedSnapshot := external.PinnedSnapshotContextForObject(*e.objectContext)
 		e.requestedProjection = e.sourceProjection()
 		request := external.PushdownRequest{
-			Projection: e.requestedProjection,
-			Filter:     e.pushdownFilter,
-			Limit:      e.externalLimit,
-			// Residual conditions are authoritative even when no textual
-			// pushdown filter was negotiated; metadata COUNT is only valid when
-			// the complete scan is unfiltered.
-			RowCount:        e.metadataCountEnabled && len(e.residualConditions) == 0,
+			Projection:      e.requestedProjection,
+			Filter:          e.pushdownFilter,
 			SnapshotContext: &pinnedSnapshot,
+		}
+		// A residual may have no pushdown text. Neither a raw row limit nor
+		// a metadata count may bypass TiDB's evaluation of that expression.
+		if len(e.residualConditions) == 0 {
+			request.Limit = e.externalLimit
+			request.RowCount = e.metadataCountEnabled
 		}
 		if len(e.joinKeyValues) > 0 && e.objectContext != nil {
 			sourceOffset := e.columnOffsets[e.joinKeyColumnIndex]
