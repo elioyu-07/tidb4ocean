@@ -2758,24 +2758,6 @@ func (b *executorBuilder) buildTopN(v *plannercore.PhysicalTopN) exec.Executor {
 	if b.err != nil {
 		return nil
 	}
-	if len(v.ByItems) == 1 {
-		if byColumn, ok := v.ByItems[0].Expr.(*expression.Column); ok && byColumn.RetType != nil && byColumn.RetType.EvalType() == types.ETInt && byColumn.RetType.GetFlag()&mysql.NotNullFlag != 0 {
-			orderInOutput := false
-			for _, outputColumn := range v.Schema().Columns {
-				if outputColumn.UniqueID == byColumn.UniqueID {
-					orderInOutput = true
-					break
-				}
-			}
-			if orderInOutput {
-				if _, ok := childExec.(interface {
-					NextColumnar(context.Context) (*external.ColumnarBatch, error)
-				}); ok {
-					return newColumnarTopNExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), childExec, v.ByItems[0], v.Offset, v.Count)
-				}
-			}
-		}
-	}
 	sortExec := sortexec.SortExec{
 		BaseExecutor: exec.NewBaseExecutor(b.sctx, v.Schema(), v.ID(), childExec),
 		ByItems:      v.ByItems,

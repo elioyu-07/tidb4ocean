@@ -31,6 +31,9 @@ func (r parquetSplitReader) Open(ctx context.Context, split externalscan.ScanSpl
 	if split.SplitID != r.split.SplitID || split.SnapshotID != r.split.SnapshotID {
 		return externalscan.ErrSnapshotMismatch
 	}
+	if split.SchemaFingerprint != r.split.SchemaFingerprint {
+		return externalscan.ErrSchemaMismatch
+	}
 	return r.reader.Open(ctx)
 }
 
@@ -39,9 +42,25 @@ func (r parquetSplitReader) Next(ctx context.Context) (externalscan.ExternalBatc
 	if err != nil {
 		return externalscan.ExternalBatch{}, err
 	}
+	// The scan controller validated this split. The file reader can supply a
+	// snapshot without the catalog schema. Bind the pair at handoff, never
+	// overwrite conflicting identity or change decoder filtering decisions.
+	if batch.SnapshotID != "" && batch.SnapshotID != r.split.SnapshotID {
+		batch.Release()
+		return externalscan.ExternalBatch{}, externalscan.ErrSnapshotMismatch
+	}
 	rows := any(batch.Rows)
-	if batch.Columnar != nil {
-		rows = batch.Columnar
+	if b := batch.Columnar; b != nil {
+		if r.split.SnapshotID == "" || (b.SnapshotID != "" && b.SnapshotID != r.split.SnapshotID) {
+			batch.Release()
+			return externalscan.ExternalBatch{}, externalscan.ErrSnapshotMismatch
+		}
+		if r.split.SchemaFingerprint == "" || (b.SchemaFingerprint != "" && b.SchemaFingerprint != r.split.SchemaFingerprint) {
+			batch.Release()
+			return externalscan.ExternalBatch{}, externalscan.ErrSchemaMismatch
+		}
+		b.SnapshotID, b.SchemaFingerprint = r.split.SnapshotID, r.split.SchemaFingerprint
+		rows = b
 	}
 	return externalscan.ExternalBatch{SplitID: r.split.SplitID, SnapshotID: r.split.SnapshotID, Rows: rows, Bytes: batch.Bytes}, nil
 }

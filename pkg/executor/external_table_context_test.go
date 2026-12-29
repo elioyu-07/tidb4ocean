@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
@@ -25,6 +26,42 @@ import (
 	"github.com/pingcap/tidb/pkg/util/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func TestExternalProjectionUnsupportedInputIsNotEOF(t *testing.T) {
+	proj := &ProjectionExec{}
+	proj.SetAllChildren([]exec.Executor{&TableReaderExecutor{}})
+	_, err := proj.NextColumnar(context.Background())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, io.EOF)
+}
+
+func TestExternalTableReaderExecUsesPhysicalBatchLayout(t *testing.T) {
+	ctx := context.Background()
+	key := &expression.Column{Index: 1, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	reader := newExternalTableReaderExec(variable.NewSessionVars(nil), expression.NewSchema(key), 1,
+		&model.TableInfo{}, []*expression.Column{key}, 0)
+	provider := external.MockProvider{Batches: []external.ExternalBatch{
+		{Columnar: &external.ColumnarBatch{RowCount: 1, Projection: []int{1}, Columns: [][]types.Datum{{types.NewIntDatum(10)}}}},
+		// The next batch is a full row. Neither the previous projection nor
+		// the consumer's request for just column 1 describes its layout.
+		{Rows: [][]types.Datum{types.MakeDatums(int64(1), int64(90))}},
+	}}
+	var err error
+	reader.reader, err = provider.NewReader(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, reader.reader.Open(ctx))
+	defer func() { require.NoError(t, reader.Close()) }()
+	for _, want := range []int64{10, 90} {
+		batch, err := reader.NextColumnar(ctx)
+		require.NoError(t, err)
+		values, ok := reader.ColumnarSourceColumn(batch, key)
+		require.True(t, ok)
+		require.Equal(t, want, values[0].GetInt64())
+		batch.Release()
+	}
+	_, err = reader.NextColumnar(ctx)
+	require.ErrorIs(t, err, io.EOF)
+}
 
 func TestExternalTableReaderExecPassesPinnedContextToProvider(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)

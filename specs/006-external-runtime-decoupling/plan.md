@@ -53,6 +53,76 @@ ready for those later features.
 - **VI. Compatibility, Security, and Fail-Closed Behavior**: PASS — native-disabled compatibility, secret exclusion, pinned identity, bounded retry/cancellation, and rollback are explicit.
 - **VII. Human Quality Gates**: PASS for planning — product owner confirmed scope in the review thread; checklist remains the approval record and implementation still requires human review/convergence.
 
+### Native TopN regression review — v1.1.1 (2026-12-29)
+
+[Issue #47](https://github.com/elioyu-07/tidb4ocean/issues/47) · US4,
+T053–T054 · FR-008/009, SC-004 · [ADR-0002](../../docs/adr/0002-catalog-native-iceberg-access.md).
+The earlier planning checks above are historical. **Review pending (VII)**:
+this is a reassessment of an existing patch, not approval to resume product
+implementation, merge or release.
+
+- **Native (VI, VIII-A/D).** A projected native input must retain TiDB's
+  ordinary TopN with Lake off or on. The shared builder currently diverts it
+  before any read. A Connector cannot intercept a native-only query; a later
+  plan step cannot restore rows lost to a false EOF. Reject unsuitable input
+  at this selection point and distinguish unsupported input from completion.
+  No new setting, storage format, credential, or migration is involved.
+- **Lake and Hybrid (VIII-B/C/D).** The patch narrows an existing fast path;
+  it must not enable new shapes. It does not move predicates, change join-key
+  collection, or add waits. Test an eligible external reader and projection,
+  fallback for a computed key, a mixed join, cancellation and read failure.
+  Exercise the deterministic provider and check for concrete format imports.
+- **Evidence (IV–VI).** Compare the pre-Lake repository snapshot
+  `6f40e5c`, main and the candidate on isolated Unistore servers. Check
+  plans, errors, warnings, ordered rows, prepared reuse, affected rows and
+  committed table contents. Compare time and allocations on the same native
+  workload and monitor Catalog/object-store requests. SC-005's external
+  thresholds are not a substitute for a native performance gate.
+- **Open review (VIII.3).** The existing external optimization is still
+  inferred by the executor builder, not explicitly selected by the planner.
+  The native fix is not evidence of planner opt-in. Require a reviewed
+  disposition and evidence of explicit selection or default to ordinary
+  TopN before acceptance. No new optimization or Table Format is proposed.
+  Real-environment acceptance and human review remain separate gates.
+
+### TopN repair disposition — v1.1.1 (2026-12-29)
+
+This supersedes the pending TopN design question above, not the release gate.
+After [review of #48](https://github.com/elioyu-07/tidb4ocean/pull/48#pullrequestreview-6542697594)
+the product owner authorized a scoped bug fix or retirement of the unsafe
+optimization (architecture review, 17:26 UTC+8). US3/US4 and the human-reviewed
+requirements checklist stand unchanged. No self-approval, merge or product
+acceptance is implied. Scope: T055–T059, FR-004/005/008/009/010, ADR-0002.
+
+- **VI, VIII.1–4 / Native.** Restore the original shared TopN builder. A
+  connector cannot repair native dispatch, and adding another plan node
+  cannot prevent the builder substituting a different algorithm. Remove
+  the private heap and dispatch, not SQL TopN or columnar input. The physical
+  plan does not select this heap or establish benefit; its per-row estimate
+  does not bound retained memory, and signed comparisons do not cover all
+  keys. A planner/cost/spill implementation would be a separate feature,
+  not a safe local repair. This retires only the TopN part of 005/T017.
+- **III, VI, VIII.5 / Lake and Hybrid.** Deliver full rows, projected Datum
+  columns and typed vectors via the external adapter into schema-typed TiDB
+  chunks. Distinguish physical source layout from requested output, preserve
+  NULL slots, reject invalid mappings and release owned batches on failure.
+  In the Iceberg split adapter, check the emitted batch against the validated
+  split and carry its paired snapshot/schema to the consumer. This is a
+  delivery fix only; it must not enable new Parquet predicate pushdown.
+  Keep residual checks, pinned reads, SQL sort/spill, join and aggregation
+  policy unchanged. No new switches, format imports or persisted state.
+  On regression stop rollout; reverting the old dispatch is not a safe
+  workaround. Preserve the native fix and withhold affected external queries.
+- **IV, V, VII / Validation.** Red first: both review counterexamples through
+  public SQL with new-session readback; compare signed/unsigned, row, Datum
+  and typed input, projection order, errors and cancellation. Compare the old
+  bridge to ordinary TopN on identical ordered output and measure time and
+  allocation. Recheck native isolation as above, mixed join + TopN, source
+  failure, mock plus Iceberg/Parquet and dependency gates. No optional TopN
+  remains to toggle; use prior and candidate builds for equivalence. Require
+  review of the diff and separate real Catalog/S3/TiKV and performance gates
+  before release. Do not infer native overhead from an external benchmark.
+
 ## Project Structure
 
 ### Documentation (this feature)
@@ -114,7 +184,6 @@ pkg/executor/
 ├── external_batch_adapter.go
 ├── external_table.go        # SQL-facing external scan lifecycle facade
 ├── columnar_hash_join.go
-├── columnar_topn.go
 └── builder.go / projection.go
 
 tests/release-gate/
