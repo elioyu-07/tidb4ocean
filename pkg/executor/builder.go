@@ -1783,8 +1783,6 @@ func (b *executorBuilder) buildHashJoinV2(v *plannercore.PhysicalHashJoin) exec.
 	for i := range probeKeys {
 		probeKeyColIdx[i] = probeKeys[i].Index
 	}
-	e.HashJoinCtxV2.ProbeKeyColIdx = append([]int(nil), probeKeyColIdx...)
-	e.HashJoinCtxV2.JoinKeyCollector = join.NewBoundedJoinKeyCollector()
 
 	colsFromChildren := v.Schema().Columns
 	if v.JoinType == logicalop.LeftOuterSemiJoin || v.JoinType == logicalop.AntiLeftOuterSemiJoin {
@@ -2060,6 +2058,19 @@ func (b *executorBuilder) buildHashAgg(v *plannercore.PhysicalHashAgg) exec.Exec
 	return b.buildHashAggFromChildExec(src, v)
 }
 
+// countEveryRow is true only when skipping evaluation of COUNT's argument
+// cannot change its NULL semantics. A parameter may change on the next EXECUTE.
+func countEveryRow(args []expression.Expression) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if len(args) != 1 {
+		return false
+	}
+	c, ok := args[0].(*expression.Constant)
+	return ok && c.ConstLevel() == expression.ConstStrict && !c.Value.IsNull()
+}
+
 func columnarGroupAggSpecForPlan(v *plannercore.PhysicalHashAgg, projection *ProjectionExec) (columnarGroupAggSpec, bool) {
 	var spec columnarGroupAggSpec
 	if projection == nil || len(v.GroupByItems) != 1 || len(v.AggFuncs) == 0 {
@@ -2093,7 +2104,7 @@ func columnarGroupAggSpecForPlan(v *plannercore.PhysicalHashAgg, projection *Pro
 		}
 		switch agg.Name {
 		case ast.AggFuncCount:
-			if countSeen || (len(agg.Args) != 0 && (len(agg.Args) != 1 || func() bool { _, ok := agg.Args[0].(*expression.Constant); return !ok }())) {
+			if countSeen || !countEveryRow(agg.Args) {
 				return columnarGroupAggSpec{}, false
 			}
 			countSeen = true
@@ -2128,15 +2139,14 @@ func columnarGroupAggSpecForPlan(v *plannercore.PhysicalHashAgg, projection *Pro
 }
 
 func columnarSumSourceColumnSupported(expr expression.Expression) bool {
-	column, ok := columnarSumSourceColumn(expr)
-	if ok && column != nil && column.RetType != nil && column.RetType.EvalType() == types.ETInt {
-		return true
-	}
+	// Direct integer SUM (including a cast) must use TiDB's decimal
+	// accumulator from the first batch. A late fallback cannot recover
+	// groups already consumed by the int64-only implementation.
 	scalar, ok := expr.(*expression.ScalarFunction)
 	if !ok || scalar.FuncName.L != ast.Length || len(scalar.GetArgs()) != 1 {
 		return false
 	}
-	column, ok = scalar.GetArgs()[0].(*expression.Column)
+	column, ok := scalar.GetArgs()[0].(*expression.Column)
 	return ok && column.RetType != nil && column.RetType.EvalType() == types.ETString
 }
 
@@ -2214,40 +2224,18 @@ func (b *executorBuilder) buildHashAggFromChildExec(childExec exec.Executor, v *
 			e.DefaultVal.AppendDatum(i, &value)
 		}
 	}
-	// A global SUM over one integer external column can be computed while the
-	// Arrow batches are still columnar. The reader emits one partial row and
-	// the regular HashAgg remains responsible for SQL finalization (including
-	// NULL on an empty input). Unsupported aggregate shapes keep the normal
-	// row-oriented path.
-	if len(v.GroupByItems) == 0 && len(v.AggFuncs) == 1 && len(v.AggFuncs[0].Args) == 1 &&
-		v.AggFuncs[0].Name == ast.AggFuncSum && !v.AggFuncs[0].HasDistinct && len(v.AggFuncs[0].OrderByItems) == 0 {
-		if column, ok := v.AggFuncs[0].Args[0].(*expression.Column); ok {
-			if externalReader, ok := childExec.(interface{ EnableColumnarSum(int) bool }); ok {
-				externalReader.EnableColumnarSum(column.Index)
-			}
-		}
-	}
-	countStar := len(v.AggFuncs) == 1 && (len(v.AggFuncs[0].Args) == 0 ||
-		(len(v.AggFuncs[0].Args) == 1 && func() bool { _, ok := v.AggFuncs[0].Args[0].(*expression.Constant); return ok }()))
-	if len(v.GroupByItems) == 0 && countStar &&
-		v.AggFuncs[0].Name == ast.AggFuncCount && !v.AggFuncs[0].HasDistinct && len(v.AggFuncs[0].OrderByItems) == 0 {
+	// Leave SUM to the regular aggregate: an integer source column cannot
+	// carry a partial sum wider than its own type back to the finalizer.
+	if len(v.GroupByItems) == 0 && len(v.AggFuncs) == 1 &&
+		v.AggFuncs[0].Name == ast.AggFuncCount && !v.AggFuncs[0].HasDistinct &&
+		len(v.AggFuncs[0].OrderByItems) == 0 && countEveryRow(v.AggFuncs[0].Args) {
 		if countReader, ok := childExec.(interface{ EnableColumnarCount() bool }); ok && countReader.EnableColumnarCount() {
 			e.ColumnarFastPath = true
 			e.ColumnarFastPathIndex = 0
 		}
-		metadataCountCandidate := len(v.AggFuncs[0].Args) == 0
-		if len(v.AggFuncs[0].Args) == 1 {
-			if constant, ok := v.AggFuncs[0].Args[0].(*expression.Constant); ok {
-				metadataCountCandidate = !constant.Value.IsNull()
-			}
-		}
-		if metadataCountCandidate {
-			if metadataReader, ok := childExec.(interface{ EnableMetadataCount() bool }); ok {
-				// Metadata count is an optional source optimization.  A connector
-				// that cannot prove an exact count leaves the regular columnar
-				// COUNT path enabled and returns identical SQL results.
-				metadataReader.EnableMetadataCount()
-			}
+		if metadataReader, ok := childExec.(interface{ EnableMetadataCount() bool }); ok {
+			// Inexact metadata falls back to counting the scanned rows.
+			metadataReader.EnableMetadataCount()
 		}
 	}
 

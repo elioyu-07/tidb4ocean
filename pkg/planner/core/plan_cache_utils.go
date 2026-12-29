@@ -215,13 +215,15 @@ func GeneratePlanCacheStmtWithAST(ctx context.Context, sctx sessionctx.Context, 
 		SQLDigest:           digest,
 		ForUpdateRead:       destBuilder.GetIsForUpdateRead(),
 		SnapshotTSEvaluator: ret.SnapshotTSEvaluator,
-		StmtCacheable:       cacheable,
-		UncacheableReason:   reason,
-		dbName:              dbName,
-		tbls:                tbls,
-		SchemaVersion:       ret.InfoSchema.SchemaMetaVersion(),
-		RelateVersion:       relateVersion,
-		Params:              extractor.markers,
+		// A cached physical plan would retain the previous pinned snapshot.
+		StmtCacheable:     cacheable && !ret.rebindOnExecute,
+		rebindOnExecute:   ret.rebindOnExecute,
+		UncacheableReason: reason,
+		dbName:            dbName,
+		tbls:              tbls,
+		SchemaVersion:     ret.InfoSchema.SchemaMetaVersion(),
+		RelateVersion:     relateVersion,
+		Params:            extractor.markers,
 	}
 
 	stmtProcessor := &planCacheStmtProcessor{ctx: ctx, is: is, stmt: preparedObj}
@@ -559,6 +561,7 @@ type PlanCacheStmt struct {
 	// RelateVersion stores the true cache plan table schema version, since each table schema can be updated separately in transaction.
 	RelateVersion map[int64]uint64
 
+	rebindOnExecute   bool   // Resolve statement-scoped bindings on every execution.
 	StmtCacheable     bool   // Whether this stmt is cacheable.
 	UncacheableReason string // Why this stmt is uncacheable.
 
