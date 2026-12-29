@@ -1944,7 +1944,7 @@ func writeSystemTZ(s sessiontypes.Session) {
 	)
 }
 
-// upgradeToVer24 initializes `System` timezone according to docs/design/2018-09-10-adding-tz-env.md
+// upgradeToVer24 initializes `System` timezone according to https://github.com/elioyu-07/tidb4ocean/blob/6f40e5c4a1e3d7cd1b84e2098f20adb9c4c4c0bd/docs/design/2018-09-10-adding-tz-env.md
 func upgradeToVer24(s sessiontypes.Session, ver int64) {
 	if ver >= version24 {
 		return

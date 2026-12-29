@@ -42,7 +42,7 @@ const (
 
 var update = flag.Bool("update", false, "update .golden files")
 
-// Please read README.md for more details.
+// Historical analysis: https://github.com/elioyu-07/tidb4ocean/blob/6f40e5c4a1e3d7cd1b84e2098f20adb9c4c4c0bd/pkg/statistics/handle/autoanalyze/priorityqueue/calculatoranalysis/README.md.
 // To update golden file, run the test with -update flag.
 func TestPriorityCalculatorWithGeneratedData(t *testing.T) {
 	jobs := generateTestData(t)

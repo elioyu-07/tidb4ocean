@@ -6,7 +6,7 @@ In this example, you will build a project, which can extract all the column name
 
 ## Prerequisites
 
-- [Golang](https://golang.org/dl/) version 1.13 or above. You can follow the instructions in the official [installation page](https://golang.org/doc/install) (check it by `go version`)
+- A [Go toolchain](https://go.dev/doc/install) compatible with the current [parser module requirements](../go.mod). Check the installed toolchain with `go version`; historical parser releases may have different requirements.
 
 ## Create a Project
 

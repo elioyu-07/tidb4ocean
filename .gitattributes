@@ -6,5 +6,5 @@
 
 *.result diff
 
-util/collate/unicode_0*_ci.go linguist-generated=true
-util/collate/ucadata/unicode_*_data.go linguist-generated=true
+pkg/util/collate/unicode_*_generated.go linguist-generated=true
+pkg/util/collate/ucadata/unicode_*_data_generated.go linguist-generated=true

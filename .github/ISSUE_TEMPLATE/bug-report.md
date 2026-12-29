@@ -1,22 +1,21 @@
 ---
-name: "\U0001F41B Bug Report"
-about: As a User, I want to report a Bug.
-labels: type/bug
+name: Bug report
+about: Report a reproducible problem in this fork.
+labels: needs-triage
 ---
 
 ## Bug Report
 
-Please answer these questions before submitting your issue. Thanks!
+### Version and environment
 
-### 1. Minimal reproduce step (Required)
+<!-- Commit, SELECT tidb_version(), deployment topology, and Lake enabled/disabled. -->
 
-<!-- a step by step guide for reproducing the bug. -->
+### Minimal reproduction
 
-### 2. What did you expect to see? (Required)
+<!-- Commands/SQL, configuration, and the smallest shareable fixture. Redact secrets. -->
 
-### 3. What did you see instead (Required)
+### Expected and actual behavior
 
-### 4. What is your TiDB version? (Required)
+### Evidence
 
-<!-- Paste the output of SELECT tidb_version() -->
-
+<!-- Relevant errors, plans, logs, and related feature/spec links, if known. -->

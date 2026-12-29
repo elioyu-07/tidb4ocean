@@ -1,33 +1,22 @@
-# Security Vulnerability Disclosure and Response Process
+# Security reporting
 
-TiDB is a fast-growing open source database. To ensure its security, a security vulnerability disclosure and response process is adopted.
+This repository is an independent TiDB for Lake fork. PingCAP's security team
+and response-time commitments must not be presented as support commitments for
+this fork or its Lake-specific changes.
 
-The primary goal of this process is to reduce the total exposure time of users to publicly known vulnerabilities. To quickly fix vulnerabilities of TiDB products, the security team is responsible for the entire vulnerability management process, including internal communication and external disclosure.
+## Issues affecting upstream TiDB
 
-If you find a vulnerability or encounter a security incident involving vulnerabilities of TiDB products, please report it as soon as possible to the TiDB security team (security@pingcap.com).
+Consult [upstream TiDB's current security policy](https://github.com/pingcap/tidb/security/policy)
+for vulnerabilities that also affect upstream TiDB. Follow that policy's
+current reporting instructions rather than a copied response-time promise.
 
-Please kindly help provide as much vulnerability information as possible in the following format:
+## Fork-specific issues
 
-- Issue title*:
+No fork-specific private disclosure address or response-time commitment is
+documented here. Coordinate privately with the repository maintainers to agree
+on a secure disclosure route. Do not publish exploit details, credentials,
+private datasets, or unredacted logs in public Issues or pull requests.
 
-- Overview*:
-
-- Affected components and version number*:
-
-- CVE number (if any):
-
-- Vulnerability verification process*:
-
-- Contact information*:
-
-The asterisk (*) indicates the required field.
-
-# Response Time
-
-The TiDB security team will confirm the vulnerabilities and contact you within 2 working days after your submission.
-
-We will publicly thank you once the security vulnerability has been fixed. To avoid negative impact, please keep the vulnerability confidential until we fix it. We would appreciate it if you could obey the following code of conduct:
-
-The vulnerability will not be disclosed until TiDB releases a patch for it.
-
-The details of the vulnerability, for example, exploits code, will not be disclosed.
+A private report should identify the affected commit and feature, environment,
+impact, and minimal reproduction with secrets redacted. This policy does not
+claim that PingCAP triages vulnerabilities in fork-specific code.

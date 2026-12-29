@@ -1,19 +1,20 @@
 ---
-name: "\U0001F680 Feature Request"
-about: As a user, I want to request a New Feature on the product.
-labels: type/feature-request
+name: Feature request
+about: Propose a bounded change to TiDB for Lake.
+labels: needs-triage
 ---
 
 ## Feature Request
 
-**Is your feature request related to a problem? Please describe:**
-<!-- A clear and concise description of what the problem is. Ex. I'm always frustrated when [...] -->
+### User problem and expected outcome
 
-**Describe the feature you'd like:**
-<!-- A clear and concise description of what you want to happen. -->
+### Scope and non-goals
 
-**Describe alternatives you've considered:**
-<!-- A clear and concise description of any alternative solutions or features you've considered. -->
+### Acceptance scenarios
 
-**Teachability, Documentation, Adoption, Migration Strategy:**
-<!-- If you can, explain some scenarios how users might use this, situations it would be helpful in. Any API designs, mockups, or diagrams are also helpful. -->
+### Alternatives, compatibility, and risks
+
+### Related project artifacts
+
+<!-- Link the parent Issue and existing specs/ADR when known. New requests go through
+triage and the project's Spec Kit process; this form is not implementation approval. -->

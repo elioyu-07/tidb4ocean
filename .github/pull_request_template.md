@@ -1,62 +1,24 @@
-<!--
+<!-- Changes to this fork follow CONTRIBUTING.md and the Spec Kit constitution. -->
 
-Thank you for contributing to TiDB!
+## Issue and specification
 
-PR Title Format:
-1. pkg [, pkg2, pkg3]: what's changed
-2. *: what's changed
+<!-- Link the Issue, parent/feature, spec/plan/tasks, and affected ADR when applicable. -->
 
--->
+## Problem and changes
 
-### What problem does this PR solve?
-<!--
+## Validation evidence
 
-Please create an issue first to describe the problem.
+<!-- Exact commands, scope, and results. State baseline failures and unrun gates.
+Focused tests do not replace the real Catalog/S3 release journey. -->
 
-There MUST be one line starting with "Issue Number:  " and
-linking the relevant issues via the "close" or "ref".
+## Compatibility and risks
 
-For more info, check https://pingcap.github.io/tidb-dev-guide/contribute-to-tidb/contribute-code.html#referring-to-an-issue.
+- [ ] Lake-disabled Native behavior is unchanged, or the impact is explained.
+- [ ] Public/persistent contract changes include a migration and rollback plan.
+- [ ] Credentials and secrets are absent from code, plans, logs, and evidence.
+- [ ] Affected specs, ADRs, and documentation are updated.
 
--->
+## Human gates and remaining work
 
-Issue Number: close #xxx
-
-Problem Summary:
-
-### What changed and how does it work?
-
-### Check List
-
-Tests <!-- At least one of them must be included. -->
-
-- [ ] Unit test
-- [ ] Integration test
-- [ ] Manual test (add detailed scripts or steps below)
-- [ ] No need to test
-  > - [ ] I checked and no code files have been changed.
-  > <!-- Or your custom  "No need to test" reasons -->
-
-Side effects
-
-- [ ] Performance regression: Consumes more CPU
-- [ ] Performance regression: Consumes more Memory
-- [ ] Breaking backward compatibility
-
-Documentation
-
-- [ ] Affects user behaviors
-- [ ] Contains syntax changes
-- [ ] Contains variable changes
-- [ ] Contains experimental features
-- [ ] Changes MySQL compatibility
-
-### Release note
-
-<!-- compatibility change, improvement, bugfix, and new feature need a release note -->
-
-Please refer to [Release Notes Language Style Guide](https://pingcap.github.io/tidb-dev-guide/contribute-to-tidb/release-notes-style-guide.html) to write a quality release note.
-
-```release-note
-None
-```
+<!-- Link required human checklist reviews and product acceptance. Do not mark
+unperformed gates complete; list blockers and deferred validation explicitly. -->

@@ -217,37 +217,6 @@ else
 	CGO_ENABLED=1 $(GOBUILD) -gcflags="all=-N -l" $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG)' -o '$(TARGET)' ./cmd/tidb-server
 endif
 
-.PHONY: init-submodule
-init-submodule:
-	git submodule init && git submodule update --force
-
-.PHONY: enterprise-prepare
-enterprise-prepare:
-	cd pkg/extension/enterprise/generate && $(GO) generate -run genfile main.go
-
-.PHONY: enterprise-clear
-enterprise-clear:
-	cd pkg/extension/enterprise/generate && $(GO) generate -run clear main.go
-
-.PHONY: enterprise-docker
-enterprise-docker: init-submodule enterprise-prepare
-	docker build -t "$(DOCKERPREFIX)tidb:latest" --build-arg 'GOPROXY=$(shell go env GOPROXY),' -f Dockerfile.enterprise .
-
-.PHONY: enterprise-server-build
-enterprise-server-build: TIDB_EDITION=Enterprise
-enterprise-server-build:
-ifeq ($(TARGET), "")
-	CGO_ENABLED=1 $(GOBUILD) -tags=codes,enterprise $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG) $(EXTENSION_FLAG)' -o bin/tidb-server cmd/tidb-server/main.go
-else
-	CGO_ENABLED=1 $(GOBUILD) -tags=codes,enterprise $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG) $(EXTENSION_FLAG)' -o '$(TARGET)' cmd/tidb-server/main.go
-endif
-
-.PHONY: enterprise-server
-enterprise-server:
-	$(MAKE) init-submodule
-	$(MAKE) enterprise-prepare
-	$(MAKE) enterprise-server-build
-
 .PHONY: server_check
 server_check:
 ifeq ($(TARGET), "")
@@ -343,7 +312,7 @@ mockgen:
 # 	$ make vectorized-bench VB_FILE=Time VB_FUNC=builtinCurrentDateSig
 .PHONY: vectorized-bench
 vectorized-bench:
-	cd ./expression && \
+	cd ./pkg/expression && \
 		go test -v -timeout=0 -benchmem \
 			-bench=BenchmarkVectorizedBuiltin$(VB_FILE)Func \
 			-run=BenchmarkVectorizedBuiltin$(VB_FILE)Func \
@@ -648,9 +617,6 @@ bazel_build:
 	cp bazel-out/k8-fastbuild/bin/cmd/tidb-server/tidb-server_/tidb-server ./bin
 	cp bazel-out/k8-fastbuild/bin/cmd/importer/importer_/importer      ./bin
 	cp bazel-out/k8-fastbuild/bin/cmd/tidb-server/tidb-server-check_/tidb-server-check ./bin
-	bazel $(BAZEL_GLOBAL_CONFIG) build $(BAZEL_CMD_CONFIG) \
-		//cmd/tidb-server:tidb-server --stamp --workspace_status_command=./build/print-enterprise-workspace-status.sh --define gotags=codes,enterprise
-	./bazel-out/k8-fastbuild/bin/cmd/tidb-server/tidb-server_/tidb-server -V
 
 .PHONY: bazel_fail_build
 bazel_fail_build:  failpoint-enable bazel_ci_prepare
