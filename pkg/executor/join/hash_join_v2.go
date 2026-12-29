@@ -282,9 +282,7 @@ type HashJoinCtxV2 struct {
 	partitionNumber     uint
 	partitionMaskOffset int
 	ProbeKeyTypes       []*types.FieldType
-	ProbeKeyColIdx      []int
 	BuildKeyTypes       []*types.FieldType
-	JoinKeyCollector    *BoundedJoinKeyCollector
 	stats               *hashJoinRuntimeStatsV2
 
 	RightAsBuildSide               bool
@@ -561,9 +559,6 @@ func (b *BuildWorkerV2) splitPartitionAndAppendToRowTable(typeCtx types.Context,
 }
 
 func (b *BuildWorkerV2) processOneChunk(typeCtx types.Context, chk *chunk.Chunk, cost *int64) error {
-	if b.HashJoinCtx.JoinKeyCollector != nil && len(b.BuildKeyColIdx) > 0 {
-		b.HashJoinCtx.JoinKeyCollector.AddChunk(chk, b.BuildKeyColIdx[0], b.BuildTypes[b.BuildKeyColIdx[0]])
-	}
 	start := time.Now()
 	err := b.builder.processOneChunk(chk, typeCtx, b.HashJoinCtx, int(b.WorkerID))
 	failpoint.Inject("splitPartitionPanic", nil)
@@ -655,7 +650,6 @@ type HashJoinV2Exec struct {
 	isMemoryClearedForTest bool
 
 	FileNamePrefixForTest string
-	buildReady            chan struct{}
 }
 
 func (e *HashJoinV2Exec) isAllMemoryClearedForTest() bool {
@@ -1072,11 +1066,6 @@ func (e *HashJoinV2Exec) startBuildAndProbe(ctx context.Context) {
 		e.buildFinished = make(chan error, 1)
 
 		e.fetchAndBuildHashTable(ctx)
-		<-e.buildReady
-		if err := e.installJoinKeyCollection(); err != nil {
-			e.joinResultCh <- &hashjoinWorkerResult{err: err}
-			return
-		}
 		e.fetchAndProbeHashTable(ctx)
 
 		e.waiterWg.Wait()
@@ -1105,33 +1094,6 @@ func (e *HashJoinV2Exec) startBuildAndProbe(ctx context.Context) {
 
 		e.inRestore = true
 	}
-}
-
-func (e *HashJoinV2Exec) installJoinKeyCollection() error {
-	if e.JoinKeyCollector == nil || len(e.ProbeKeyColIdx) == 0 || e.ProbeSideTupleFetcher == nil {
-		return nil
-	}
-	values, _, ok := e.JoinKeyCollector.Values()
-	if ok && len(values) > 0 {
-		setter, ok := e.ProbeSideTupleFetcher.ProbeSideExec.(interface {
-			SetJoinKeyCollection(int, []int64) error
-		})
-		if !ok {
-			return nil
-		}
-		return setter.SetJoinKeyCollection(e.ProbeKeyColIdx[0], values)
-	}
-	minValue, maxValue, rows, ok := e.JoinKeyCollector.Range()
-	if !ok {
-		return nil
-	}
-	setter, ok := e.ProbeSideTupleFetcher.ProbeSideExec.(interface {
-		SetJoinKeyRange(int, int64, int64, int) error
-	})
-	if !ok {
-		return nil
-	}
-	return setter.SetJoinKeyRange(e.ProbeKeyColIdx[0], minValue, maxValue, rows)
 }
 
 func (e *HashJoinV2Exec) resetProbeStatus() {
@@ -1266,9 +1228,7 @@ func (e *HashJoinV2Exec) createTasks(buildTaskCh chan<- *buildTask, totalSegment
 }
 
 func (e *HashJoinV2Exec) fetchAndBuildHashTable(ctx context.Context) {
-	e.buildReady = make(chan struct{})
 	e.workerWg.RunWithRecover(func() {
-		defer close(e.buildReady)
 		defer trace.StartRegion(ctx, "HashJoinHashTableBuilder").End()
 		e.fetchAndBuildHashTableImpl(ctx)
 	}, e.handleFetchAndBuildHashTablePanic)
