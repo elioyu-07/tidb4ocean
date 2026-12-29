@@ -233,3 +233,31 @@ func TestNewJoinKeySetFromDatumsExtractsNullsAndRejectsUnsupportedTypes(t *testi
 	_, err = external.NewJoinKeySetFromDatums(types.MakeDatums("3"), snapshot)
 	require.Error(t, err)
 }
+
+func TestExternalLimitRequiresUnfilteredScan(t *testing.T) {
+	caps := external.CapabilitySet{
+		Bits:             external.CapabilityFilter | external.CapabilityLimit,
+		FilterOperations: []external.FilterOperation{external.FilterEqual},
+	}
+	plain := external.Negotiate(caps, external.PushdownRequest{Limit: 7})
+	require.True(t, plain.LimitAccepted)
+	require.Equal(t, int64(7), plain.AcceptedLimit)
+	require.Equal(t, plain.AcceptedLimit, plain.Limit)
+
+	for _, req := range []external.PushdownRequest{
+		{Filter: "id = 99"},
+		{Filter: "id = 99 AND f(id)"},
+		{JoinKeySet: &external.JoinKeySet{}},
+		{DynamicFilter: &external.DynamicFilterDomain{}},
+	} {
+		req.Limit = 7
+		got := external.Negotiate(caps, req)
+		if req.Filter != "" {
+			require.Equal(t, "id = 99", got.AcceptedFilter)
+		}
+		require.False(t, got.LimitAccepted)
+		require.Zero(t, got.AcceptedLimit)
+		require.Zero(t, got.Limit)
+		require.Contains(t, got.FallbackReasons, external.FallbackLimitUnsupported)
+	}
+}
