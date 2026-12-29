@@ -53,6 +53,38 @@ ready for those later features.
 - **VI. Compatibility, Security, and Fail-Closed Behavior**: PASS — native-disabled compatibility, secret exclusion, pinned identity, bounded retry/cancellation, and rollback are explicit.
 - **VII. Human Quality Gates**: PASS for planning — product owner confirmed scope in the review thread; checklist remains the approval record and implementation still requires human review/convergence.
 
+### Native TopN regression review — v1.1.1 (2026-12-29)
+
+[Issue #47](https://github.com/elioyu-07/tidb4ocean/issues/47) · US4,
+T053–T054 · FR-008/009, SC-004 · [ADR-0002](../../docs/adr/0002-catalog-native-iceberg-access.md).
+The earlier planning checks above are historical. **Review pending (VII)**:
+this is a reassessment of an existing patch, not approval to resume product
+implementation, merge or release.
+
+- **Native (VI, VIII-A/D).** A projected native input must retain TiDB's
+  ordinary TopN with Lake off or on. The shared builder currently diverts it
+  before any read. A Connector cannot intercept a native-only query; a later
+  plan step cannot restore rows lost to a false EOF. Reject unsuitable input
+  at this selection point and distinguish unsupported input from completion.
+  No new setting, storage format, credential, or migration is involved.
+- **Lake and Hybrid (VIII-B/C/D).** The patch narrows an existing fast path;
+  it must not enable new shapes. It does not move predicates, change join-key
+  collection, or add waits. Test an eligible external reader and projection,
+  fallback for a computed key, a mixed join, cancellation and read failure.
+  Exercise the deterministic provider and check for concrete format imports.
+- **Evidence (IV–VI).** Compare the pre-Lake repository snapshot
+  `6f40e5c`, main and the candidate on isolated Unistore servers. Check
+  plans, errors, warnings, ordered rows, prepared reuse, affected rows and
+  committed table contents. Compare time and allocations on the same native
+  workload and monitor Catalog/object-store requests. SC-005's external
+  thresholds are not a substitute for a native performance gate.
+- **Open review (VIII.3).** The existing external optimization is still
+  inferred by the executor builder, not explicitly selected by the planner.
+  The native fix is not evidence of planner opt-in. Require a reviewed
+  disposition and evidence of explicit selection or default to ordinary
+  TopN before acceptance. No new optimization or Table Format is proposed.
+  Real-environment acceptance and human review remain separate gates.
+
 ## Project Structure
 
 ### Documentation (this feature)
