@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -441,24 +442,30 @@ func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
 	require.Zero(t, metrics.Bytes)
 }
 
-// pruningLimitProvider accepts filters for pruning, not for exact row
+// catalogScanFixture accepts filters for pruning, not for exact row
 // selection. Any accepted limit truncates the source before TiDB sees it.
-type pruningLimitProvider struct {
+type catalogScanFixture struct {
 	external.MockProvider
-	view external.MaterializedExternalTable
+	view       external.MaterializedExternalTable
+	resolveErr error
+	// Each snapshot exposes a different number of rows, with ids 1..N.
+	rowsBySnapshot map[int64]int64
 }
 
-func (p pruningLimitProvider) ResolveAndMaterializeCatalogTable(context.Context, external.CatalogTableReference) (external.MaterializedExternalTable, error) {
-	return p.view, nil
+func (p *catalogScanFixture) ResolveAndMaterializeCatalogTable(context.Context, external.CatalogTableReference) (external.MaterializedExternalTable, error) {
+	return p.view, p.resolveErr
 }
 
-func (pruningLimitProvider) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
-	return external.CapabilitySet{Bits: external.CapabilityFilter | external.CapabilityLimit}, nil
+func (catalogScanFixture) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+	return external.CapabilitySet{Bits: external.CapabilityFilter | external.CapabilityLimit | external.CapabilityJoinKeyCollection}, nil
 }
 
-func (p pruningLimitProvider) NewReaderWithPushdown(ctx context.Context, _ external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
+func (p *catalogScanFixture) NewReaderWithPushdown(ctx context.Context, obj external.ExternalObjectContext, request external.NegotiatedPushdown) (external.BatchReader, error) {
 	rows := make([][]types.Datum, 0, 100)
-	for i := int64(1); i <= 100; i++ {
+	for i := int64(1); i <= p.rowsBySnapshot[obj.SnapshotID]; i++ {
+		if request.JoinKeySetAccepted && !slices.Contains(request.JoinKeySet.Values, i) {
+			continue
+		}
 		if request.LimitAccepted && i > request.AcceptedLimit {
 			break
 		}
@@ -467,14 +474,14 @@ func (p pruningLimitProvider) NewReaderWithPushdown(ctx context.Context, _ exter
 	return external.MockProvider{Batches: []external.ExternalBatch{{Rows: rows}}}.NewReader(ctx, p.view.TableInfo)
 }
 
-func TestExternalLimitAfterResidual(t *testing.T) {
+func setupCatalogScan(t *testing.T) (*testkit.TestKit, *testkit.TestKit, *catalogScanFixture) {
+	t.Helper()
 	previous := external.LakeCapabilityEnabled()
 	external.SetLakeCapabilityEnabled(true)
 	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
 	tk.MustExec("use test")
-	tk.MustExec("create table dst(id bigint)")
 	catalog, err := external.NewExternalCatalogDescriptor("lake", "limit-1", "limit-test", "cred-limit")
 	require.NoError(t, err)
 	id, err := external.NewCatalogIdentity(catalog.UUID, []string{"analytics"}, "src")
@@ -490,7 +497,7 @@ func TestExternalLimitAfterResidual(t *testing.T) {
 	db, ok := domain.GetDomain(tk.Session()).InfoSchema().SchemaByName(model.NewCIStr("test"))
 	require.True(t, ok)
 	view.TableInfo.DBID = db.ID
-	provider := pruningLimitProvider{view: view}
+	provider := &catalogScanFixture{view: view, rowsBySnapshot: map[int64]int64{1: 100}}
 	auth := external.NewMemoryCatalogAuthorizer()
 	auth.GrantUsage("reader", catalog)
 	auth.GrantSelect("reader", id)
@@ -502,6 +509,12 @@ func TestExternalLimitAfterResidual(t *testing.T) {
 	external.RegisterProvider(view.TableInfo.ID, provider)
 	t.Cleanup(func() { external.UnregisterProvider(view.TableInfo.ID) })
 
+	return tk, testkit.NewTestKit(t, store), provider
+}
+
+func TestExternalLimitAfterResidual(t *testing.T) {
+	tk, verifier, _ := setupCatalogScan(t)
+	tk.MustExec("create table dst(id bigint)")
 	const scan = "select id from lake.analytics.src"
 	const match = scan + " where id=99"
 	tk.MustQuery(match).Check(testkit.Rows("99"))
@@ -509,7 +522,7 @@ func TestExternalLimitAfterResidual(t *testing.T) {
 	tk.MustExec("insert into dst " + match + " limit 1")
 	affected := tk.Session().AffectedRows()
 	tk.MustQuery("show warnings").Check(testkit.Rows())
-	stored := testkit.NewTestKit(t, store).MustQuery("select id from test.dst")
+	stored := verifier.MustQuery("select id from test.dst")
 	t.Run("read", func(t *testing.T) {
 		require.Equal(t, testkit.Rows("99"), got.Rows())
 	})
@@ -519,4 +532,84 @@ func TestExternalLimitAfterResidual(t *testing.T) {
 	})
 	tk.MustQuery(scan + " where id>=99 limit 1 offset 1").Check(testkit.Rows("100"))
 	tk.MustQuery(scan + " where id=101 limit 1").Check(testkit.Rows())
+}
+
+func TestExternalCountNull(t *testing.T) {
+	t.Run("global", func(t *testing.T) {
+		tk, _, _ := setupCatalogScan(t)
+		tk.MustQuery("select /*+ HASH_AGG() */ count(null) from lake.analytics.src").Check(testkit.Rows("0"))
+		tk.MustQuery("select count(*) from lake.analytics.src").Check(testkit.Rows("100"))
+		tk.MustQuery("select count(1) from lake.analytics.src where id>100").Check(testkit.Rows("0"))
+	})
+	t.Run("grouped", func(t *testing.T) {
+		tk, _, _ := setupCatalogScan(t)
+		tk.MustQuery("select /*+ HASH_AGG() */ id%2,count(null),sum(id) from lake.analytics.src group by id%2").Sort().Check(testkit.Rows("0 0 2550", "1 0 2500"))
+	})
+	t.Run("parameter", func(t *testing.T) {
+		tk, _, _ := setupCatalogScan(t)
+		tk.MustExec("prepare c from 'select /*+ HASH_AGG() */ count(?) from lake.analytics.src'")
+		tk.MustExec("set @v=1")
+		tk.MustQuery("execute c using @v").Check(testkit.Rows("100"))
+		tk.MustExec("set @v=null")
+		tk.MustQuery("execute c using @v").Check(testkit.Rows("0"))
+	})
+}
+
+func TestExternalSumWideInteger(t *testing.T) {
+	const half int64 = 1 << 62
+	for _, tc := range []struct {
+		name string
+		a, b int64
+		want string
+	}{
+		{"positive", half, half, "9223372036854775808"},
+		{"negative", -half, -half - 2, "-9223372036854775810"},
+	} {
+		for _, grouped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/grouped=%t", tc.name, grouped), func(t *testing.T) {
+				tk, _, id := setupExternalTopN(t, "id bigint")
+				external.RegisterProvider(id, external.MockProvider{Batches: []external.ExternalBatch{
+					{Columnar: &external.ColumnarBatch{RowCount: 1, TypedColumns: []external.ColumnVector{external.NewInt64ColumnVector([]int64{tc.a}, nil)}}},
+					{Columnar: &external.ColumnarBatch{RowCount: 1, TypedColumns: []external.ColumnVector{external.NewInt64ColumnVector([]int64{tc.b}, nil)}}},
+				}})
+				if grouped {
+					tk.MustQuery("select /*+ HASH_AGG() */ id%2,count(*),sum(id) from src group by id%2").Check(testkit.Rows("0 2 " + tc.want))
+				} else {
+					tk.MustQuery("select /*+ HASH_AGG() */ sum(id) from src").Check(testkit.Rows(tc.want))
+				}
+			})
+		}
+	}
+	tk, _, id := setupExternalTopN(t, "id bigint")
+	external.RegisterProvider(id, external.MockProvider{Batches: []external.ExternalBatch{{Rows: [][]types.Datum{types.MakeDatums(nil)}}}})
+	tk.MustQuery("select /*+ HASH_AGG() */ sum(id) from src").Check(testkit.Rows("<nil>"))
+}
+
+func TestExternalPreservedJoinRows(t *testing.T) {
+	tk, _, provider := setupCatalogScan(t)
+	provider.rowsBySnapshot[1] = 6
+	tk.MustExec("create table small(id bigint not null,k bigint)")
+	tk.MustExec("insert into small values(1,101)")
+	tk.MustExec("analyze table small")
+	want := testkit.Rows("1 101", "2 <nil>", "3 <nil>", "4 <nil>", "5 <nil>", "6 <nil>")
+	for _, version := range []string{"legacy", "optimized"} {
+		tk.MustExec("set @@tidb_hash_join_version='" + version + "'")
+		tk.MustQuery("select /*+ HASH_JOIN(f,d) */ f.id,d.k from lake.analytics.src f left join small d on f.id=d.id where f.id>=0").Sort().Check(want)
+		tk.MustQuery("select /*+ HASH_JOIN(f,d) */ f.id,d.k from small d right join lake.analytics.src f on f.id=d.id where f.id>=0").Sort().Check(want)
+		tk.MustQuery("select f.id,d.k from lake.analytics.src f join small d on f.id=d.id").Check(testkit.Rows("1 101"))
+	}
+}
+
+func TestExternalPreparedFreshSnapshot(t *testing.T) {
+	tk, _, provider := setupCatalogScan(t)
+	provider.rowsBySnapshot = map[int64]int64{1: 2, 2: 3}
+	tk.MustExec("prepare ps from 'select count(*) from lake.analytics.src'")
+	tk.MustQuery("execute ps").Check(testkit.Rows("2"))
+	provider.view.ObjectContext.SnapshotID = 2
+	provider.view.ObjectContext.ManifestList = "next.avro"
+	tk.MustQuery("execute ps").Check(testkit.Rows("3"))
+	provider.resolveErr = external.ErrCatalogPermissionDenied
+	require.ErrorIs(t, tk.QueryToErr("execute ps"), external.ErrCatalogPermissionDenied)
+	provider.resolveErr = nil
+	tk.MustQuery("execute ps").Check(testkit.Rows("3"))
 }

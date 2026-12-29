@@ -123,6 +123,40 @@ acceptance is implied. Scope: T055–T059, FR-004/005/008/009/010, ADR-0002.
   review of the diff and separate real Catalog/S3/TiKV and performance gates
   before release. Do not infer native overhead from an external benchmark.
 
+### SQL correctness repairs — v1.1.1 (2026-12-29)
+
+The owner reviewed the four failures on cbbee75 and requested their repair
+at 21:10 UTC+8. This is a bounded correction of US1–4 (FR-001–010, SC-003/004)
+under [ADR-0002](../../docs/adr/0002-catalog-native-iceberg-access.md).
+The existing [human review](checklists/requirements.md) stands. This does
+not approve any new optimization, release, or change to a persisted contract.
+
+- **Lake (III, VI, VIII-B/D).** A connector cannot distinguish a SQL NULL
+  expression from a request to count rows, or widen a partial integer after
+  wraparound. Fix dispatch before the first read: count rows only for a
+  proven non-NULL literal or star (#50); delegate unsafe sums to TiDB or use
+  exact accumulation across every batch (#51). Preserve ordinary COUNT(*),
+  projection, filters, cancellation and single ownership of batches.
+- **Hybrid (VIII-A/C).** A scan cannot infer which side of an outer join is
+  preserved. Remove implicit V2 key collection, wait and probe-side filtering
+  where the physical plan has not opted in (#52). The existing join must
+  still evaluate all conditions. Do not add a connector-aware join branch.
+- **Prepared execution (VI, VIII-A).** Local schema version alone cannot
+  validate a catalog snapshot. The existing preprocessing and cache boundary
+  must refresh catalog bindings on EXECUTE before building a plan (#53);
+  a reader must never silently change a planned snapshot. Fail on resolution
+  or authorization errors and keep a single pinned view per statement.
+- **Native and verification (IV–VIII).** No native reader change, extra
+  table walk or format-specific logic. Compare original TiDB and candidate
+  with Lake off/on: plans, warnings, errors, affected rows and connector
+  requests. Red then green SQL tests with a deterministic provider; compare
+  against real Iceberg/Parquet files in local object storage, including
+  legacy/optimized joins, repeated parameters, negative controls, fallback,
+  cancellation and errors. Run focused race checks. Replanning and generic
+  aggregation can cost more. Do not restore unsafe shortcuts on rollback;
+  withhold affected workloads. Real deployment, resource/performance checks
+  and human product acceptance remain separate gates.
+
 ## Project Structure
 
 ### Documentation (this feature)

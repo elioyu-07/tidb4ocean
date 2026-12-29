@@ -222,3 +222,11 @@ Before the fix, both native variants returned no rows instead of id 2. After the
 ## Phase 11: Convergence
 
 - [x] T059 [US3] CRITICAL At the Iceberg split delivery boundary in pkg/external/iceberg/scan_reader.go, propagate the pinned schema paired with the snapshot; test incomplete and conflicting inputs in pinned_reader_test.go per ADR-0002, FR-005, VI, VIII-D (partial).
+
+## Phase 12: Convergence — SQL correctness
+
+- [ ] T060 [US3] [#50](https://github.com/elioyu-07/tidb4ocean/issues/50) Reproduce scalar and grouped COUNT(NULL) and restrict row-count shortcuts in pkg/executor/builder.go (FR-009).
+- [ ] T061 [US3] [#51](https://github.com/elioyu-07/tidb4ocean/issues/51) Check positive/negative, NULL and grouped cross-batch integer SUM against TiDB and prevent partial overflow at aggregate dispatch (FR-004/009).
+- [ ] T062 [US4] [#52](https://github.com/elioyu-07/tidb4ocean/issues/52) Test preserved probe rows and restore unfiltered V2 execution without a plan decision in pkg/executor/join (FR-006/008/009).
+- [ ] T063 [US2] [#53](https://github.com/elioyu-07/tidb4ocean/issues/53) Test repeated EXECUTE and failed refresh, rebind catalog references in pkg/planner/core without stale plan reuse (FR-001/003/005/009).
+- [ ] T064 [US1] Run deterministic and local file-backed comparisons, race and native controls; record evidence and exclusions per issue (FR-010).
