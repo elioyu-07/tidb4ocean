@@ -10,11 +10,43 @@ import (
 	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
+	"github.com/pingcap/tidb/pkg/parser/mysql"
+	plannercore "github.com/pingcap/tidb/pkg/planner/core"
 	"github.com/pingcap/tidb/pkg/planner/util"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 )
+
+const maxColumnarTopNRows = 1_000_000
+
+// A Projection also implements NextColumnar over native row inputs. Only
+// opt in for an external scan, optionally through a single column mapping.
+// Computed expressions must run in TiDB's regular projection before sorting.
+func canUseColumnarTopN(plan *plannercore.PhysicalTopN, child exec.Executor) bool {
+	switch input := child.(type) {
+	case *ExternalTableReaderExec:
+	case *ProjectionExec:
+		if _, ok := input.Children(0).(*ExternalTableReaderExec); !ok {
+			return false
+		}
+		for _, expr := range input.exprs {
+			if _, ok := expr.(*expression.Column); !ok {
+				return false
+			}
+		}
+	default:
+		return false
+	}
+	if len(plan.ByItems) != 1 || plan.PrefixCol != nil ||
+		plan.Offset > maxColumnarTopNRows || plan.Count > maxColumnarTopNRows-plan.Offset {
+		return false
+	}
+	col, ok := plan.ByItems[0].Expr.(*expression.Column)
+	return ok && col.RetType != nil && col.RetType.EvalType() == types.ETInt &&
+		mysql.HasNotNullFlag(col.RetType.GetFlag()) && !mysql.HasUnsignedFlag(col.RetType.GetFlag()) &&
+		plan.Schema().Contains(col)
+}
 
 type columnarTopNRow struct {
 	key int64
@@ -106,7 +138,7 @@ func (e *ColumnarTopNExec) collect(ctx context.Context) error {
 		return errors.New("columnar topn order expression is unsupported")
 	}
 	limit := e.offset + e.count
-	if limit < e.offset || limit > 1000000 {
+	if limit < e.offset || limit > maxColumnarTopNRows {
 		return errors.New("columnar topn limit exceeds bounded bridge")
 	}
 	h := &columnarTopNHeap{desc: e.by.Desc}

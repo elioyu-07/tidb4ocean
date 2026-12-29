@@ -203,3 +203,11 @@ description: "Dependency-ordered tasks for External Runtime Decoupling and Conne
 ## Phase 8: Convergence
 
 - [x] T052 Re-run the canonical selective mixed-join benchmark with the paired persistent-client protocol from T001, investigate the observed +13% P50/+32% P95-proxy server-time sample, and restore the SC-005 5%/10% guardrails (SC-005).
+
+## Phase 9: Convergence
+
+- [x] T053 [US4] Keep native TopN on the row executor with Lake disabled or enabled; check the external input before selecting a columnar TopN and never treat an unsupported projection input as EOF (FR-008, FR-009, SC-004; `pkg/executor/builder.go`, `pkg/executor/columnar_topn.go`, `pkg/executor/projection.go`).
+- [x] T054 [US4] Exercise projected TopN reads, prepared statements, affected rows and write results in `pkg/executor/external_table_test.go`, check the input contract in `pkg/executor/external_table_context_test.go`, and cover those paths in `.github/workflows/external-scan.yml` (FR-008, SC-004).
+
+Focused verification: `go test -tags=intest ./pkg/executor -run 'Test(LakeCapabilityNativeTopNWithoutExternalInput|ColumnarLengthGroupedAggregation|ExternalColumnarTopNInput)' -count=1`.
+Before the fix, both native variants returned no rows instead of id 2. After the fix, standalone Unistore servers with Lake off and on matched the original TiDB baseline (`6f40e5c`) for this case, including one affected row each for INSERT … SELECT, UPDATE and DELETE. This is not a distributed release gate.

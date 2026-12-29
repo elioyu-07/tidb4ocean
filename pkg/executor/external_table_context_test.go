@@ -13,18 +13,46 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/pingcap/tidb/pkg/executor/internal/exec"
 	"github.com/pingcap/tidb/pkg/expression"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/mysql"
+	plannercore "github.com/pingcap/tidb/pkg/planner/core"
+	"github.com/pingcap/tidb/pkg/planner/util"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/types"
 	"github.com/pingcap/tidb/pkg/util/chunk"
 	"github.com/pingcap/tidb/pkg/util/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func TestExternalColumnarTopNInput(t *testing.T) {
+	col := &expression.Column{UniqueID: 1, RetType: types.NewFieldType(mysql.TypeLonglong)}
+	col.RetType.AddFlag(mysql.NotNullFlag)
+	schema := expression.NewSchema(col)
+	src := &plannercore.PhysicalTableScan{}
+	src.SetSchema(schema)
+	plan := &plannercore.PhysicalTopN{ByItems: []*util.ByItems{{Expr: col}}, Count: 1}
+	plan.SetChildren(src)
+
+	reader := &ExternalTableReaderExec{}
+	proj := &ProjectionExec{exprs: []expression.Expression{col}}
+	proj.SetAllChildren([]exec.Executor{reader})
+	require.True(t, canUseColumnarTopN(plan, reader))
+	require.True(t, canUseColumnarTopN(plan, proj))
+
+	proj.SetChildren(0, &TableReaderExecutor{})
+	require.False(t, canUseColumnarTopN(plan, proj))
+	_, err := proj.NextColumnar(context.Background())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, io.EOF)
+
+	plan.Offset = maxColumnarTopNRows
+	require.False(t, canUseColumnarTopN(plan, reader))
+}
 
 func TestExternalTableReaderExecPassesPinnedContextToProvider(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)

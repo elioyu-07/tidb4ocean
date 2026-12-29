@@ -239,6 +239,43 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "external table provider is not registered")
 }
 
+func TestLakeCapabilityNativeTopNWithoutExternalInput(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
+
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lake=%t", enabled), func(t *testing.T) {
+			external.SetLakeCapabilityEnabled(enabled)
+			tk := testkit.NewTestKit(t, testkit.CreateMockStore(t))
+			tk.MustExec("use test")
+			tk.MustExec("create table src (id int primary key, k int not null)")
+			tk.MustExec("create table dst (id int)")
+			tk.MustExec("insert into src values (1,10),(2,20)")
+
+			// The expression injects a Projection below TopN. It is still a
+			// native row source, even when the Lake capability is enabled.
+			const top = "select id from src order by k+1 desc limit 1"
+			tk.MustQuery(top).Check(testkit.Rows("2"))
+			tk.MustQuery(top + " offset 1").Check(testkit.Rows("1"))
+			tk.MustQuery("select id from src order by k+1 desc limit 1000001").Check(testkit.Rows("2", "1"))
+			tk.MustExec("prepare stmt from '" + top + "'")
+			tk.MustQuery("execute stmt").Check(testkit.Rows("2"))
+			tk.MustQuery("execute stmt").Check(testkit.Rows("2"))
+			tk.MustExec("deallocate prepare stmt")
+
+			tk.MustExec("insert into dst " + top)
+			require.Equal(t, uint64(1), tk.Session().AffectedRows())
+			tk.MustQuery("select id from dst").Check(testkit.Rows("2"))
+			tk.MustExec("update src set k=k+100 order by k+1 desc limit 1")
+			require.Equal(t, uint64(1), tk.Session().AffectedRows())
+			tk.MustQuery("select id,k from src order by id").Check(testkit.Rows("1 10", "2 120"))
+			tk.MustExec("delete from src order by k+1 desc limit 1")
+			require.Equal(t, uint64(1), tk.Session().AffectedRows())
+			tk.MustQuery("select id from src").Check(testkit.Rows("1"))
+		})
+	}
+}
+
 func TestColumnarLengthGroupedAggregation(t *testing.T) {
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
@@ -261,6 +298,8 @@ func TestColumnarLengthGroupedAggregation(t *testing.T) {
 	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
 	tk.MustQuery("SELECT id % 2 AS grp, COUNT(*) AS cnt, SUM(LENGTH(payload)) AS bytes FROM columnar_length_orders GROUP BY id % 2 ORDER BY grp").Check(testkit.Rows("0 2 6", "1 2 1"))
 	tk.MustQuery("SELECT id, payload FROM columnar_length_orders ORDER BY id DESC LIMIT 2").Check(testkit.Rows("4 dddd", "3 <nil>"))
+	// An expression unsupported by the columnar bridge needs ordinary projection.
+	tk.MustQuery("SELECT id FROM columnar_length_orders ORDER BY id+1 DESC LIMIT 2").Check(testkit.Rows("4", "3"))
 }
 
 func TestColumnarMixedJoinGroupByLimitCorrectness(t *testing.T) {

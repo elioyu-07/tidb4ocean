@@ -17,7 +17,6 @@ package executor
 import (
 	"context"
 	"fmt"
-	"io"
 	"runtime/trace"
 	"sync"
 	"sync/atomic"
@@ -182,7 +181,8 @@ func (e *ProjectionExec) NextColumnar(ctx context.Context) (*external.ColumnarBa
 		NextColumnar(context.Context) (*external.ColumnarBatch, error)
 	})
 	if !ok {
-		return nil, io.EOF
+		// EOF is reserved for a real source that has delivered all its rows.
+		return nil, errors.New("columnar projection requires a columnar input")
 	}
 	return child.NextColumnar(ctx)
 }
