@@ -92,7 +92,7 @@ After [review of #48](https://github.com/elioyu-07/tidb4ocean/pull/48#pullreques
 the product owner authorized a scoped bug fix or retirement of the unsafe
 optimization (architecture review, 17:26 UTC+8). US3/US4 and the human-reviewed
 requirements checklist stand unchanged. No self-approval, merge or product
-acceptance is implied. Scope: T055–T058, FR-004/005/008/009/010, ADR-0002.
+acceptance is implied. Scope: T055–T059, FR-004/005/008/009/010, ADR-0002.
 
 - **VI, VIII.1–4 / Native.** Restore the original shared TopN builder. A
   connector cannot repair native dispatch, and adding another plan node
@@ -106,6 +106,9 @@ acceptance is implied. Scope: T055–T058, FR-004/005/008/009/010, ADR-0002.
   columns and typed vectors via the external adapter into schema-typed TiDB
   chunks. Distinguish physical source layout from requested output, preserve
   NULL slots, reject invalid mappings and release owned batches on failure.
+  In the Iceberg split adapter, check the emitted batch against the validated
+  split and carry its paired snapshot/schema to the consumer. This is a
+  delivery fix only; it must not enable new Parquet predicate pushdown.
   Keep residual checks, pinned reads, SQL sort/spill, join and aggregation
   policy unchanged. No new switches, format imports or persisted state.
   On regression stop rollout; reverting the old dispatch is not a safe

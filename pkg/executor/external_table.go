@@ -44,6 +44,7 @@ type ExternalTableReaderExec struct {
 	negotiatedPushdown   *external.NegotiatedPushdown
 	requestedProjection  []int
 	acceptedProjection   []int
+	batchProjection      []int // physical source offsets of the current payload
 	authorization        *external.CatalogAuthorizationBinding
 	runtimeScope         *external.ExternalSessionScope
 	statementScope       *external.ExternalStatementScope
@@ -308,6 +309,8 @@ func (e *ExternalTableReaderExec) Open(ctx context.Context) error {
 	e.columnar = nil
 	e.columnarRowIdx = 0
 	e.eof = false
+	e.acceptedProjection = nil
+	e.requestedProjection = nil
 	e.metrics = external.ScanMetrics{}
 	e.terminalError = nil
 	e.columnarSumDone = false
@@ -433,7 +436,88 @@ func (e *ExternalTableReaderExec) openReader(ctx context.Context) error {
 	return nil
 }
 
-// Next returns one chunk of mock External Source rows.
+// nextSourceBatch binds the actual input layout before residual evaluation.
+// A requested subset is not a physical layout: a row-only provider can send
+// the full source row. A batch-local projection must not leak into a later batch.
+func (e *ExternalTableReaderExec) nextSourceBatch(ctx context.Context) (external.ExternalBatch, error) {
+	batch, err := e.reader.Next(ctx)
+	if err != nil {
+		return batch, err
+	}
+	if err := e.bindBatchProjection(&batch); err != nil {
+		batch.Release()
+		return external.ExternalBatch{}, err
+	}
+	return batch, nil
+}
+
+func (e *ExternalTableReaderExec) bindBatchProjection(batch *external.ExternalBatch) error {
+	e.batchProjection = e.acceptedProjection
+	var width int
+	if b := batch.Columnar; b != nil {
+		if err := b.Validate(); err != nil {
+			return err
+		}
+		if len(b.Columns) != 0 && len(b.TypedColumns) != 0 {
+			return errors.Wrap(external.ErrInvalidColumnarBatch, "ambiguous column payload")
+		}
+		if b.RowCount == 0 {
+			return nil
+		}
+		width = len(b.Columns) + len(b.TypedColumns)
+		if len(b.Projection) != 0 {
+			if len(e.acceptedProjection) != 0 && !slices.Equal(e.acceptedProjection, b.Projection) {
+				return errors.Wrap(external.ErrInvalidColumnarBatch, "batch projection differs from negotiated projection")
+			}
+			e.batchProjection = b.Projection
+		}
+	} else {
+		if len(batch.Rows) == 0 {
+			return nil
+		}
+		width = len(batch.Rows[0])
+		for _, row := range batch.Rows {
+			if len(row) != width {
+				return errors.Wrap(external.ErrInvalidColumnarBatch, "inconsistent row width")
+			}
+		}
+	}
+	projection := e.batchProjection
+	if len(projection) != 0 {
+		if len(projection) != width {
+			return errors.Wrap(external.ErrInvalidColumnarBatch, "projection width mismatch")
+		}
+		seen := make(map[int]struct{}, width)
+		for _, source := range projection {
+			_, duplicate := seen[source]
+			if duplicate || source < 0 || (e.tableInfo != nil && len(e.tableInfo.Columns) > 0 && source >= len(e.tableInfo.Columns)) {
+				return errors.Wrap(external.ErrInvalidColumnarBatch, "invalid source projection")
+			}
+			seen[source] = struct{}{}
+		}
+	}
+	if e.requestedProjection == nil {
+		e.requestedProjection = e.sourceProjection()
+	}
+	for _, source := range e.requestedProjection {
+		if pos := e.batchPosition(source); pos < 0 || pos >= width {
+			return errors.Wrapf(external.ErrInvalidColumnarBatch, "projection missing source column %d", source)
+		}
+	}
+	return nil
+}
+
+func (e *ExternalTableReaderExec) batchPosition(source int) int {
+	if len(e.batchProjection) != 0 {
+		return slices.Index(e.batchProjection, source)
+	}
+	if len(e.acceptedProjection) != 0 {
+		return slices.Index(e.acceptedProjection, source)
+	}
+	return source
+}
+
+// Next returns one chunk of External Source rows.
 func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (retErr error) {
 	start := time.Now()
 	if !e.firstBatchSet {
@@ -499,17 +583,20 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (r
 				e.terminalError = err
 				return err
 			}
-			req.AppendRow(chunk.MutRowFromDatums(row).ToRow())
-			e.metrics.Rows++
-			for _, datum := range row {
-				e.metrics.Bytes += datum.EstimatedMemUsage()
+			// Append through the destination schema. An untyped NULL in a
+			// MutRow has no fixed-width slot and would shift subsequent values.
+			req.SetNumVirtualRows(req.GetNumVirtualRows() + 1)
+			for i := range row {
+				req.AppendDatum(i, &row[i])
+				e.metrics.Bytes += row[i].EstimatedMemUsage()
 			}
+			e.metrics.Rows++
 			e.rowIdx++
 		}
 		if req.NumRows() >= requiredRows || e.eof {
 			break
 		}
-		batch, err := e.reader.Next(ctx)
+		batch, err := e.nextSourceBatch(ctx)
 		if err == io.EOF {
 			e.eof = true
 			e.publishMetrics()
@@ -537,6 +624,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (r
 		if batch.Columnar != nil {
 			optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
 			if filterErr != nil {
+				batch.Columnar.Release()
 				e.terminalError = filterErr
 				_ = e.Close()
 				return filterErr
@@ -553,6 +641,7 @@ func (e *ExternalTableReaderExec) Next(ctx context.Context, req *chunk.Chunk) (r
 		}
 		if batch.Columnar != nil {
 			batch.Rows, err = batch.MaterializeRows()
+			batch.Columnar.Release()
 			if err != nil {
 				e.terminalError = err
 				_ = e.Close()
@@ -592,7 +681,7 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 		return nil, err
 	}
 	for {
-		batch, err := e.reader.Next(ctx)
+		batch, err := e.nextSourceBatch(ctx)
 		if err == io.EOF {
 			e.eof = true
 			closeErr := e.reader.Close()
@@ -612,11 +701,13 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 			if len(e.residualConditions) > 0 {
 				optimized, filterErr := e.applyColumnarResidual(ctx, batch.Columnar)
 				if filterErr != nil {
+					batch.Columnar.Release()
 					_ = e.Close()
 					return nil, filterErr
 				}
 				if !optimized {
 					batch.Rows, err = batch.MaterializeRows()
+					batch.Columnar.Release()
 					if err != nil {
 						_ = e.Close()
 						return nil, err
@@ -642,13 +733,6 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 				return batch.Columnar, nil
 			}
 		}
-		if batch.Rows == nil {
-			batch.Rows, err = batch.MaterializeRows()
-			if err != nil {
-				_ = e.Close()
-				return nil, err
-			}
-		}
 		batch.Rows, err = e.applyResidualConditions(ctx, batch.Rows)
 		if err != nil {
 			_ = e.Close()
@@ -665,10 +749,8 @@ func (e *ExternalTableReaderExec) NextColumnar(ctx context.Context) (*external.C
 				columns[i] = append(columns[i], value)
 			}
 		}
-		projection := append([]int(nil), e.acceptedProjection...)
-		if len(projection) == 0 {
-			projection = append(projection, e.columnOffsets...)
-		}
+		// We transposed all physical columns, not just the SQL output.
+		projection := slices.Clone(e.batchProjection)
 		e.metrics.Rows += int64(len(batch.Rows))
 		for _, row := range batch.Rows {
 			for _, value := range row {
@@ -934,26 +1016,26 @@ func (e *ExternalTableReaderExec) appendColumnarRow(req *chunk.Chunk, batch *ext
 	if batch == nil || row < 0 || row >= batch.RowCount {
 		return errors.Errorf("invalid external columnar row %d", row)
 	}
+	req.SetNumVirtualRows(req.GetNumVirtualRows() + 1)
 	for output, offset := range e.columnOffsets {
 		if offset == -1 {
-			datum := types.NewIntDatum(0)
-			req.AppendDatum(output, &datum)
+			req.AppendInt64(output, 0)
 			continue
 		}
-		rowOffset := offset
-		if len(e.acceptedProjection) > 0 {
-			rowOffset = -1
-			for projectedOffset, sourceOffset := range e.acceptedProjection {
-				if sourceOffset == offset {
-					rowOffset = projectedOffset
-					break
-				}
+		pos := e.batchPosition(offset)
+		var datum types.Datum
+		switch {
+		case pos >= 0 && pos < len(batch.TypedColumns):
+			value, err := batch.TypedColumns[pos].ValueAt(row)
+			if err != nil {
+				return err
 			}
-		}
-		if rowOffset < 0 || rowOffset >= len(batch.Columns) || row >= len(batch.Columns[rowOffset]) {
+			datum = value
+		case pos >= 0 && pos < len(batch.Columns) && row < len(batch.Columns[pos]):
+			datum = batch.Columns[pos][row]
+		default:
 			return errors.Errorf("external columnar batch has no source column offset %d", offset)
 		}
-		datum := batch.Columns[rowOffset][row]
 		req.AppendDatum(output, &datum)
 		e.metrics.Bytes += datum.EstimatedMemUsage()
 	}
@@ -1250,16 +1332,7 @@ func (e *ExternalTableReaderExec) rowForResidual(row []types.Datum) []types.Datu
 	full := make([]types.Datum, maxIndex+1)
 	for _, column := range columns {
 		source := sourceOffsetForColumn(e.tableInfo, column)
-		rowOffset := source
-		if len(e.acceptedProjection) > 0 {
-			rowOffset = -1
-			for projectedOffset, sourceOffset := range e.acceptedProjection {
-				if sourceOffset == source {
-					rowOffset = projectedOffset
-					break
-				}
-			}
-		}
+		rowOffset := e.batchPosition(source)
 		if column.Index >= 0 && rowOffset >= 0 && rowOffset < len(row) {
 			full[column.Index] = row[rowOffset]
 		}
@@ -1277,16 +1350,7 @@ func (e *ExternalTableReaderExec) projectRow(row []types.Datum) ([]types.Datum, 
 			projected[i] = types.NewIntDatum(0)
 			continue
 		}
-		rowOffset := offset
-		if len(e.acceptedProjection) > 0 {
-			rowOffset = -1
-			for projectedOffset, sourceOffset := range e.acceptedProjection {
-				if sourceOffset == offset {
-					rowOffset = projectedOffset
-					break
-				}
-			}
-		}
+		rowOffset := e.batchPosition(offset)
 		if rowOffset < 0 || rowOffset >= len(row) {
 			return nil, errors.Errorf("external batch row has %d columns, requested source column offset %d", len(row), offset)
 		}
@@ -1317,6 +1381,7 @@ func (e *ExternalTableReaderExec) Close() error {
 	}
 	e.publishRuntimeStats()
 	e.rows = nil
+	e.batchProjection = nil
 	e.rowIdx = 0
 	if e.columnar != nil {
 		e.columnar.Release()

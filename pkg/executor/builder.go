@@ -2758,9 +2758,6 @@ func (b *executorBuilder) buildTopN(v *plannercore.PhysicalTopN) exec.Executor {
 	if b.err != nil {
 		return nil
 	}
-	if canUseColumnarTopN(v, childExec) {
-		return newColumnarTopNExec(b.sctx.GetSessionVars(), v.Schema(), v.ID(), childExec, v.ByItems[0], v.Offset, v.Count)
-	}
 	sortExec := sortexec.SortExec{
 		BaseExecutor: exec.NewBaseExecutor(b.sctx, v.Schema(), v.ID(), childExec),
 		ByItems:      v.ByItems,

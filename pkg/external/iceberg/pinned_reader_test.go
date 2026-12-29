@@ -231,3 +231,41 @@ func TestPlanParallelScanWithPushdownPrunesPinnedManifestTasks(t *testing.T) {
 	require.Equal(t, readerFactory.rowGroupPredicates, readerFactory.columnarPredicates)
 	require.Equal(t, int64(100), readerFactory.limit)
 }
+
+func TestIcebergColumnarSplitDeliveryIdentity(t *testing.T) {
+	ctx := context.Background()
+	split := externalscan.ScanSplit{SplitID: "part-1", SnapshotID: "101", SchemaFingerprint: "v7"}
+	for _, tc := range []struct {
+		name, snapshot, schema string
+		wantErr                error
+	}{
+		{"snapshot only", "101", "", nil},
+		{"matching", "101", "v7", nil},
+		{"wrong snapshot", "102", "v7", externalscan.ErrSnapshotMismatch},
+		{"wrong schema", "101", "v8", externalscan.ErrSchemaMismatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			provider := external.MockProvider{Batches: []external.ExternalBatch{{Columnar: &external.ColumnarBatch{
+				SnapshotID: tc.snapshot, SchemaFingerprint: tc.schema, RowCount: 1,
+				TypedColumns: []external.ColumnVector{external.NewInt64ColumnVector([]int64{123}, nil)},
+			}}}}
+			source, err := provider.NewReader(ctx, nil)
+			require.NoError(t, err)
+			reader := parquetSplitReader{reader: source, split: split}
+			require.NoError(t, reader.Open(ctx, split))
+			defer func() { require.NoError(t, reader.Close()) }()
+			got, err := reader.Next(ctx)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				require.Nil(t, got.Rows)
+				return
+			}
+			require.NoError(t, err)
+			b := got.Rows.(*external.ColumnarBatch)
+			defer b.Release()
+			require.NoError(t, b.Validate())
+			require.Equal(t, split.SnapshotID, b.SnapshotID)
+			require.Equal(t, split.SchemaFingerprint, b.SchemaFingerprint)
+		})
+	}
+}

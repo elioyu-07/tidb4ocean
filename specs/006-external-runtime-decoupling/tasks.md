@@ -215,6 +215,10 @@ Before the fix, both native variants returned no rows instead of id 2. After the
 ## Phase 10: Convergence
 
 - [x] T055 [US3] CRITICAL Reproduce the NULL and source-offset counterexamples via SQL and committed writes across row and columnar input in pkg/executor/external_table_topn_test.go; cover errors and cancellation per VI, VIII.5, FR-009/010 (missing).
-- [ ] T056 [US3] CRITICAL Correct typed NULL delivery, actual batch projection, typed vector consumption and invalid-batch cleanup at pkg/executor/external_table.go per VIII-D, FR-004/005/009 (contradicts).
-- [ ] T057 [US4] CRITICAL Restore TiDB TopN in pkg/executor/builder.go; retire the unplanned pkg/executor/columnar_topn.go bridge and replace its selection assertions while preserving the projection error contract per VIII.3, FR-008/009 (contradicts).
-- [ ] T058 [US4] Exercise native, external and mixed TopN, compare results/resources, and wire the regressions into .github/workflows/external-scan.yml per FR-010, SC-003/004 (partial).
+- [x] T056 [US3] CRITICAL Correct typed NULL delivery, actual batch projection, typed vector consumption and invalid-batch cleanup at pkg/executor/external_table.go per VIII-D, FR-004/005/009 (contradicts).
+- [x] T057 [US4] CRITICAL Restore TiDB TopN in pkg/executor/builder.go; retire the unplanned pkg/executor/columnar_topn.go bridge and replace its selection assertions while preserving the projection error contract per VIII.3, FR-008/009 (contradicts).
+- [x] T058 [US4] Exercise native, external and mixed TopN, compare results/resources, and wire the regressions into .github/workflows/external-scan.yml per FR-010, SC-003/004 (partial).
+
+## Phase 11: Convergence
+
+- [x] T059 [US3] CRITICAL At the Iceberg split delivery boundary in pkg/external/iceberg/scan_reader.go, propagate the pinned schema paired with the snapshot; test incomplete and conflicting inputs in pinned_reader_test.go per ADR-0002, FR-005, VI, VIII-D (partial).
