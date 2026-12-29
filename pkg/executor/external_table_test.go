@@ -446,17 +446,19 @@ func TestExternalTableReaderFailureIsNotSilent(t *testing.T) {
 // selection. Any accepted limit truncates the source before TiDB sees it.
 type catalogScanFixture struct {
 	external.MockProvider
-	view       external.MaterializedExternalTable
-	resolveErr error
+	view        external.MaterializedExternalTable
+	resolveErr  error
+	resolutions int
 	// Each snapshot exposes a different number of rows, with ids 1..N.
 	rowsBySnapshot map[int64]int64
 }
 
 func (p *catalogScanFixture) ResolveAndMaterializeCatalogTable(context.Context, external.CatalogTableReference) (external.MaterializedExternalTable, error) {
+	p.resolutions++
 	return p.view, p.resolveErr
 }
 
-func (catalogScanFixture) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
+func (*catalogScanFixture) Capabilities(context.Context, external.ExternalObjectContext) (external.CapabilitySet, error) {
 	return external.CapabilitySet{Bits: external.CapabilityFilter | external.CapabilityLimit | external.CapabilityJoinKeyCollection}, nil
 }
 
@@ -609,7 +611,22 @@ func TestExternalPreparedFreshSnapshot(t *testing.T) {
 	provider.view.ObjectContext.ManifestList = "next.avro"
 	tk.MustQuery("execute ps").Check(testkit.Rows("3"))
 	provider.resolveErr = external.ErrCatalogPermissionDenied
-	require.ErrorIs(t, tk.QueryToErr("execute ps"), external.ErrCatalogPermissionDenied)
+	_, err := tk.Exec("execute ps")
+	require.ErrorIs(t, err, external.ErrCatalogPermissionDenied)
 	provider.resolveErr = nil
 	tk.MustQuery("execute ps").Check(testkit.Rows("3"))
+}
+
+func TestExternalPreparedPinsOneViewPerExecution(t *testing.T) {
+	tk, _, provider := setupCatalogScan(t)
+	provider.rowsBySnapshot = map[int64]int64{1: 2, 2: 3}
+	tk.MustExec("prepare ps from 'select count(*) from lake.analytics.src union all select count(*) from lake.analytics.src'")
+	for i := int64(1); i <= 2; i++ {
+		provider.view.ObjectContext.SnapshotID = i
+		provider.view.ObjectContext.ManifestList = fmt.Sprintf("manifest-%d.avro", i)
+		before := provider.resolutions
+		want := fmt.Sprint(provider.rowsBySnapshot[i])
+		tk.MustQuery("execute ps").Check(testkit.Rows(want, want))
+		require.Equal(t, before+1, provider.resolutions)
+	}
 }

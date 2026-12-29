@@ -141,8 +141,10 @@ func planCachePreprocess(ctx context.Context, sctx sessionctx.Context, isNonPrep
 		stmt.RelateVersion[newTbl.Meta().ID] = newTbl.Meta().Revision
 	}
 
-	// step 4: check schema version
-	if schemaNotMatch || stmt.SchemaVersion != is.SchemaMetaVersion() {
+	// Step 4: refresh statement-scoped bindings even if the local schema
+	// version stayed unchanged. Disabling plan reuse alone still leaves the
+	// name-resolution context from PREPARE in place.
+	if stmt.rebindOnExecute || schemaNotMatch || stmt.SchemaVersion != is.SchemaMetaVersion() {
 		// In order to avoid some correctness issues, we have to clear the
 		// cached plan once the schema version is changed.
 		// Cached plan in prepared struct does NOT have a "cache key" with
@@ -157,9 +159,17 @@ func planCachePreprocess(ctx context.Context, sctx sessionctx.Context, isNonPrep
 		// tableRefs columnInfo which will cause chaos in logic of trying point get plan. (should ban non-public column)
 		ret := &PreprocessorReturn{InfoSchema: is}
 		nodeW := resolve.NewNodeW(stmtAst.Stmt)
-		err := Preprocess(ctx, sctx, nodeW, InPrepare, WithPreprocessorReturn(ret))
-		if err != nil {
+		if err := Preprocess(ctx, sctx, nodeW, InPrepare, WithPreprocessorReturn(ret)); err != nil {
+			if stmt.rebindOnExecute {
+				// Preserve authorization and resolution failures. Never use the
+				// previous successful binding as a fallback.
+				return err
+			}
 			return plannererrors.ErrSchemaChanged.GenWithStack("Schema change caused error: %s", err.Error())
+		}
+		if ret.rebindOnExecute {
+			stmt.rebindOnExecute = true
+			stmt.StmtCacheable = false
 		}
 		stmt.ResolveCtx = nodeW.GetResolveContext()
 		stmt.SchemaVersion = is.SchemaMetaVersion()
@@ -356,7 +366,7 @@ func IsSafeToReusePointGetExecutor(sctx sessionctx.Context, is infoschema.InfoSc
 	if !IsAutoCommitTxn(sctx.GetSessionVars()) {
 		return false
 	}
-	if stmt.SchemaVersion != is.SchemaMetaVersion() {
+	if stmt.rebindOnExecute || stmt.SchemaVersion != is.SchemaMetaVersion() {
 		return false
 	}
 	return true

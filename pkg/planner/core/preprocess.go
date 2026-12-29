@@ -186,6 +186,8 @@ var _ = PreprocessorReturn{}.initedLastSnapshotTS
 
 // PreprocessorReturn is used to retain information obtained in the preprocessor.
 type PreprocessorReturn struct {
+	// Some bindings have a statement lifetime independent of InfoSchema.
+	rebindOnExecute      bool
 	initedLastSnapshotTS bool
 	IsStaleness          bool
 	SnapshotTSEvaluator  func(context.Context, sessionctx.Context) (uint64, error)
@@ -231,11 +233,13 @@ func (pw *preprocessWith) UpdateCTEConsumerCount(tableName string) {
 // preprocessor is an ast.Visitor that preprocess
 // ast Nodes parsed from parser.
 type preprocessor struct {
-	ctx    context.Context
-	sctx   sessionctx.Context
-	flag   preprocessorFlag
-	stmtTp byte
-	showTp ast.ShowStmtType
+	// Only references in this preprocessing pass may share a pinned view.
+	catalogTables *external.MaterializedCatalogTableStore
+	ctx           context.Context
+	sctx          sessionctx.Context
+	flag          preprocessorFlag
+	stmtTp        byte
+	showTp        ast.ShowStmtType
 
 	// tableAliasInJoin is a stack that keeps the table alias names for joins.
 	// len(tableAliasInJoin) may bigger than 1 because the left/right child of join may be subquery that contains `JOIN`
@@ -1720,22 +1724,25 @@ func (p *preprocessor) materializeCatalogTable(tn *ast.TableName, catalogName st
 	if materializer == nil {
 		return fmt.Errorf("%w: Catalog %s requires Catalog resolver", external.ErrCatalogResolverNotReady, catalogName)
 	}
-	materialized, err := materializer.ResolveAndMaterializeCatalogTable(p.ctx, external.CatalogTableReference{
-		Catalog:         catalogName,
-		Namespace:       []string{tn.Schema.O},
-		Table:           tn.Name.O,
-		ExplicitCatalog: true,
-	})
-	if err != nil {
-		return err
-	}
-	store := external.MaterializedCatalogTableStoreFromContext(p.sctx)
-	if store == nil {
-		store = external.NewMaterializedCatalogTableStore()
-		external.SetMaterializedCatalogTableStore(p.sctx, store)
-	}
-	if err := store.Put(materialized); err != nil {
-		return err
+	materialized, ok := p.catalogTables.Get(catalogName, tn.Schema.O, tn.Name.O)
+	if !ok {
+		materialized, err = materializer.ResolveAndMaterializeCatalogTable(p.ctx, external.CatalogTableReference{
+			Catalog:         catalogName,
+			Namespace:       []string{tn.Schema.O},
+			Table:           tn.Name.O,
+			ExplicitCatalog: true,
+		})
+		if err != nil {
+			return err
+		}
+		if p.catalogTables == nil {
+			p.catalogTables = external.NewMaterializedCatalogTableStore()
+		}
+		if err := p.catalogTables.Put(materialized); err != nil {
+			return err
+		}
+		external.SetMaterializedCatalogTableStore(p.sctx, p.catalogTables)
+		p.rebindOnExecute = true
 	}
 	p.resolveCtx.AddTableName(&resolve.TableNameW{
 		TableName: tn,
