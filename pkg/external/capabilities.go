@@ -299,11 +299,10 @@ func Negotiate(capabilities CapabilitySet, request PushdownRequest) NegotiatedPu
 	}
 
 	if request.Limit > 0 {
-		// A source limit is only semantics-preserving when the source also
-		// accepted the complete filter. If a residual predicate remains in
-		// TiDB, limiting raw source rows could return fewer than the requested
-		// SQL rows after residual evaluation.
-		if residual == "" && capabilities.Supports(CapabilityLimit) {
+		// Accepted filters may only prune files or row groups. No capability
+		// guarantees that all row filters run before the decoder's raw limit.
+		unfiltered := request.Filter == "" && request.JoinKeySet == nil && request.DynamicFilter == nil
+		if unfiltered && capabilities.Supports(CapabilityLimit) {
 			result.AcceptedLimit = request.Limit
 			result.Limit = request.Limit
 			result.LimitAccepted = true

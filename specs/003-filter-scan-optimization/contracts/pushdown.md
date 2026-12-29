@@ -17,6 +17,10 @@ Snapshot.
    evaluated by TiDB before rows are successful.
 4. A connector must report accepted operations and fallback reasons; it must not
    claim pushdown merely because a request was received.
+5. A filter accepted for pruning does not guarantee row-level enforcement
+   before decoding stops. Only unfiltered scans can use the current raw
+   source limit. Keep OFFSET and the final LIMIT above TiDB residual evaluation,
+   including when the residual has no serialized filter text.
 
 ## Predicate baseline
 

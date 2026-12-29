@@ -171,5 +171,5 @@ unit tests:
 ## Phase 8: Convergence — US1 filtered LIMIT (#39)
 
 - [x] T046 [US1] Reproduce late matches and silent short writes in executor SQL tests, and exercise safe and unsafe bounds in the negotiation tests (FR-001–004, SC-001).
-- [ ] T047 [US1] Prevent pre-filter truncation at the external adapter and capability boundary while preserving plain LIMIT and safe pruning (FR-002–004, FR-010).
-- [ ] T048 [US1] Recheck local Iceberg/Parquet, mixed and native SQL, cancellation, error and race cases. Record scope and limits on #39; T043–T045 remain release work.
+- [x] T047 [US1] Prevent pre-filter truncation at the external adapter and capability boundary while preserving plain LIMIT and safe pruning (FR-002–004, FR-010).
+- [x] T048 [US1] Recheck local Iceberg/Parquet, mixed and native SQL, cancellation, error and race cases. Record scope and limits on #39; T043–T045 remain release work.
