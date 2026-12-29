@@ -97,6 +97,60 @@ for their setup, data collection, memory or synchronization.
    If completeness or identity cannot be established, fail the statement.
    Unsupported operations and read failures MUST NOT masquerade as end of data.
 
+**Query Architecture & Isolation Boundaries**
+
+This example shows a Hybrid Query with an optional runtime filter. The
+vertical divider marks the External Source interface. The filter direction
+illustrates one plan, not a required join order.
+
+```text
+ TiDB  /  SQL ENGINE                     ╎   LAKE  /  CONNECTOR
+                                         ╎
+ ┌───────────────────────────────────┐   ╎   ┌──────────────────────────┐
+ │ [A] Planner & Optimizer           │───┼──▶│ Catalog & Authorization  │
+ │     One plan, per-table access    │◀──┼───│ Stats & capabilities     │
+ └───────┬──────────────────┬────────┘   ╎   └────────────┬─────────────┘
+         │                  │            ╎                │ Pinned snapshot
+         ▼                  ▼            ╎                ▼
+ ┌───────────────┐  ┌────────────────┐   ╎   ┌──────────────────────────┐
+ │ Native Scan   │  │ [B] External   │───┼──▶│ Split Planner            │
+ │ TiKV          │  │     Scan       │◀──┼───│ Pushdown decision        │
+ └───────┬───────┘  └───────┬────────┘   ╎   └────────────┬─────────────┘
+         │                  │            ╎                │ Scan splits
+         │                  │            ╎                ▼
+         │                  │            ╎   ┌──────────────────────────┐
+         ├╌╌ [C] Join keys  │ ╌╌╌╌╌╌╌╌╌╌╌┼╌╌▶│ Iceberg / Parquet        │
+         │                  │            ╎   │ File & row group pruning │
+         │          ┌───────┴────────┐   ╎   ├──────────────────────────┤
+         │          │ [D] Batch      │◀──┼───│ Batch Reader             │
+         │          │     Adapter    │   ╎   │ Batch / EOF / Error      │
+         │          └───────┬────────┘   ╎   └──────────────────────────┘
+         │                  │            ╎
+         └─────────┬────────┘            ╎   ───▶  Plan / data flow
+                   ▼                     ╎   ╌╌╌▶  Optional filter
+ ┌───────────────────────────────────┐   ╎
+ │ Join  ·  Aggregate  ·  Sort       │   ╎   No format-specific logic
+ └───────────────────────────────────┘   ╎   in shared SQL operators.
+```
+
+**Review gates.** Reject a change that violates any of these boundaries:
+
+- **A · Planning.** Native-only statements MUST NOT invoke the Lake connector,
+  even when Lake is enabled. The optimizer consumes estimates and capabilities,
+  never Iceberg manifests.
+- **B · Predicate ownership.** TiDB MUST evaluate every predicate the
+  connector cannot fully enforce.
+- **C · Runtime filtering.** Without an explicit plan decision, there MUST be
+  no extra key collection, buffer allocation or waiting. Removing the filter
+  MUST NOT change the result.
+- **D · Batch delivery.** Only a completed read may signal EOF. Unsupported
+  operations require a safe fallback or an explicit error. Incomplete reads
+  MUST fail.
+
+**Extension rule.** Add a Table Format behind the Connector interface. Any
+proposed change to a shared operator MUST explain why neither the Connector
+nor a separate plan step is sufficient.
+
 ## Project Constraints
 
 - Use the domain vocabulary in GLOSSARY.md and preserve accepted ADR decisions.
@@ -175,4 +229,4 @@ or expanded guidance, and a patch bump for clarifications. Active features
 MUST refresh their existing Constitution Check before resuming implementation
 under a new version. Preserve historical evidence and human review records.
 
-**Version**: 1.1.0 | **Ratified**: 2026-12-25 | **Last Amended**: 2026-12-29
+**Version**: 1.1.1 | **Ratified**: 2026-12-25 | **Last Amended**: 2026-12-29
