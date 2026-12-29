@@ -262,7 +262,9 @@ func (e *ExternalTableReaderExec) EnableColumnarSum(column int) bool {
 }
 
 func (e *ExternalTableReaderExec) EnableColumnarCount() bool {
-	if len(e.columnOffsets) == 0 {
+	// A connector may only prune files. Counting its raw rows would skip
+	// the SQL predicate, notably on the row-oriented fallback path.
+	if len(e.columnOffsets) == 0 || len(e.residualConditions) != 0 || e.pushdownFilter != "" {
 		return false
 	}
 	e.columnarCountEnabled = true
@@ -275,12 +277,10 @@ func (e *ExternalTableReaderExec) EnableColumnarCount() bool {
 // independently and returns false-to-scan when metadata cannot prove the
 // result (filters, deletes, or unsupported formats).
 func (e *ExternalTableReaderExec) EnableMetadataCount() bool {
-	if len(e.columnOffsets) == 0 {
+	if !e.EnableColumnarCount() {
 		return false
 	}
 	e.metadataCountEnabled = true
-	e.columnarCountEnabled = true
-	e.columnarSumEnabled = true
 	return true
 }
 
