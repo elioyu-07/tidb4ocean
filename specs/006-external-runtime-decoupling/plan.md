@@ -85,6 +85,41 @@ implementation, merge or release.
   TopN before acceptance. No new optimization or Table Format is proposed.
   Real-environment acceptance and human review remain separate gates.
 
+### TopN repair disposition — v1.1.1 (2026-12-29)
+
+This supersedes the pending TopN design question above, not the release gate.
+After [review of #48](https://github.com/elioyu-07/tidb4ocean/pull/48#pullrequestreview-6542697594)
+the product owner authorized a scoped bug fix or retirement of the unsafe
+optimization (architecture review, 17:26 UTC+8). US3/US4 and the human-reviewed
+requirements checklist stand unchanged. No self-approval, merge or product
+acceptance is implied. Scope: T055–T058, FR-004/005/008/009/010, ADR-0002.
+
+- **VI, VIII.1–4 / Native.** Restore the original shared TopN builder. A
+  connector cannot repair native dispatch, and adding another plan node
+  cannot prevent the builder substituting a different algorithm. Remove
+  the private heap and dispatch, not SQL TopN or columnar input. The physical
+  plan does not select this heap or establish benefit; its per-row estimate
+  does not bound retained memory, and signed comparisons do not cover all
+  keys. A planner/cost/spill implementation would be a separate feature,
+  not a safe local repair. This retires only the TopN part of 005/T017.
+- **III, VI, VIII.5 / Lake and Hybrid.** Deliver full rows, projected Datum
+  columns and typed vectors via the external adapter into schema-typed TiDB
+  chunks. Distinguish physical source layout from requested output, preserve
+  NULL slots, reject invalid mappings and release owned batches on failure.
+  Keep residual checks, pinned reads, SQL sort/spill, join and aggregation
+  policy unchanged. No new switches, format imports or persisted state.
+  On regression stop rollout; reverting the old dispatch is not a safe
+  workaround. Preserve the native fix and withhold affected external queries.
+- **IV, V, VII / Validation.** Red first: both review counterexamples through
+  public SQL with new-session readback; compare signed/unsigned, row, Datum
+  and typed input, projection order, errors and cancellation. Compare the old
+  bridge to ordinary TopN on identical ordered output and measure time and
+  allocation. Recheck native isolation as above, mixed join + TopN, source
+  failure, mock plus Iceberg/Parquet and dependency gates. No optional TopN
+  remains to toggle; use prior and candidate builds for equivalence. Require
+  review of the diff and separate real Catalog/S3/TiKV and performance gates
+  before release. Do not infer native overhead from an external benchmark.
+
 ## Project Structure
 
 ### Documentation (this feature)
@@ -146,7 +181,6 @@ pkg/executor/
 ├── external_batch_adapter.go
 ├── external_table.go        # SQL-facing external scan lifecycle facade
 ├── columnar_hash_join.go
-├── columnar_topn.go
 └── builder.go / projection.go
 
 tests/release-gate/
