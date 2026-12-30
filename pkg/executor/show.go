@@ -2065,6 +2065,12 @@ func (e *ShowExec) getTable() (table.Table, error) {
 	if e.Table == nil {
 		return nil, errors.New("table not found")
 	}
+	if e.Table.Catalog.L != "" && e.Table.TableInfo != nil {
+		// Catalog-qualified tables are materialized during preprocessing but do
+		// not live in the native InfoSchema by ID. Build a read-only table view
+		// from the resolved metadata instead of falling back to a two-part lookup.
+		return table.TableFromMeta(autoid.NewAllocators(false), e.Table.TableInfo.Clone())
+	}
 	tb, ok := e.is.TableByID(context.Background(), e.Table.TableInfo.ID)
 	if !ok {
 		return nil, errors.Errorf("table %s not found", e.Table.Name)

@@ -1706,6 +1706,10 @@ func (p *preprocessor) handleTableName(tn *ast.TableName) {
 		p.err = err
 		return
 	}
+	if p.stmtTp != TypeSelect && p.stmtTp != TypeShow && table.Meta().IsExternal {
+		p.err = fmt.Errorf("%w: %s.%s", external.ErrExternalTableReadOnly, tn.Schema.O, tn.Name.O)
+		return
+	}
 
 	if !p.skipLockMDL() {
 		table, err = tryLockMDLAndUpdateSchemaIfNecessary(p.ctx, p.sctx.GetPlanCtx(), pmodel.NewCIStr(tn.Schema.L), table, p.ensureInfoSchema())

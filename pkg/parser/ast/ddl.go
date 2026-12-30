@@ -37,6 +37,7 @@ var (
 	_ DDLNode = &CreateExternalCatalogStmt{}
 	_ DDLNode = &AlterExternalCatalogStmt{}
 	_ DDLNode = &DropExternalCatalogStmt{}
+	_ DDLNode = &RefreshExternalCatalogStmt{}
 	_ DDLNode = &CreateIndexStmt{}
 	_ DDLNode = &CreateTableStmt{}
 	_ DDLNode = &CreateViewStmt{}
@@ -150,6 +151,27 @@ type DropExternalCatalogStmt struct {
 	ddlNode
 	IfExists    bool
 	CatalogName model.CIStr
+}
+
+// RefreshExternalCatalogStmt invalidates local statement materializations;
+// remote Catalog loading remains owned by the resolver on the next query.
+type RefreshExternalCatalogStmt struct {
+	ddlNode
+	CatalogName model.CIStr
+}
+
+func (n *RefreshExternalCatalogStmt) Restore(ctx *format.RestoreCtx) error {
+	ctx.WriteKeyWord("REFRESH EXTERNAL CATALOG ")
+	ctx.WriteName(n.CatalogName.O)
+	return nil
+}
+
+func (n *RefreshExternalCatalogStmt) Accept(v Visitor) (Node, bool) {
+	newNode, skipChildren := v.Enter(n)
+	if skipChildren {
+		return v.Leave(newNode)
+	}
+	return v.Leave(newNode)
 }
 
 func (n *DropExternalCatalogStmt) Restore(ctx *format.RestoreCtx) error {

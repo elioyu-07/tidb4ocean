@@ -8,6 +8,7 @@
 package executor_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/pingcap/tidb/pkg/external"
@@ -17,6 +18,9 @@ import (
 )
 
 func TestCreateExternalCatalogDDLStoresSecretFreeDescriptor(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
 	tk.MustExec("CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='cred-lake', owner='alice')")
@@ -37,6 +41,9 @@ func TestCreateExternalCatalogDDLStoresSecretFreeDescriptor(t *testing.T) {
 }
 
 func TestExternalCatalogDDLPrivilegesAreOwnerScoped(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
 	store := testkit.CreateMockStore(t)
 	root := testkit.NewTestKit(t, store)
 	root.MustExec("CREATE USER 'catalog_creator'@'localhost', 'catalog_owner'@'localhost', 'catalog_other'@'localhost'")
@@ -68,6 +75,9 @@ func TestExternalCatalogDDLPrivilegesAreOwnerScoped(t *testing.T) {
 }
 
 func TestSetCatalogStoresAndClearsSessionDefault(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
 	tk.MustExec("CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='cred-lake')")
@@ -88,4 +98,19 @@ func TestCatalogQualifiedNameFailsClosedBeforeNativeResolution(t *testing.T) {
 	tk := testkit.NewTestKit(t, store)
 	_, err := tk.Exec("SELECT * FROM lake.analytics.orders")
 	require.ErrorIs(t, err, external.ErrCatalogResolverNotReady)
+}
+
+func TestCatalogKeywordRemainsNativeIdentifier(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lake-%t", enabled), func(t *testing.T) {
+			external.SetLakeCapabilityEnabled(enabled)
+			tk := testkit.NewTestKit(t, testkit.CreateMockStore(t))
+			tk.MustExec("USE test")
+			tk.MustExec("CREATE TABLE catalog(id INT)")
+			tk.MustExec("INSERT INTO catalog VALUES (1)")
+			tk.MustQuery("SELECT catalog.id FROM catalog WHERE catalog.id=1").Check(testkit.Rows("1"))
+		})
+	}
+	external.SetLakeCapabilityEnabled(previous)
 }

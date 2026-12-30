@@ -62,6 +62,17 @@ func (s *MaterializedCatalogTableStore) Get(catalog, namespace, table string) (M
 	return materialized, ok
 }
 
+// Clear drops statement-local materializations so the next statement resolves
+// a fresh pinned Catalog snapshot after an explicit REFRESH.
+func (s *MaterializedCatalogTableStore) Clear() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.tables = make(map[string]MaterializedExternalTable)
+	s.mu.Unlock()
+}
+
 type MaterializedCatalogTableStoreKey struct{}
 
 func (MaterializedCatalogTableStoreKey) String() string {

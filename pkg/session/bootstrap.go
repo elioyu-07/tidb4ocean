@@ -1613,7 +1613,9 @@ func upgrade(s sessiontypes.Session) {
 	terror.MustNil(err)
 	// Keep Catalog-native registrations available when upgrading an existing
 	// cluster that predates the External Catalog system table.
-	doReentrantDDL(s, external.CreateExternalCatalogTable)
+	if external.LakeCapabilityEnabled() {
+		doReentrantDDL(s, external.CreateExternalCatalogTable)
+	}
 	if ver >= currentBootstrapVersion {
 		// It is already bootstrapped/upgraded by a higher version TiDB server.
 		return
@@ -3601,8 +3603,12 @@ func doDDLWorks(s sessiontypes.Session) {
 	mustExecute(s, CreateGlobalVariablesTable)
 	// Create TiDB table.
 	mustExecute(s, CreateTiDBTable)
-	// Create Catalog-native External Catalog registration table.
-	mustExecute(s, external.CreateExternalCatalogTable)
+	// Create Catalog-native External Catalog registration table only when the
+	// optional Lake capability is enabled. Native-only boots must not change
+	// mysql or INFORMATION_SCHEMA surface area.
+	if external.LakeCapabilityEnabled() {
+		mustExecute(s, external.CreateExternalCatalogTable)
+	}
 	// Create help table.
 	mustExecute(s, CreateHelpTopic)
 	// Create stats_meta table.

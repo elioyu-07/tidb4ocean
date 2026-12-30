@@ -182,6 +182,16 @@ comparisons including fallback, failure and mock provider, focused race
 and dependency checks. Real deployment, performance/resource tolerances
 and human product acceptance remain separate; not claiming release readiness.
 
+### P1 compatibility and discovery repairs — Constitution v1.1.1 (2026-12-30)
+
+Owner requested bounded P1 repairs in architecture thread (b42de76d0bb056fa1775bd2a513d90ec). Issues #58–#62 each retain independent ownership and acceptance.
+
+- **VI, VIII-A**: native SQL must parse and behave identically with Lake enabled or disabled; external system metadata is not installed or consulted when capability is disabled. Catalog-qualified syntax remains explicit and is not implemented by reserving a native keyword.
+- **III, VI, VIII-B/D**: legacy external-table registration and Catalog discovery use classified contracts. Unsupported registration fails before side effects; SHOW/DESCRIBE/REFRESH either resolve through the pinned Catalog boundary or return an explicit unsupported/error result, never stale/partial data.
+- **IV–V, VII**: add public-seam red/green tests per issue, deterministic resolver/provider controls, Lake-off native controls, and local REST/object-store evidence. Existing P0 and unrelated P1 failures remain exclusions; no checklist self-approval, release claim, or Issue closure.
+
+Native changes are limited to parser/preprocessor/system-table gating because a Connector cannot restore native keyword grammar or prevent Lake-off metadata installation; no shared operator or format-specific branch is added.
+
 ## Project Structure
 
 ### Documentation (this feature)

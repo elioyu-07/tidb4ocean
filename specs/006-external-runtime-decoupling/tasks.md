@@ -238,3 +238,12 @@ Before the fix, both native variants returned no rows instead of id 2. After the
 - [ ] T065 Reproduce namesake mutations and DML errors in pkg/executor/external_table_test.go (FR-001/005/009).
 - [ ] T066 Guard Catalog mutation targets in pkg/planner/core preprocessing without a second walk (FR-001/005/008).
 - [ ] T067 Compare SQL controls, rejections and local side effects; record exclusions (FR-009/010).
+
+## P1 compatibility and discovery repairs — 2026-12-30
+
+- [x] T068 [#58](https://github.com/elioyu-07/tidb4ocean/issues/58) Reproduce and preserve native catalog identifier grammar with Lake off/on; fix only explicit external syntax.
+- [x] T069 [#59](https://github.com/elioyu-07/tidb4ocean/issues/59) Reproduce Lake-off system-table/schema deltas and gate external metadata installation without Catalog work.
+- [x] T070 [#60](https://github.com/elioyu-07/tidb4ocean/issues/60) Reproduce and retire the legacy Iceberg CREATE EXTERNAL TABLE entry with a classified pre-side-effect error.
+- [x] T071 [#61](https://github.com/elioyu-07/tidb4ocean/issues/61) Reproduce Catalog SHOW/DESCRIBE/REFRESH discovery paths and implement explicit resolver/cache behavior with fail-closed errors.
+- [x] T072 Run focused native/Lake-off, parser, resolver, REST and race checks; record evidence and exclusions per issue.
+- [x] T073 [#62](https://github.com/elioyu-07/tidb4ocean/issues/62) Normalize legacy external-table INSERT/UPDATE/DELETE target errors at preprocessing while preserving read-source SELECT paths.

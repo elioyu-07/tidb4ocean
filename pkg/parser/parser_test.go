@@ -7930,3 +7930,25 @@ func TestPartialIndex(t *testing.T) {
 	}
 	RunTest(t, cases, false)
 }
+
+func TestCatalogRemainsNativeIdentifier(t *testing.T) {
+	p := parser.New()
+	for _, sql := range []string{
+		"CREATE TABLE catalog(id INT)",
+		"CREATE TABLE t(catalog INT)",
+		"SELECT catalog FROM t",
+		"SELECT 1 AS catalog",
+	} {
+		_, err := p.ParseOneStmt(sql, "", "")
+		require.NoErrorf(t, err, "SQL: %s", sql)
+	}
+}
+
+func TestRefreshExternalCatalogSyntax(t *testing.T) {
+	p := parser.New()
+	stmt, err := p.ParseOneStmt("REFRESH EXTERNAL CATALOG lake", "", "")
+	require.NoError(t, err)
+	refresh, ok := stmt.(*ast.RefreshExternalCatalogStmt)
+	require.True(t, ok)
+	require.Equal(t, "lake", refresh.CatalogName.O)
+}
