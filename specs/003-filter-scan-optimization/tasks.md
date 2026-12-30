@@ -150,8 +150,11 @@ unit tests:
 - [x] T041 [US2] Wire planner-negotiated Iceberg predicates into production
   `Provider.PartitionPredicates`, and add a Catalog/object-store integration test
   proving partition decisions use the same pinned Snapshot/schema context.
-- [ ] T042 [US2] Implement real Parquet dictionary, Bloom, and page-index range
+- [x] T042 [US2] Implement real Parquet dictionary, Bloom, and page-index range
   reads/decoding; keep all malformed or absent indexes `retained_uncertain`.
+  Canonical implementation ownership is `specs/009-parquet-index-pruning`; this
+  task is satisfied by that shared implementation and must not be duplicated in
+  the 003 feature.
 - [ ] T043 [US2] Run the deterministic complete-read versus optimized matrix on
   the release stack and record baseline/optimized medians, selected/read work
   reduction, bytes, and resource ceilings in `evidence/`.

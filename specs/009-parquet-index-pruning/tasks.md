@@ -61,6 +61,10 @@ that all stories consume.
 
 **Goal**: Use ColumnIndex and OffsetIndex to fetch/decode only eligible pages.
 
+**Canonical ownership**: This feature owns the shared Parquet dictionary, Bloom,
+ColumnIndex, OffsetIndex, and page-range implementation. `specs/003` T042 reuses
+this implementation and must not introduce a second optimizer or decoder path.
+
 **Independent Test**: A multi-page fixture with disjoint bounds returns exactly the complete-read rows while indexed mode reports fewer selected pages/bytes than the row-group-only reference.
 
 ### Tests for User Story 2 (write first, observe red)
