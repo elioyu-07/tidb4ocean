@@ -318,3 +318,9 @@ For every implementation task, add the corresponding test task first, run it
 red, implement the smallest change, run it green, then refactor without changing
 observable semantics. Do not mark a task complete from a code diff alone; attach
 exact command/result evidence.
+
+## P0 repair — [#56](https://github.com/elioyu-07/tidb4ocean/issues/56) (2026-12-30)
+
+- [ ] T046 Reproduce old-file misbinding at the reader boundary in pkg/external with real Parquet, including negative controls (FR-001/002/006).
+- [ ] T047 Bind pinned IDs through pkg/external/iceberg and map file projections and predicates in pkg/external/parquet (FR-002/006/007).
+- [ ] T048 Compare evolved scans, filters and Hybrid results; record evidence and exclusions (SC-003/004).

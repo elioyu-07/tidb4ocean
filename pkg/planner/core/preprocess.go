@@ -337,6 +337,14 @@ func (p *preprocessor) Enter(in ast.Node) (out ast.Node, skipChildren bool) {
 		p.checkSetOprSelectList(node)
 	case *ast.DeleteTableList:
 		p.stmtTp = TypeDelete
+		// DeleteTableList.Accept deliberately skips its children. Reject any
+		// Catalog-qualified mutation target before execution can resolve it.
+		for _, table := range node.Tables {
+			if table != nil && table.Catalog.L != "" {
+				p.err = fmt.Errorf("%w: %s.%s.%s", external.ErrExternalTableReadOnly, table.Catalog.O, table.Schema.O, table.Name.O)
+				break
+			}
+		}
 		return in, true
 	case *ast.Join:
 		p.checkNonUniqTableAlias(node)
@@ -1619,6 +1627,13 @@ func (p *preprocessor) stmtType() string {
 
 func (p *preprocessor) handleTableName(tn *ast.TableName) {
 	if tn.Catalog.L != "" {
+		// Catalog-qualified tables are read-only. INSERT ... SELECT may still
+		// use one as a source, but every other mutating statement is rejected
+		// before name shortening or Catalog materialization.
+		if p.stmtTp != TypeSelect && p.stmtTp != TypeShow {
+			p.err = fmt.Errorf("%w: %s.%s.%s", external.ErrExternalTableReadOnly, tn.Catalog.O, tn.Schema.O, tn.Name.O)
+			return
+		}
 		if err := p.materializeCatalogTable(tn, tn.Catalog.O); err != nil {
 			p.err = err
 		}

@@ -145,36 +145,40 @@ type ExternalObjectContextInput struct {
 	DatabaseName    string
 	SchemaID        int
 	PartitionSpecID int
-	// SchemaColumns preserves the pinned physical column order needed by
-	// connector adapters when translating safe predicate names to Parquet
-	// metadata ordinals. It contains names only; no remote or credential data.
-	SchemaColumns     []string
-	SchemaFingerprint string
-	MetadataLocation  string
-	SnapshotID        int64
-	ManifestList      string
-	Provider          string
-	CredentialProfile string
-	PlannerStats      *ExternalPlannerStats
+	// SchemaColumns, SchemaFieldIDs and SchemaFieldRequired preserve the pinned
+	// logical schema needed by connector adapters to map each file footer. They
+	// contain no remote or credential data.
+	SchemaColumns       []string
+	SchemaFieldIDs      []int
+	SchemaFieldRequired []bool
+	SchemaFingerprint   string
+	MetadataLocation    string
+	SnapshotID          int64
+	ManifestList        string
+	Provider            string
+	CredentialProfile   string
+	PlannerStats        *ExternalPlannerStats
 }
 
 // ExternalObjectContext is the serializable plan payload restored by workers.
 // It carries a credential reference, never a credential value or mutable cache.
 type ExternalObjectContext struct {
-	Identity          CatalogIdentity       `json:"identity"`
-	CatalogName       string                `json:"catalog_name,omitempty"`
-	VirtualObjectID   string                `json:"virtual_object_id"`
-	DatabaseName      string                `json:"database_name"`
-	SchemaID          int                   `json:"schema_id"`
-	PartitionSpecID   int                   `json:"partition_spec_id,omitempty"`
-	SchemaColumns     []string              `json:"schema_columns,omitempty"`
-	SchemaFingerprint string                `json:"schema_fingerprint"`
-	MetadataLocation  string                `json:"metadata_location"`
-	SnapshotID        int64                 `json:"snapshot_id"`
-	ManifestList      string                `json:"manifest_list"`
-	Provider          string                `json:"provider"`
-	CredentialProfile string                `json:"credential_profile,omitempty"`
-	PlannerStats      *ExternalPlannerStats `json:"planner_stats,omitempty"`
+	Identity            CatalogIdentity       `json:"identity"`
+	CatalogName         string                `json:"catalog_name,omitempty"`
+	VirtualObjectID     string                `json:"virtual_object_id"`
+	DatabaseName        string                `json:"database_name"`
+	SchemaID            int                   `json:"schema_id"`
+	PartitionSpecID     int                   `json:"partition_spec_id,omitempty"`
+	SchemaColumns       []string              `json:"schema_columns,omitempty"`
+	SchemaFieldIDs      []int                 `json:"schema_field_ids,omitempty"`
+	SchemaFieldRequired []bool                `json:"schema_field_required,omitempty"`
+	SchemaFingerprint   string                `json:"schema_fingerprint"`
+	MetadataLocation    string                `json:"metadata_location"`
+	SnapshotID          int64                 `json:"snapshot_id"`
+	ManifestList        string                `json:"manifest_list"`
+	Provider            string                `json:"provider"`
+	CredentialProfile   string                `json:"credential_profile,omitempty"`
+	PlannerStats        *ExternalPlannerStats `json:"planner_stats,omitempty"`
 }
 
 // NewExternalObjectContext constructs and validates an immutable-by-contract
@@ -191,20 +195,22 @@ func NewExternalObjectContext(identity CatalogIdentity, input ExternalObjectCont
 		plannerStats = &copyStats
 	}
 	ctx := ExternalObjectContext{
-		Identity:          identity,
-		CatalogName:       input.CatalogName,
-		VirtualObjectID:   identity.VirtualObjectID(),
-		DatabaseName:      input.DatabaseName,
-		SchemaID:          input.SchemaID,
-		PartitionSpecID:   input.PartitionSpecID,
-		SchemaColumns:     append([]string(nil), input.SchemaColumns...),
-		SchemaFingerprint: input.SchemaFingerprint,
-		MetadataLocation:  input.MetadataLocation,
-		SnapshotID:        input.SnapshotID,
-		ManifestList:      input.ManifestList,
-		Provider:          input.Provider,
-		CredentialProfile: input.CredentialProfile,
-		PlannerStats:      plannerStats,
+		Identity:            identity,
+		CatalogName:         input.CatalogName,
+		VirtualObjectID:     identity.VirtualObjectID(),
+		DatabaseName:        input.DatabaseName,
+		SchemaID:            input.SchemaID,
+		PartitionSpecID:     input.PartitionSpecID,
+		SchemaColumns:       append([]string(nil), input.SchemaColumns...),
+		SchemaFieldIDs:      append([]int(nil), input.SchemaFieldIDs...),
+		SchemaFieldRequired: append([]bool(nil), input.SchemaFieldRequired...),
+		SchemaFingerprint:   input.SchemaFingerprint,
+		MetadataLocation:    input.MetadataLocation,
+		SnapshotID:          input.SnapshotID,
+		ManifestList:        input.ManifestList,
+		Provider:            input.Provider,
+		CredentialProfile:   input.CredentialProfile,
+		PlannerStats:        plannerStats,
 	}
 	if err := ctx.Validate(); err != nil {
 		return ExternalObjectContext{}, err
@@ -229,6 +235,24 @@ func (c ExternalObjectContext) Validate() error {
 	}
 	if c.PartitionSpecID < 0 {
 		return fmt.Errorf("%w: partition spec ID must be non-negative", ErrExternalObjectContextInvalid)
+	}
+	if len(c.SchemaFieldIDs) > 0 {
+		if len(c.SchemaFieldIDs) != len(c.SchemaColumns) {
+			return fmt.Errorf("%w: schema field IDs do not match columns", ErrExternalObjectContextInvalid)
+		}
+		seen := make(map[int]struct{}, len(c.SchemaFieldIDs))
+		for _, id := range c.SchemaFieldIDs {
+			if id <= 0 {
+				return fmt.Errorf("%w: schema field ID must be positive", ErrExternalObjectContextInvalid)
+			}
+			if _, ok := seen[id]; ok {
+				return fmt.Errorf("%w: duplicate schema field ID %d", ErrExternalObjectContextInvalid, id)
+			}
+			seen[id] = struct{}{}
+		}
+	}
+	if len(c.SchemaFieldRequired) > 0 && len(c.SchemaFieldRequired) != len(c.SchemaColumns) {
+		return fmt.Errorf("%w: schema field required flags do not match columns", ErrExternalObjectContextInvalid)
 	}
 	if c.PlannerStats != nil {
 		if err := c.PlannerStats.Validate(); err != nil {

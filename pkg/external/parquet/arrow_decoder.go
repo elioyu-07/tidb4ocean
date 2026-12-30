@@ -60,6 +60,106 @@ func (d ArrowDecoder) DecodeRowGroupsWithLimit(ctx context.Context, key string, 
 	return d.decode(ctx, key, footer, projection, rowGroups, limit)
 }
 
+// DecodeWithFieldIDs resolves the requested logical projection against the
+// physical Parquet footer. Iceberg field IDs, rather than ordinals or names,
+// are the stable identity across schema evolution.
+func (d ArrowDecoder) DecodeWithFieldIDs(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64, fieldIDs []int) ([]external.ExternalBatch, error) {
+	return d.decodeWithFieldIDs(ctx, key, footer, projection, rowGroups, limit, fieldIDs, nil)
+}
+
+func (d ArrowDecoder) DecodeWithFieldIDsRequired(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64, fieldIDs []int, required []bool) ([]external.ExternalBatch, error) {
+	return d.decodeWithFieldIDs(ctx, key, footer, projection, rowGroups, limit, fieldIDs, required)
+}
+
+func (d ArrowDecoder) decodeWithFieldIDs(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64, fieldIDs []int, required []bool) ([]external.ExternalBatch, error) {
+	if len(fieldIDs) == 0 {
+		return d.decode(ctx, key, footer, projection, rowGroups, limit)
+	}
+	metadataValue, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	if err != nil {
+		return nil, fmt.Errorf("decode Parquet metadata for %s: %w", key, err)
+	}
+	physicalByID := make(map[int]int, metadataValue.NumColumns())
+	for physical := 0; physical < metadataValue.NumColumns(); physical++ {
+		id := int(metadataValue.Schema.Column(physical).SchemaNode().FieldID())
+		if id <= 0 {
+			return nil, fmt.Errorf("Parquet file %s has missing field ID", key)
+		}
+		if _, exists := physicalByID[id]; exists {
+			return nil, fmt.Errorf("Parquet file %s has duplicate field ID %d", key, id)
+		}
+		physicalByID[id] = physical
+	}
+	logical := projection
+	if logical == nil {
+		logical = make([]int, len(fieldIDs))
+		for i := range logical {
+			logical[i] = i
+		}
+	}
+	physical := make([]int, 0, len(logical))
+	outputFromPhysical := make([]int, len(logical))
+	for i := range outputFromPhysical {
+		outputFromPhysical[i] = -1
+	}
+	for i, logicalIndex := range logical {
+		if logicalIndex < 0 || logicalIndex >= len(fieldIDs) {
+			return nil, fmt.Errorf("invalid logical projection index %d", logicalIndex)
+		}
+		id := fieldIDs[logicalIndex]
+		column, ok := physicalByID[id]
+		if !ok {
+			// Older Iceberg files may legitimately lack a newly-added optional
+			// field. It is materialized as NULL below; requiredness is checked by
+			// the pinned schema contract before this adapter is invoked.
+			if logicalIndex < len(required) && required[logicalIndex] {
+				return nil, fmt.Errorf("Parquet file %s is missing required field ID %d", key, id)
+			}
+			continue
+		}
+		outputFromPhysical[i] = len(physical)
+		physical = append(physical, column)
+	}
+	// A projection containing only newly-added optional fields has no physical
+	// column to open. Read one existing column solely as a row-count anchor;
+	// its values are discarded while the requested fields remain NULL.
+	if len(physical) == 0 && metadataValue.NumColumns() > 0 {
+		physical = []int{0}
+	}
+	batches, err := d.decode(ctx, key, footer, physical, rowGroups, limit)
+	if err != nil {
+		return nil, err
+	}
+	// The vectors/rows are already in logical request order; restore the
+	// logical projection metadata for downstream columnar consumers.
+	for i := range batches {
+		rows, materializeErr := batches[i].MaterializeRows()
+		if materializeErr != nil {
+			return nil, materializeErr
+		}
+		if len(physical) != len(logical) {
+			mapped := make([][]types.Datum, len(rows))
+			for row := range rows {
+				mapped[row] = make([]types.Datum, len(logical))
+				for logicalColumn, physicalColumn := range outputFromPhysical {
+					if physicalColumn >= 0 {
+						mapped[row][logicalColumn] = rows[row][physicalColumn]
+					}
+				}
+			}
+			if batches[i].Columnar != nil {
+				batches[i].Columnar.Release()
+				batches[i].Columnar = nil
+			}
+			batches[i].Rows = mapped
+		}
+		if batches[i].Columnar != nil {
+			batches[i].Columnar.Projection = append([]int(nil), logical...)
+		}
+	}
+	return batches, nil
+}
+
 func (d ArrowDecoder) decode(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64) ([]external.ExternalBatch, error) {
 	if d.Store == nil {
 		return nil, fmt.Errorf("Parquet decoder requires an object store")

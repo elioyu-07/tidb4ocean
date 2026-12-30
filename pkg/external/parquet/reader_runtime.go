@@ -33,6 +33,8 @@ type Reader struct {
 	limit              int64
 	rowGroupPredicates []MetadataPredicate
 	columnarPredicates []MetadataPredicate
+	fieldIDs           []int
+	fieldRequired      []bool
 	metadataWorkers    int
 	metadataThreshold  int
 	preserveColumnar   bool
@@ -127,10 +129,53 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 			}
 		}
 	}
-	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: append([]MetadataPredicate(nil), options.RowGroupPredicates...), metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, columnarPredicates: append([]MetadataPredicate(nil), options.ColumnarPredicates...), collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
+	rowGroupPredicates := append([]MetadataPredicate(nil), options.RowGroupPredicates...)
+	columnarPredicates := append([]MetadataPredicate(nil), options.ColumnarPredicates...)
+	// Predicate ordinals are not safe until each file's footer mapping has
+	// been applied. Keep the complete scan path when pinned IDs are enabled;
+	// SQL residual evaluation remains authoritative.
+	if len(options.FieldIDs) > 0 {
+		rowGroupPredicates = nil
+		columnarPredicates = nil
+	}
+	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: rowGroupPredicates, metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, columnarPredicates: columnarPredicates, fieldIDs: append([]int(nil), options.FieldIDs...), fieldRequired: append([]bool(nil), options.FieldRequired...), collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
 }
 
 const maxOptionalIndexCandidates = 4
+
+type fieldIDDecoder interface {
+	DecodeWithFieldIDs(context.Context, string, Footer, []int, []int, int64, []int) ([]external.ExternalBatch, error)
+}
+type requiredFieldIDDecoder interface {
+	DecodeWithFieldIDsRequired(context.Context, string, Footer, []int, []int, int64, []int, []bool) ([]external.ExternalBatch, error)
+}
+
+func (r *Reader) decode(ctx context.Context, key string, footer Footer, projection, rowGroups []int, limit int64) ([]external.ExternalBatch, error) {
+	if len(r.fieldIDs) > 0 {
+		if decoder, ok := r.decoder.(requiredFieldIDDecoder); ok {
+			return decoder.DecodeWithFieldIDsRequired(ctx, key, footer, projection, rowGroups, limit, r.fieldIDs, r.fieldRequired)
+		}
+		if decoder, ok := r.decoder.(fieldIDDecoder); ok {
+			return decoder.DecodeWithFieldIDs(ctx, key, footer, projection, rowGroups, limit, r.fieldIDs)
+		}
+	}
+	if len(rowGroups) > 0 && limit > 0 {
+		if decoder, ok := r.decoder.(RowGroupLimitDecoder); ok {
+			return decoder.DecodeRowGroupsWithLimit(ctx, key, footer, projection, rowGroups, limit)
+		}
+	}
+	if limit > 0 {
+		if decoder, ok := r.decoder.(LimitDecoder); ok {
+			return decoder.DecodeWithLimit(ctx, key, footer, projection, limit)
+		}
+	}
+	if len(rowGroups) > 0 {
+		if decoder, ok := r.decoder.(RowGroupDecoder); ok {
+			return decoder.DecodeRowGroups(ctx, key, footer, projection, rowGroups)
+		}
+	}
+	return r.decoder.Decode(ctx, key, footer, projection)
+}
 
 // shouldLoadOptionalIndexes is the cost gate for remote optional metadata.
 // Footer statistics have already produced candidates, so loading indexes is
@@ -345,7 +390,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		}
 		started = time.Now()
 		var batches []external.ExternalBatch
-		if len(pageRanges) > 0 {
+		if len(pageRanges) > 0 && len(r.fieldIDs) == 0 {
 			if pageDecoder, ok := r.decoder.(PageRangeDecoder); ok {
 				batches, err = pageDecoder.DecodePageRanges(ctx, key, footer, r.projection, pageRanges)
 				if err != nil {
@@ -356,36 +401,14 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				r.metrics.Fallbacks["page_range_decoder_unsupported"]++
 			}
 			if batches == nil && err == nil {
-				if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
-					batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
-				} else {
-					batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
-				}
+				batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, 0)
 			}
 		} else if rowGroups != nil {
-			if r.limit > 0 && r.filter == nil {
-				if limitedDecoder, ok := r.decoder.(RowGroupLimitDecoder); ok {
-					batches, err = limitedDecoder.DecodeRowGroupsWithLimit(ctx, key, footer, r.projection, rowGroups, r.limit)
-				} else if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
-					batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
-				} else {
-					r.metrics.Fallbacks["row_group_decoder_unsupported"]++
-					batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
-				}
-			} else if rowGroupDecoder, ok := r.decoder.(RowGroupDecoder); ok {
-				batches, err = rowGroupDecoder.DecodeRowGroups(ctx, key, footer, r.projection, rowGroups)
-			} else {
-				r.metrics.Fallbacks["row_group_decoder_unsupported"]++
-				batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
-			}
+			batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, r.limit)
 		} else if r.limit > 0 && r.filter == nil {
-			if limitedDecoder, ok := r.decoder.(LimitDecoder); ok {
-				batches, err = limitedDecoder.DecodeWithLimit(ctx, key, footer, r.projection, r.limit)
-			} else {
-				batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
-			}
+			batches, err = r.decode(ctx, key, footer, r.projection, nil, r.limit)
 		} else {
-			batches, err = r.decoder.Decode(ctx, key, footer, r.projection)
+			batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, 0)
 		}
 		external.RecordScanPhase(ctx, external.ScanPhaseDecode, time.Since(started))
 		if err != nil {

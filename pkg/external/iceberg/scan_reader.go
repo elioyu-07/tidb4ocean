@@ -104,6 +104,10 @@ func namespaceMatches(configured string, namespace []string) bool {
 }
 
 func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (external.BatchReader, error) {
+	return p.newReaderWithFieldIDs(ctx, metadata, nil, nil)
+}
+
+func (p *Provider) newReaderWithFieldIDs(ctx context.Context, metadata TableMetadata, fieldIDs []int, fieldRequired []bool) (external.BatchReader, error) {
 	tasks, prunedFiles, pushedDown, err := p.planTasks(ctx, metadata)
 	if err != nil {
 		return nil, err
@@ -126,7 +130,7 @@ func (p *Provider) newReader(ctx context.Context, metadata TableMetadata) (exter
 		for _, task := range tasks {
 			files = append(files, task.DataFiles...)
 		}
-		options := externalparquet.PushdownOptions{SnapshotID: strconv.FormatInt(metadata.CurrentSnapshot, 10), DynamicFilter: p.DynamicFilterDomain}
+		options := externalparquet.PushdownOptions{SnapshotID: strconv.FormatInt(metadata.CurrentSnapshot, 10), DynamicFilter: p.DynamicFilterDomain, FieldIDs: append([]int(nil), fieldIDs...), FieldRequired: append([]bool(nil), fieldRequired...)}
 		result.delegate = externalparquet.NewReaderWithPushdown(p.Store, files, options, p.Decoder, p.Retries)
 	}
 	return result, nil
