@@ -36,3 +36,30 @@ need to be rerun before declaring the gate green.
 
 Cancellation/transient-failure stages were not reclassified as passes in this
 rerun. Product acceptance remains separate.
+
+## Post-fix real release-gate rerun (d093a34)
+
+The candidate built from `d093a34` was attached to the `tiocean-full_default`
+network and rerun against the same REST Catalog/MinIO warehouse. The full
+operator journey passed, including the previously untested post-fix REFRESH,
+classified failures, cancellation, and native isolation:
+
+```bash
+LAKE_TIDB_PORT=25000 NATIVE_TIDB_PORT=24001 ICEBERG_REST_PORT=28181 \
+EXTERNAL_CATALOG_DDL="DROP EXTERNAL CATALOG IF EXISTS lake; CREATE EXTERNAL CATALOG lake WITH (provider='iceberg-rest', credential_profile='lake_s3', owner='root');" \
+CATALOG_DISCOVERY_SQL='SELECT id FROM lake.analytics.cancel_orders LIMIT 1;' \
+... tests/release-gate/acceptance.sh
+# release-gate end-to-end journey passed
+```
+
+Observed evidence: 10,000,005 rows at snapshot
+`2937385032606762685`; projection/filter/LIMIT/COUNT; hybrid native/external
+join; EXPLAIN source/snapshot identity; scan metrics; failure classification;
+cancellation without a partial result; and physical isolation. The gate script
+was run with explicit SQL overrides for the Catalog-qualified table
+`lake.analytics.cancel_orders` and a temporary `release_gate_native` dimension
+table.
+
+This validates the parser fix and the release-gate journey for the candidate.
+SHOW CREATE contract semantics and human product acceptance remain separate
+review items.
