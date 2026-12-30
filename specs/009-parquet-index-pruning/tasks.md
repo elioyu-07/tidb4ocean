@@ -97,7 +97,7 @@ that all stories consume.
 ### Implementation for User Story 3
 
 - [X] T030 [US3] Thread additive index diagnostics through `pkg/external/external.go`, `pkg/external/scan/diagnostics.go`, and `pkg/executor/external_table.go` while preserving redaction and terminal-state semantics.
-- [ ] T031 [US3] Audit and harden all optimized-read failure paths in `pkg/external/parquet/arrow_decoder.go`, `page_manager.go`, and `reader_runtime.go` so uncertainty falls back before rows are delivered and all `PageReadRange.ownership` states release resources.
+- [x] T031 [US3] Audit and harden all optimized-read failure paths in `pkg/external/parquet/arrow_decoder.go`, `page_manager.go`, and `reader_runtime.go` so uncertainty falls back before rows are delivered and all `PageReadRange.ownership` states release resources.
 - [ ] T032 [US3] Add focused CI/Bazel targets and workflow entries for index-reader, page-selection, Arrow decoder, diagnostics, and race suites in relevant `BUILD.bazel` and CI files.
 - [ ] T033 [US3] Add real fixture/object-store acceptance SQL and comparison scenarios to `tests/release-gate/` and populate `specs/009-parquet-index-pruning/evidence/acceptance.md` with result hashes, P50/P95, requests, bytes, and page decisions. (Same-snapshot three-way timing evidence is recorded; release-gate page/request attribution remains pending.)
 

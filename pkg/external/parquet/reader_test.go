@@ -535,6 +535,31 @@ func TestReaderResidualFilterErrorReleasesDecodedBatches(t *testing.T) {
 	require.ErrorIs(t, second.Validate(), external.ErrColumnarReleased)
 }
 
+type pageRangeErrorDecoder struct{}
+
+func (pageRangeErrorDecoder) Decode(context.Context, string, Footer, []int) ([]external.ExternalBatch, error) {
+	return []external.ExternalBatch{{Rows: [][]types.Datum{{types.NewIntDatum(5)}}}}, nil
+}
+
+func (pageRangeErrorDecoder) DecodePageRanges(context.Context, string, Footer, []int, []PageReadRange) ([]external.ExternalBatch, error) {
+	return nil, ErrPageRangeUnsupported
+}
+
+func TestReaderFallsBackToRowGroupsAfterPageRangeError(t *testing.T) {
+	data, err := os.ReadFile("testdata/indexed_multi_page.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"indexed.parquet": data}}
+	reader := NewReaderWithPushdown(store, []string{"indexed.parquet"}, PushdownOptions{
+		Projection:         []int{0},
+		RowGroupPredicates: []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(5)}},
+	}, pageRangeErrorDecoder{}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	batch, err := reader.Next(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int64(5), batch.Rows[0][0].GetInt64())
+	require.Equal(t, int64(1), reader.ScanMetrics().Fallbacks["page_range_decoder_unsupported"])
+}
+
 func TestReaderBindsTypedBatchToPinnedSnapshotAndSchema(t *testing.T) {
 	object := make([]byte, 4+2+4+4)
 	copy(object[:4], "PAR1")

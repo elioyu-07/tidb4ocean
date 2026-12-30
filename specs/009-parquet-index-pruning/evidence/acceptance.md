@@ -85,6 +85,25 @@ row-group-only reference on the same pinned snapshot.
   `TestProviderBuildsContextInputFromOnePinnedMetadataLoad`, and
   `TestProviderContextInputRejectsDifferentIdentity`.
 
+## Optimized-read failure-path hardening (2026-12-30)
+
+- `TestReaderFallsBackToRowGroupsAfterPageRangeError`: PASS; a page-range
+  decoder error is classified as an optimization fallback, row-group decoding
+  still returns rows, and the fallback is visible in scan metrics.
+- `TestReaderResidualFilterErrorReleasesDecodedBatches`: PASS; residual
+  evaluation failure releases every decoded but undelivered columnar batch.
+- `TestArrowDecoderShortPageRangeResponseFailsClosed` and
+  `TestArrowDecoderReleasesPageRangeOwnershipOnSuccess`: PASS; short reads do
+  not produce partial rows and every selected range reaches terminal released
+  ownership, including error paths and reuse rejection.
+- `TestPageManagerCancellationStopsInFlightRead`: PASS; remote read
+  cancellation exits promptly without leaving an in-flight manager operation.
+
+The corresponding changes release decoded batches on decode/identity/
+materialization/residual errors, release rejected or LIMIT-skipped batches after
+row filtering, and preserve caller ownership for plain scans that return a
+batch successfully.
+
 Focused commands:
 
 ```bash
