@@ -6,8 +6,12 @@ Pinned logical field IDs and requiredness travel through statement context and s
 
 ## Evidence
 
-- go test ./pkg/external/parquet -run TestArrowDecoder(Maps|Rejects) -count=1 (pass).
-- go test ./pkg/external/... (pass).
-- Local audit.py repeated 3 times: reordered, mixed-file and reused-field scenarios match expected rows, filters, counts and sums.
-- Release dependency boundary: bash tests/release-gate/check-external-dependencies.sh (PASS).
-- Full local matrix reports 0 matrix differences and 19 known P1 assertion differences (native catalog system-table/parser compatibility), not claimed as P0 acceptance or release readiness.
+- `go test ./pkg/external/parquet -run 'TestArrowDecoder(Maps|Rejects)' -count=1` (pass).
+- `go test ./pkg/external/...` and `go test -race ./pkg/external/...` (pass).
+- The real Parquet fixture test, physical reorder mapping, optional-column NULL
+  materialization, and missing-field-ID rejection are checked in
+  `pkg/external/parquet/arrow_decoder_test.go`.
+- `bash tests/release-gate/check-external-dependencies.sh` (PASS).
+- The reproducible mixed-file/reused-field SQL + Hybrid comparison required by
+  T048 is still open; the previous `audit.py` statement referred to an
+  untracked local artifact and is not treated as release evidence.

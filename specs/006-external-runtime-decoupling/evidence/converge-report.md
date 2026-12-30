@@ -11,3 +11,16 @@ dependency, and native-disabled requirements are implemented and evidenced.
 Converge appended only T052 under Phase 8; no other missing or contradictory
 requirements were found. Product acceptance remains blocked only on the strict
 SC-005 decision and the human quality gate.
+
+## Post-PR #57/#63 convergence update (2026-12-30)
+
+The 12-27 convergence record is historical. Candidate
+`ac62e923219ae52b9372fb6654b54fc25ed6d8a9` adds the Lake-off persisted-table
+visibility regression, shared Catalog metadata-cache wiring, and REFRESH cache
+invalidation; focused parser/executor/session/external/race/dependency checks
+pass. T065–T067 and T046–T047 are now evidenced and checked off. T048 remains
+open pending a reproducible mixed-file/reused-field SQL+Hybrid comparison.
+
+This update does not declare release readiness: the current-main real
+Catalog/S3/TiKV journey, SHOW CREATE replayability decision, and human product
+acceptance remain outstanding.

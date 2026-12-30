@@ -50,3 +50,12 @@ Converge/product acceptance remain explicit human gates; both T023 and T052 are 
 - Duplication count: 0
 - Critical issues: 0 (the former HIGH performance finding is resolved by T052)
 
+## Post-PR #57/#63 re-analysis (2026-12-30)
+
+The original report predates the P0/P1 repair tasks and is not sufficient as
+current-main evidence. The candidate re-analysis closes T065–T067 and the
+focused T046–T047 field-ID tasks, but keeps T048 open because its mixed-file /
+reused-field SQL+Hybrid comparison is not reproducible from a checked-in
+fixture or command. Product acceptance, the current-main real-environment gate,
+and the SHOW CREATE replayability decision remain outside this local analysis.
+
