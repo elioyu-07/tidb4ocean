@@ -66,6 +66,92 @@ func TestArrowDecoderMapsIcebergFieldIDsAcrossPhysicalReorder(t *testing.T) {
 	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(111), types.NewDatum(nil)}, {types.NewIntDatum(2), types.NewIntDatum(222), types.NewDatum(nil)}}, batches[0].Rows)
 }
 
+func TestArrowDecoderMapsMixedPhysicalLayoutsByFieldID(t *testing.T) {
+	mem := memory.DefaultAllocator
+	makeFile := func(t *testing.T, fields []arrow.Field, values []arrow.Array) []byte {
+		t.Helper()
+		schema := arrow.NewSchema(fields, nil)
+		record := array.NewRecord(schema, values, int64(values[0].Len()))
+		defer record.Release()
+		var object bytes.Buffer
+		writer, err := pqarrow.NewFileWriter(schema, &object, parquetformat.NewWriterProperties(), pqarrow.DefaultWriterProps())
+		require.NoError(t, err)
+		require.NoError(t, writer.Write(record))
+		require.NoError(t, writer.Close())
+		return object.Bytes()
+	}
+	field := func(name, id string) arrow.Field {
+		return arrow.Field{Name: name, Type: arrow.PrimitiveTypes.Int64, Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{id})}
+	}
+	makeValues := func(first, second []int64) ([]arrow.Array, func()) {
+		left := array.NewInt64Builder(mem)
+		left.AppendValues(first, nil)
+		leftValues := left.NewInt64Array()
+		left.Release()
+		right := array.NewInt64Builder(mem)
+		right.AppendValues(second, nil)
+		rightValues := right.NewInt64Array()
+		right.Release()
+		return []arrow.Array{leftValues, rightValues}, func() { leftValues.Release(); rightValues.Release() }
+	}
+
+	// File A is written as v,id; file B is written as id,v. Both must decode to
+	// the same logical id,v rows when they share the pinned field IDs.
+	valuesA, releaseA := makeValues([]int64{111, 222}, []int64{1, 2})
+	defer releaseA()
+	valuesB, releaseB := makeValues([]int64{3, 4}, []int64{333, 444})
+	defer releaseB()
+	store := &memoryStore{objects: map[string][]byte{
+		"mixed-a.parquet": makeFile(t, []arrow.Field{field("v", "2"), field("id", "1")}, valuesA),
+		"mixed-b.parquet": makeFile(t, []arrow.Field{field("id", "1"), field("v", "2")}, valuesB),
+	}}
+	for key, expected := range map[string][][]types.Datum{
+		"mixed-a.parquet": {{types.NewIntDatum(1), types.NewIntDatum(111)}, {types.NewIntDatum(2), types.NewIntDatum(222)}},
+		"mixed-b.parquet": {{types.NewIntDatum(3), types.NewIntDatum(333)}, {types.NewIntDatum(4), types.NewIntDatum(444)}},
+	} {
+		footer, err := ReadFooter(context.Background(), store, key, 0)
+		require.NoError(t, err)
+		batches, err := (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDs(context.Background(), key, footer, []int{0, 1}, nil, 0, []int{1, 2})
+		require.NoError(t, err)
+		require.Len(t, batches, 1)
+		require.Equal(t, expected, batches[0].Rows)
+	}
+}
+
+func TestArrowDecoderDoesNotReuseSameNameWithNewFieldID(t *testing.T) {
+	mem := memory.DefaultAllocator
+	fields := []arrow.Field{
+		{Name: "id", Type: arrow.PrimitiveTypes.Int64, Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{"1"})},
+		{Name: "v", Type: arrow.PrimitiveTypes.Int64, Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{"3"})},
+	}
+	idBuilder := array.NewInt64Builder(mem)
+	idBuilder.AppendValues([]int64{1, 2}, nil)
+	idValues := idBuilder.NewInt64Array()
+	idBuilder.Release()
+	defer idValues.Release()
+	vBuilder := array.NewInt64Builder(mem)
+	vBuilder.AppendValues([]int64{999, 888}, nil)
+	vValues := vBuilder.NewInt64Array()
+	vBuilder.Release()
+	defer vValues.Release()
+	schema := arrow.NewSchema(fields, nil)
+	record := array.NewRecord(schema, []arrow.Array{idValues, vValues}, 2)
+	defer record.Release()
+	var object bytes.Buffer
+	writer, err := pqarrow.NewFileWriter(schema, &object, parquetformat.NewWriterProperties(), pqarrow.DefaultWriterProps())
+	require.NoError(t, err)
+	require.NoError(t, writer.Write(record))
+	require.NoError(t, writer.Close())
+	store := &memoryStore{objects: map[string][]byte{"reused.parquet": object.Bytes()}}
+	footer, err := ReadFooter(context.Background(), store, "reused.parquet", 0)
+	require.NoError(t, err)
+	batches, err := (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDs(context.Background(), "reused.parquet", footer, []int{0, 1}, nil, 0, []int{1, 2})
+	require.NoError(t, err)
+	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1), types.NewDatum(nil)}, {types.NewIntDatum(2), types.NewDatum(nil)}}, batches[0].Rows)
+	_, err = (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDsRequired(context.Background(), "reused.parquet", footer, []int{0, 1}, nil, 0, []int{1, 2}, []bool{true, true})
+	require.ErrorContains(t, err, "missing required field ID 2")
+}
+
 func TestArrowDecoderRejectsMissingIcebergFieldIDs(t *testing.T) {
 	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
 	require.NoError(t, err)

@@ -42,7 +42,9 @@ go test ./pkg/external/parquet \
 ## Remaining gates
 
 - T048 (mixed-file/reused-field SQL + Hybrid comparison) still requires a
-  checked-in reproducible fixture/command.
+  checked-in SQL/Hybrid fixture/command. Decoder-level mixed-layout and
+  same-name/new-ID regressions are now reproducible in
+  `pkg/external/parquet/arrow_decoder_test.go`.
 - SHOW CREATE output for a Catalog-materialized Iceberg table still needs a
   product decision on a replayable Catalog-native representation.
 - Current-main real Catalog/S3/TiKV release evidence and human product

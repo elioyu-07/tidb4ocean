@@ -11,6 +11,9 @@ Pinned logical field IDs and requiredness travel through statement context and s
 - The real Parquet fixture test, physical reorder mapping, optional-column NULL
   materialization, and missing-field-ID rejection are checked in
   `pkg/external/parquet/arrow_decoder_test.go`.
+- The same test file now has reproducible mixed physical-layout and
+  same-name/new-field-ID cases (`TestArrowDecoderMapsMixedPhysicalLayoutsByFieldID`
+  and `TestArrowDecoderDoesNotReuseSameNameWithNewFieldID`).
 - `bash tests/release-gate/check-external-dependencies.sh` (PASS).
 - The reproducible mixed-file/reused-field SQL + Hybrid comparison required by
   T048 is still open; the previous `audit.py` statement referred to an
