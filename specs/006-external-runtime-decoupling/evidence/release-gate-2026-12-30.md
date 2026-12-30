@@ -61,5 +61,5 @@ was run with explicit SQL overrides for the Catalog-qualified table
 table.
 
 This validates the parser fix and the release-gate journey for the candidate.
-SHOW CREATE contract semantics and human product acceptance remain separate
-review items.
+SHOW CREATE remains supported for Catalog-table metadata inspection; replaying
+its text as local DDL is not required. Human product acceptance remains separate.

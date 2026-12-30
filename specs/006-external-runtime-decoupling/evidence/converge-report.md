@@ -22,5 +22,5 @@ pass. T065–T067 and T046–T048 are now evidenced and checked off, including t
 checked-in mixed-file/reused-field SQL+Hybrid comparison.
 
 This update does not declare release readiness: the current-main real
-Catalog/S3/TiKV journey, SHOW CREATE replayability decision, and human product
-acceptance remain outstanding.
+Catalog/S3/TiKV journey and human product acceptance remain outstanding in this
+historical report; SHOW CREATE is retained for Catalog-table metadata display.

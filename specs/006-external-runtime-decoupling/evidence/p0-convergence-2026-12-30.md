@@ -45,7 +45,8 @@ go test ./pkg/external/parquet \
   `pkg/executor/external_field_id_sql_test.go` SQL projection/filter/Hybrid JOIN
   regression, in addition to the decoder-level mixed-layout and same-name/new-ID
   tests.
-- SHOW CREATE output for a Catalog-materialized Iceberg table still needs a
-  product decision on a replayable Catalog-native representation.
+- Catalog-materialized Iceberg tables continue to support SHOW CREATE for
+  metadata inspection. Replayability is not a release-gate requirement because
+  the table is owned by the external Catalog rather than local DDL.
 - Current-main real Catalog/S3/TiKV release evidence and human product
   acceptance have not been rerun after this candidate.
