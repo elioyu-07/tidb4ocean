@@ -23,6 +23,13 @@ func (c *catalogRuntimeContext) SetValue(key fmt.Stringer, value any) {
 	c.values[key] = value
 }
 
+func (c *catalogRuntimeContext) Value(key fmt.Stringer) any {
+	if c == nil || c.values == nil {
+		return nil
+	}
+	return c.values[key]
+}
+
 func TestInstallCatalogRuntimeInstallsAllPlannerHooks(t *testing.T) {
 	previous := catalogRuntimeFactoryFromGlobal()
 	t.Cleanup(func() { SetCatalogRuntimeFactory(previous) })
@@ -42,4 +49,22 @@ func TestInstallCatalogRuntimeInstallsAllPlannerHooks(t *testing.T) {
 	require.Equal(t, statement, ctx.values[CatalogStatementResolverKey{}])
 	require.Equal(t, reference, ctx.values[CatalogReferenceResolverKey{}])
 	require.Equal(t, materializer, ctx.values[CatalogReferenceMaterializerKey{}])
+}
+
+type testCatalogCacheInvalidator struct{ uuid string }
+
+func (i *testCatalogCacheInvalidator) InvalidateCatalog(uuid string) { i.uuid = uuid }
+
+func TestInstallCatalogRuntimeInstallsCacheInvalidator(t *testing.T) {
+	previous := catalogRuntimeFactoryFromGlobal()
+	t.Cleanup(func() { SetCatalogRuntimeFactory(previous) })
+	invalidator := &testCatalogCacheInvalidator{}
+	SetCatalogRuntimeFactory(func(CatalogRuntimeContext) CatalogRuntime {
+		return CatalogRuntime{CacheInvalidator: invalidator}
+	})
+
+	ctx := &catalogRuntimeContext{}
+	InstallCatalogRuntime(ctx, CatalogRuntimeContext{})
+	recovered := CatalogCacheInvalidatorFromContext(ctx)
+	require.Same(t, invalidator, recovered)
 }

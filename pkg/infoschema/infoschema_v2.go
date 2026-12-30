@@ -30,6 +30,7 @@ import (
 	"github.com/pingcap/errors"
 	"github.com/pingcap/failpoint"
 	"github.com/pingcap/tidb/pkg/ddl/placement"
+	"github.com/pingcap/tidb/pkg/external"
 	infoschemacontext "github.com/pingcap/tidb/pkg/infoschema/context"
 	"github.com/pingcap/tidb/pkg/kv"
 	"github.com/pingcap/tidb/pkg/meta"
@@ -993,7 +994,7 @@ func (is *infoschemaV2) IterateAllTableItems(visit func(TableItem) bool) {
 			return true
 		}
 		pivot = item
-		if !item.tomb {
+		if !item.tomb && !hideLakeVirtualTable(item.dbName.L, item.tableName.L) {
 			return visit(TableItem{DBName: item.dbName, TableName: item.tableName})
 		}
 		return true
@@ -1194,7 +1195,7 @@ retry:
 		}
 		return nil, errors.Trace(err)
 	}
-	if hideLakeVirtualTable(schema.L, TableTiDBExternalScanMetrics) {
+	if !external.LakeCapabilityEnabled() {
 		filtered := tblInfos[:0]
 		for _, tbl := range tblInfos {
 			if !hideLakeVirtualTable(schema.L, tbl.Name.L) {
@@ -1248,7 +1249,7 @@ func (is *infoschemaV2) SchemaSimpleTableInfos(ctx context.Context, schema pmode
 		item := tableItems[i]
 		if curr == nil || curr.tableName != tableItems[i].tableName {
 			curr = item
-			if !item.tomb {
+			if !item.tomb && !hideLakeVirtualTable(schema.L, item.tableName.L) {
 				tblInfos = append(tblInfos, &model.TableNameInfo{
 					ID:   item.tableID,
 					Name: item.tableName,

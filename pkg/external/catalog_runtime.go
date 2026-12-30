@@ -27,6 +27,31 @@ type CatalogRuntime struct {
 	StatementResolver     CatalogStatementResolver
 	ReferenceResolver     CatalogReferenceResolver
 	ReferenceMaterializer CatalogReferenceMaterializer
+	// CacheInvalidator is installed in the session context so control-plane
+	// REFRESH can invalidate the same metadata cache used by the resolver.
+	// Keeping this as the source-neutral interface avoids an external->Iceberg
+	// dependency in the executor.
+	CacheInvalidator CatalogCacheInvalidator
+}
+
+type CatalogCacheInvalidatorKey struct{}
+
+func (CatalogCacheInvalidatorKey) String() string {
+	return "external.catalog_cache_invalidator"
+}
+
+func SetCatalogCacheInvalidator(ctx interface{ SetValue(fmt.Stringer, any) }, invalidator CatalogCacheInvalidator) {
+	if ctx != nil {
+		ctx.SetValue(CatalogCacheInvalidatorKey{}, invalidator)
+	}
+}
+
+func CatalogCacheInvalidatorFromContext(ctx interface{ Value(fmt.Stringer) any }) CatalogCacheInvalidator {
+	if ctx == nil {
+		return nil
+	}
+	invalidator, _ := ctx.Value(CatalogCacheInvalidatorKey{}).(CatalogCacheInvalidator)
+	return invalidator
 }
 
 // CatalogRuntimeFactory builds one runtime bundle per SQL session. The
@@ -99,5 +124,8 @@ func InstallCatalogRuntime(ctx interface{ SetValue(fmt.Stringer, any) }, runtime
 	}
 	if runtime.ReferenceMaterializer != nil {
 		ctx.SetValue(CatalogReferenceMaterializerKey{}, runtime.ReferenceMaterializer)
+	}
+	if runtime.CacheInvalidator != nil {
+		SetCatalogCacheInvalidator(ctx, runtime.CacheInvalidator)
 	}
 }
