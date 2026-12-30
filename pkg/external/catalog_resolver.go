@@ -21,6 +21,7 @@ var (
 	ErrNativeTableReference     = errors.New("table reference belongs to native catalog")
 	ErrInvalidCatalogReference  = errors.New("invalid external catalog table reference")
 	ErrExternalTableReadOnly    = errors.New("external table is read-only")
+	ErrLegacyExternalTable      = errors.New("legacy CREATE EXTERNAL TABLE is not supported for Iceberg; use CREATE EXTERNAL CATALOG")
 	ErrCatalogResolverNotReady  = errors.New("catalog resolver is not configured")
 )
 

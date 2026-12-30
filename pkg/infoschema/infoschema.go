@@ -228,6 +228,9 @@ func (is *infoSchema) SchemaExists(schema pmodel.CIStr) bool {
 }
 
 func (is *infoSchema) TableByName(ctx stdctx.Context, schema, table pmodel.CIStr) (t table.Table, err error) {
+	if hideLakeVirtualTable(schema.L, table.L) {
+		return nil, ErrTableNotExists.FastGenByArgs(schema, table)
+	}
 	if tbNames, ok := is.schemaMap[schema.L]; ok {
 		if t, ok = tbNames.tables[table.L]; ok {
 			return
@@ -350,6 +353,9 @@ func (is *infoSchema) SchemaTableInfos(ctx stdctx.Context, schema pmodel.CIStr) 
 	}
 	tables := make([]*model.TableInfo, 0, len(schemaTables.tables))
 	for _, tbl := range schemaTables.tables {
+		if hideLakeVirtualTable(schema.L, tbl.Meta().Name.L) {
+			continue
+		}
 		tables = append(tables, tbl.Meta())
 	}
 	return tables, nil
@@ -363,6 +369,9 @@ func (is *infoSchema) SchemaSimpleTableInfos(ctx stdctx.Context, schema pmodel.C
 	}
 	ret := make([]*model.TableNameInfo, 0, len(schemaTables.tables))
 	for _, t := range schemaTables.tables {
+		if hideLakeVirtualTable(schema.L, t.Meta().Name.L) {
+			continue
+		}
 		ret = append(ret, &model.TableNameInfo{
 			ID:   t.Meta().ID,
 			Name: t.Meta().Name,

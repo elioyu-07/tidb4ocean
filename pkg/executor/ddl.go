@@ -115,6 +115,8 @@ func (e *DDLExec) Next(ctx context.Context, _ *chunk.Chunk) (err error) {
 		return e.executeAlterExternalCatalog(s)
 	case *ast.DropExternalCatalogStmt:
 		return e.executeDropExternalCatalog(s)
+	case *ast.RefreshExternalCatalogStmt:
+		return e.executeRefreshExternalCatalog(s)
 	case *ast.DropTableStmt:
 		if s.IsView {
 			break
@@ -410,6 +412,26 @@ func (e *DDLExec) executeDropExternalCatalog(s *ast.DropExternalCatalogStmt) err
 		return nil
 	}
 	return err
+}
+
+func (e *DDLExec) executeRefreshExternalCatalog(s *ast.RefreshExternalCatalogStmt) error {
+	if !external.LakeCapabilityEnabled() {
+		return external.ErrCapabilityDisabled
+	}
+	registry, err := external.CatalogRegistryFromContext(e.Ctx())
+	if err != nil {
+		return err
+	}
+	if registry == nil {
+		return external.ErrCatalogResolverNotReady
+	}
+	if _, err := registry.Get(context.Background(), s.CatalogName.O); err != nil {
+		return err
+	}
+	if store := external.MaterializedCatalogTableStoreFromContext(e.Ctx()); store != nil {
+		store.Clear()
+	}
+	return nil
 }
 
 type externalCatalogDDLOperation uint8

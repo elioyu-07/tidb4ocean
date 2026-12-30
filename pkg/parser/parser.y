@@ -569,6 +569,7 @@ import (
 	recommend             "RECOMMEND"
 	recover               "RECOVER"
 	redundant             "REDUNDANT"
+	refresh               "REFRESH"
 	reload                "RELOAD"
 	remove                "REMOVE"
 	reorganize            "REORGANIZE"
@@ -999,6 +1000,7 @@ import (
 	DoStmt                     "Do statement"
 	DropDatabaseStmt           "DROP DATABASE statement"
 	DropExternalCatalogStmt    "DROP EXTERNAL CATALOG statement"
+	RefreshExternalCatalogStmt  "REFRESH EXTERNAL CATALOG statement"
 	DropIndexStmt              "DROP INDEX statement"
 	DropProcedureStmt          "DROP PROCEDURE statement"
 	DropQueryWatchStmt         "DROP QUERY WATCH statement"
@@ -1679,6 +1681,7 @@ import (
 %left join straightJoin inner cross left right full natural
 %precedence lowerThanOn
 %precedence on using
+%precedence catalog
 %right assignmentEq
 %left pipes or pipesAsOr
 %left xor
@@ -6917,11 +6920,11 @@ IndexInvisible:
 Identifier:
 	identifier
 |	UnReservedKeyword
+|	catalog %prec catalog
 |	NotKeywordToken
 |	TiDBKeyword
 
-UnReservedKeyword:
-	"ACTION"
+UnReservedKeyword:	"ACTION"
 |	"ADVISE"
 |	"ASCII"
 |	"APPLY"
@@ -7144,6 +7147,7 @@ UnReservedKeyword:
 |	"SECURITY"
 |	"CASCADED"
 |	"RECOVER"
+|	"REFRESH"
 |	"CIPHER"
 |	"SUBJECT"
 |	"ISSUER"
@@ -12496,6 +12500,7 @@ Statement:
 |	DoStmt
 |	DropDatabaseStmt
 |	DropExternalCatalogStmt
+|	RefreshExternalCatalogStmt
 |	DropIndexStmt
 |	DropTableStmt
 |	DropProcedureStmt
@@ -15645,6 +15650,12 @@ DropExternalCatalogStmt:
 			IfExists:    $4.(bool),
 			CatalogName: model.NewCIStr($5),
 		}
+	}
+
+RefreshExternalCatalogStmt:
+	"REFRESH" "EXTERNAL" "CATALOG" Identifier
+	{
+		$$ = &ast.RefreshExternalCatalogStmt{CatalogName: model.NewCIStr($4)}
 	}
 
 CreateResourceGroupStmt:

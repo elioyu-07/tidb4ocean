@@ -776,6 +776,9 @@ func BuildTableInfoWithStmt(ctx *metabuild.Context, s *ast.CreateTableStmt, dbCh
 	if s.IsExternal && !external.LakeCapabilityEnabled() {
 		return nil, external.ErrCapabilityDisabled
 	}
+	if s.IsExternal && (strings.EqualFold(s.ExternalConnector, "iceberg") || strings.EqualFold(s.ExternalConnector, "iceberg-rest")) {
+		return nil, external.ErrLegacyExternalTable
+	}
 	if s.IsExternal && (s.TemporaryKeyword != ast.TemporaryNone || s.Partition != nil || s.Select != nil) {
 		return nil, errors.New("CREATE EXTERNAL TABLE supports only a non-temporary, non-partitioned definition")
 	}

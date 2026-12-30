@@ -659,6 +659,7 @@ var tokenMap = map[string]int{
 	"RECENT":                   recent,
 	"RECOMMEND":                recommend,
 	"RECOVER":                  recover,
+	"REFRESH":                  refresh,
 	"RECURSIVE":                recursive,
 	"REDUNDANT":                redundant,
 	"REFERENCES":               references,

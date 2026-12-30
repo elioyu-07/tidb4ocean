@@ -158,6 +158,13 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	tk.MustQuery("SELECT id, amount FROM orders WHERE id = 2").Check(testkit.Rows("2 20"))
 	tk.MustQuery("SELECT id + 1 FROM orders ORDER BY id").Check(testkit.Rows("2", "3"))
 	tk.MustQuery("SELECT id FROM orders").Check(testkit.Rows("1", "2"))
+	for _, sql := range []string{
+		"INSERT INTO orders VALUES (3, 30)",
+		"UPDATE orders SET amount=30 WHERE id=1",
+		"DELETE FROM orders WHERE id=1",
+	} {
+		require.ErrorIs(t, tk.ExecToErr(sql), external.ErrExternalTableReadOnly)
+	}
 	metrics, ok := external.LastScanMetrics(tableInfo.Meta().ID)
 	require.True(t, ok)
 	require.Equal(t, int64(2), metrics.Rows)
@@ -238,6 +245,19 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	external.SetLakeCapabilityEnabled(true)
 	external.UnregisterProvider(tableInfo.Meta().ID)
 	require.ErrorContains(t, tk.ExecToErr("SELECT id FROM orders"), "external table provider is not registered")
+}
+
+func TestLegacyIcebergExternalTableRejected(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
+	tk := testkit.NewTestKit(t, testkit.CreateMockStore(t))
+	tk.MustExec("USE test")
+	err := tk.ExecToErr("CREATE EXTERNAL TABLE legacy_orders (id INT) WITH (connector='iceberg', catalog_profile='prod', namespace='analytics', table='orders', credential_profile='lake')")
+	require.ErrorIs(t, err, external.ErrLegacyExternalTable)
+	_, err = tk.Exec("SHOW TABLES LIKE 'legacy_orders'")
+	require.NoError(t, err)
+	require.Empty(t, tk.MustQuery("SHOW TABLES LIKE 'legacy_orders'").Rows())
 }
 
 func TestLakeCapabilityNativeTopNWithoutExternalInput(t *testing.T) {
@@ -534,6 +554,35 @@ func TestExternalLimitAfterResidual(t *testing.T) {
 	})
 	tk.MustQuery(scan + " where id>=99 limit 1 offset 1").Check(testkit.Rows("100"))
 	tk.MustQuery(scan + " where id=101 limit 1").Check(testkit.Rows())
+}
+
+func TestCatalogDiscoveryStatements(t *testing.T) {
+	tk, _, _ := setupCatalogScan(t)
+	t.Run("describe", func(t *testing.T) {
+		require.NotEmpty(t, tk.MustQuery("DESCRIBE lake.analytics.src").Rows())
+	})
+	t.Run("show columns", func(t *testing.T) {
+		require.NotEmpty(t, tk.MustQuery("SHOW COLUMNS FROM lake.analytics.src").Rows())
+	})
+	t.Run("show create", func(t *testing.T) {
+		require.NotEmpty(t, tk.MustQuery("SHOW CREATE TABLE lake.analytics.src").Rows())
+	})
+}
+
+func TestRefreshExternalCatalogClearsSessionMaterializations(t *testing.T) {
+	tk, _, _ := setupCatalogScan(t)
+	descriptor, err := external.NewExternalCatalogDescriptor("lake", "refresh-1", "iceberg-rest", "cred")
+	require.NoError(t, err)
+	registry := external.NewMemoryCatalogRegistry()
+	require.NoError(t, registry.Put(descriptor))
+	external.SetCatalogRegistry(tk.Session(), registry)
+	store := external.NewMaterializedCatalogTableStore()
+	external.SetMaterializedCatalogTableStore(tk.Session(), store)
+	view := external.MaterializedExternalTable{TableInfo: &metamodel.TableInfo{ExternalCatalogProfile: "lake", ExternalNamespace: "analytics", ExternalTableName: "src"}}
+	require.NoError(t, store.Put(view))
+	tk.MustExec("REFRESH EXTERNAL CATALOG lake")
+	_, ok := store.Get("lake", "analytics", "src")
+	require.False(t, ok)
 }
 
 func TestExternalCountNull(t *testing.T) {

@@ -17,6 +17,9 @@ import (
 )
 
 func TestExternalCatalogSystemTableRoundTrip(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
 	store := testkit.CreateMockStore(t)
 	tk := testkit.NewTestKit(t, store)
 	registry := external.NewPersistentCatalogRegistryFromExecutor(tk.Session().GetRestrictedSQLExecutor())
@@ -39,4 +42,14 @@ func TestExternalCatalogSystemTableRoundTrip(t *testing.T) {
 
 	require.NoError(t, registry.Drop(context.Background(), descriptor.Name))
 	tk.MustQuery("SELECT COUNT(*) FROM mysql.tidb_external_catalog").Check(testkit.Rows("0"))
+}
+
+func TestLakeDisabledDoesNotInstallExternalSystemTables(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(false)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	require.Error(t, tk.ExecToErr("SELECT COUNT(*) FROM mysql.tidb_external_catalog"))
+	require.Error(t, tk.ExecToErr("SELECT COUNT(*) FROM information_schema.tidb_external_scan_metrics"))
 }

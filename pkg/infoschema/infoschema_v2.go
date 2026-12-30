@@ -1068,6 +1068,9 @@ func (h *tableByNameHelper) onItem(item *tableItem) bool {
 // TableByName implements the InfoSchema interface.
 // When schema cache miss, it will fetch the TableInfo from TikV and refill cache.
 func (is *infoschemaV2) TableByName(ctx context.Context, schema, tbl pmodel.CIStr) (t table.Table, err error) {
+	if hideLakeVirtualTable(schema.L, tbl.L) {
+		return nil, ErrTableNotExists.FastGenByArgs(schema, tbl)
+	}
 	if IsSpecialDB(schema.L) {
 		if raw, ok := is.specials.Load(schema.L); ok {
 			tbNames := raw.(*schemaTables)
@@ -1152,6 +1155,9 @@ func (is *infoschemaV2) SchemaTableInfos(ctx context.Context, schema pmodel.CISt
 			schTbls := raw.(*schemaTables)
 			tables := make([]table.Table, 0, len(schTbls.tables))
 			for _, tbl := range schTbls.tables {
+				if hideLakeVirtualTable(schema.L, tbl.Meta().Name.L) {
+					continue
+				}
 				tables = append(tables, tbl)
 			}
 			return getTableInfoList(tables), nil
@@ -1188,6 +1194,15 @@ retry:
 		}
 		return nil, errors.Trace(err)
 	}
+	if hideLakeVirtualTable(schema.L, TableTiDBExternalScanMetrics) {
+		filtered := tblInfos[:0]
+		for _, tbl := range tblInfos {
+			if !hideLakeVirtualTable(schema.L, tbl.Name.L) {
+				filtered = append(filtered, tbl)
+			}
+		}
+		tblInfos = filtered
+	}
 	return tblInfos, nil
 }
 
@@ -1199,6 +1214,9 @@ func (is *infoschemaV2) SchemaSimpleTableInfos(ctx context.Context, schema pmode
 			schTbls := raw.(*schemaTables)
 			ret := make([]*model.TableNameInfo, 0, len(schTbls.tables))
 			for _, tbl := range schTbls.tables {
+				if hideLakeVirtualTable(schema.L, tbl.Meta().Name.L) {
+					continue
+				}
 				ret = append(ret, &model.TableNameInfo{
 					ID:   tbl.Meta().ID,
 					Name: tbl.Meta().Name,
