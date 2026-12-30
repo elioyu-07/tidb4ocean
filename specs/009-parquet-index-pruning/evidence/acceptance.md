@@ -48,6 +48,21 @@ row-group-only reference on the same pinned snapshot.
   PASS; Data Page V2 ColumnIndex/OffsetIndex normalization and selection were
   validated with the same disjoint-range fixture.
 
+## Decoder equivalence and ownership regression (2026-12-30)
+
+- `TestArrowDecoderPageRangesMatchCompleteReadForSparsePages`: PASS; sparse
+  page-range rows equal the complete-read reference.
+- `TestReaderFallbackProjectionResidualFilterAndLimit`: PASS; a predicate on
+  an unprojected column with no page index falls back to row-group decoding,
+  applies the residual filter, and returns the requested matching LIMIT rows.
+  The test caught and fixed an unsafe decoder-side LIMIT pushdown that could
+  return EOF after filtering the first unqualified candidate rows.
+- `TestArrowDecoderShortPageRangeResponseFailsClosed`: PASS; a truncated remote
+  range returns `io.ErrUnexpectedEOF` rather than partial rows.
+- `TestArrowDecoderReleasesPageRangeOwnershipOnSuccess`: PASS; selected ranges
+  transition to terminal `released` ownership on success and failure, and a
+  released range cannot be reused.
+
 - `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
   compose deployment has REST Catalog and TiDB containers but no available
   MinIO/S3 fixture service for this feature's object-store journey. No release

@@ -65,7 +65,7 @@ func SelectPageRanges(group RowGroupMetadata, predicates []MetadataPredicate, sn
 			if pageOrdinal+1 < len(pages.Pages) && pages.Pages[pageOrdinal+1].FirstRow > page.FirstRow {
 				rowEnd = pages.Pages[pageOrdinal+1].FirstRow
 			}
-			ranges = append(ranges, PageReadRange{Offset: page.CompressedOffset, Length: page.CompressedSize, RowStart: page.FirstRow, RowEnd: rowEnd, RowGroup: group.Index, ColumnOrdinal: columnOrdinal, Ownership: "queued", SnapshotID: snapshotID})
+			ranges = append(ranges, PageReadRange{Offset: page.CompressedOffset, Length: page.CompressedSize, RowStart: page.FirstRow, RowEnd: rowEnd, RowGroup: group.Index, ColumnOrdinal: columnOrdinal, Ownership: PageRangeOwnershipQueued, SnapshotID: snapshotID})
 			decision.Reason = "page bounds may match"
 			decisions = append(decisions, decision)
 		}
@@ -195,6 +195,9 @@ func pageMayMatchPredicate(page PageMetadata, predicate MetadataPredicate) (matc
 }
 
 func validatePageReadRange(r PageReadRange, objectSize int64) error {
+	if err := validatePageRangeOwnership(r.Ownership); err != nil {
+		return err
+	}
 	if r.Offset < 0 || r.Length <= 0 || r.Offset > objectSize || r.Length > objectSize-r.Offset {
 		return fmt.Errorf("invalid page read range offset=%d length=%d size=%d", r.Offset, r.Length, objectSize)
 	}

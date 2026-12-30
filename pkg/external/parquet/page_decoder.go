@@ -29,6 +29,17 @@ func (d ArrowDecoder) DecodePageRanges(ctx context.Context, key string, footer F
 	if len(ranges) == 0 {
 		return nil, nil
 	}
+	// The caller transfers each selected range to this decoder. Release every
+	// range on all terminal paths, including validation, cancellation, short
+	// reads, and unsupported-schema fallback.
+	for index := range ranges {
+		if err := validatePageRangeOwnership(ranges[index].Ownership); err != nil {
+			releasePageRanges(ranges)
+			return nil, err
+		}
+		ranges[index].Ownership = PageRangeOwnershipReading
+	}
+	defer releasePageRanges(ranges)
 	if d.Store == nil {
 		return nil, fmt.Errorf("Parquet decoder requires an object store")
 	}

@@ -404,8 +404,17 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, 0)
 			}
 		} else if rowGroups != nil {
-			batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, r.limit)
-		} else if r.limit > 0 && r.filter == nil {
+			// A decoder-side LIMIT is only safe when no later residual or
+			// columnar predicate can discard rows.  Pushing the limit through a
+			// row-group-pruned scan with a residual filter would decode the first
+			// N candidates, discard them, and return EOF instead of continuing to
+			// find N matching rows.
+			decodeLimit := int64(0)
+			if r.filter == nil && len(r.columnarPredicates) == 0 {
+				decodeLimit = r.limit
+			}
+			batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, decodeLimit)
+		} else if r.limit > 0 && r.filter == nil && len(r.columnarPredicates) == 0 {
 			batches, err = r.decode(ctx, key, footer, r.projection, nil, r.limit)
 		} else {
 			batches, err = r.decode(ctx, key, footer, r.projection, rowGroups, 0)

@@ -71,6 +71,34 @@ type PageReadRange struct {
 	SnapshotID    string
 }
 
+const (
+	// PageRangeOwnershipQueued is the state emitted by page selection before
+	// the decoder takes ownership of the range.
+	PageRangeOwnershipQueued = "queued"
+	// PageRangeOwnershipReading is the short-lived decoder-owned state.
+	PageRangeOwnershipReading = "reading"
+	// PageRangeOwnershipReleased is terminal. A released range must not be
+	// reused for another decode attempt.
+	PageRangeOwnershipReleased = "released"
+)
+
+func validatePageRangeOwnership(state string) error {
+	switch state {
+	case "", PageRangeOwnershipQueued, PageRangeOwnershipReading:
+		return nil
+	case PageRangeOwnershipReleased:
+		return fmt.Errorf("%w: page range ownership already released", ErrPageRangeUnsupported)
+	default:
+		return fmt.Errorf("%w: unknown page range ownership %q", ErrPageRangeUnsupported, state)
+	}
+}
+
+func releasePageRanges(ranges []PageReadRange) {
+	for index := range ranges {
+		ranges[index].Ownership = PageRangeOwnershipReleased
+	}
+}
+
 // LoadIndexMetadata reads optional indexes from a real Parquet object. Missing
 // optional indexes return a validated-but-empty result; malformed indexes
 // return an error so the caller can retain the affected work conservatively.

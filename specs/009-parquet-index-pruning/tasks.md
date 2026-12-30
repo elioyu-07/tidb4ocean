@@ -68,7 +68,7 @@ that all stories consume.
 - [X] T016 [P] [US2] Add ColumnIndex/OffsetIndex decoding tests in `pkg/external/parquet/index_reader_test.go` for Data Page V1/V2, compressed pages, NULL-only pages, absent indexes, and typed bounds.
 - [X] T017 [P] [US2] Add malformed page metadata tests in `pkg/external/parquet/index_reader_test.go` for reversed bounds, non-monotonic `first_row`, overlapping/out-of-bounds `compressed_offset`/`compressed_size`, and incomplete offsets.
 - [X] T018 [P] [US2] Add selector property tests in `pkg/external/parquet/page_selection_test.go` proving unknown pages remain eligible, selected pages preserve order, and coalescing respects `PageReadRange.offset`, `length`, `row_start`, and `row_end` constraints from `data-model.md`.
-- [ ] T019 [P] [US2] Add decoder equivalence tests in `pkg/external/parquet/arrow_decoder_test.go` for sparse range matches, projection columns without indexes, residual filters, LIMIT early close, and short range responses.
+- [x] T019 [P] [US2] Add decoder equivalence tests in `pkg/external/parquet/arrow_decoder_test.go` for sparse range matches, projection columns without indexes, residual filters, LIMIT early close, and short range responses.
 
 ### Implementation for User Story 2
 
