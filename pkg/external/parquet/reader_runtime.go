@@ -421,12 +421,15 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		}
 		external.RecordScanPhase(ctx, external.ScanPhaseDecode, time.Since(started))
 		if err != nil {
+			releaseExternalBatches(batches)
 			return external.ExternalBatch{}, err
 		}
 		if err := r.bindColumnarIdentity(batches); err != nil {
+			releaseExternalBatches(batches)
 			return external.ExternalBatch{}, err
 		}
 		if err := r.applyColumnarPredicates(batches); err != nil {
+			releaseExternalBatches(batches)
 			return external.ExternalBatch{}, err
 		}
 		if provider, ok := r.decoder.(external.ScanMetricsProvider); ok {
@@ -445,7 +448,16 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if !r.preserveColumnar || r.filter != nil || r.limit > 0 {
 			for index := range batches {
 				if _, materializeErr := batches[index].MaterializeRows(); materializeErr != nil {
+					releaseExternalBatches(batches)
 					return external.ExternalBatch{}, materializeErr
+				}
+				// Row filtering/limit handling below no longer needs the
+				// columnar backing buffer. Release it while retaining the
+				// materialized rows so rejected or unconsumed batches cannot
+				// leak their decoder-owned vectors.
+				if (r.filter != nil || r.limit > 0) && batches[index].Columnar != nil {
+					batches[index].Columnar.Release()
+					batches[index].Columnar = nil
 				}
 			}
 		}
@@ -491,6 +503,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				if r.filter != nil {
 					keep, err = r.filter(row)
 					if err != nil {
+						releaseExternalBatches(batches)
 						return external.ExternalBatch{}, err
 					}
 				}
@@ -510,6 +523,10 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				break
 			}
 		}
+		// `filtered` owns copies of the accepted row slices. Release every
+		// decoder batch now that ownership has transferred, including batches
+		// skipped after LIMIT or rejected by the residual filter.
+		releaseExternalBatches(batches)
 		r.batches = filtered
 		r.idx = 0
 		if limitReached {
@@ -529,6 +546,12 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 	r.idx++
 	r.delivered += int64(len(batch.Rows))
 	return batch, nil
+}
+
+func releaseExternalBatches(batches []external.ExternalBatch) {
+	for index := range batches {
+		batches[index].Release()
+	}
 }
 
 func (r *Reader) applyColumnarPredicates(batches []external.ExternalBatch) error {

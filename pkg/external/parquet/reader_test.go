@@ -514,6 +514,27 @@ func TestReaderCloseReleasesUndeliveredTypedBatches(t *testing.T) {
 	first.Release()
 }
 
+func TestReaderResidualFilterErrorReleasesDecodedBatches(t *testing.T) {
+	object := make([]byte, 4+2+4+4)
+	copy(object[:4], "PAR1")
+	copy(object[4:6], "ok")
+	binary.LittleEndian.PutUint32(object[6:10], 2)
+	copy(object[10:], "PAR1")
+	first, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{1}, nil)}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	second, err := external.NewTypedColumnarBatch(1, []external.ColumnVector{external.NewInt64ColumnVector([]int64{2}, nil)}, nil, "snapshot", "schema")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"orders.parquet": object}}
+	reader := NewReaderWithPushdown(store, []string{"orders.parquet"}, PushdownOptions{
+		Filter: func([]types.Datum) (bool, error) { return false, errors.New("residual evaluation failed") },
+	}, fakeDecoder{batches: []external.ExternalBatch{{Columnar: first}, {Columnar: second}}}, 0)
+	require.NoError(t, reader.Open(context.Background()))
+	_, err = reader.Next(context.Background())
+	require.ErrorContains(t, err, "residual evaluation failed")
+	require.ErrorIs(t, first.Validate(), external.ErrColumnarReleased)
+	require.ErrorIs(t, second.Validate(), external.ErrColumnarReleased)
+}
+
 func TestReaderBindsTypedBatchToPinnedSnapshotAndSchema(t *testing.T) {
 	object := make([]byte, 4+2+4+4)
 	copy(object[:4], "PAR1")
