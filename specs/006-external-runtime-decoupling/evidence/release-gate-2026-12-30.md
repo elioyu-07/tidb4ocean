@@ -15,13 +15,24 @@ existing real Iceberg REST Catalog and MinIO warehouse. The warehouse table was
 - restart of the candidate container followed by the same row count/snapshot;
 - independent Native TiDB instance did not expose the external table.
 
-## Blocking discrepancy
+## REFRESH parser discrepancy — fixed in d093a34
 
-`REFRESH EXTERNAL CATALOG lake` returns parser error 1064 from the real server
-connection (`line 7 near "REFRESH EXTERNAL CATALOG lake"`). The same statement
-passes `pkg/parser` and the in-process testkit executor test, so this is an
-unresolved production server-entry discrepancy. The release gate is therefore
-**not declared green** until the discrepancy is reproduced/fixed and rerun.
+The production-only parser failure was reproduced across the real server
+connection and traced to `REFRESH` being declared as an unreserved/identifier
+candidate. The grammar now classifies `REFRESH` as a reserved statement token,
+and the generated parser/keyword tables were regenerated in commit `d093a34`.
+The parser package regression passes:
+
+```bash
+(cd pkg/parser && go test . -count=1)  # PASS
+```
+
+A fresh `tidb-server` built from `d093a34` was started against the same Unistore
+volume and real REST Catalog/MinIO stack. `REFRESH EXTERNAL CATALOG lake` now
+reaches execution and returns the expected semantic error (`external catalog
+not found: lake`) instead of parser error 1064, proving the server-entry path is
+fixed. A configured-catalog REFRESH and the remaining release-gate stages still
+need to be rerun before declaring the gate green.
 
 Cancellation/transient-failure stages were not reclassified as passes in this
 rerun. Product acceptance remains separate.
