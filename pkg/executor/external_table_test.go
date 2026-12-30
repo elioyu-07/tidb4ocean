@@ -578,12 +578,19 @@ func TestRefreshExternalCatalogClearsSessionMaterializations(t *testing.T) {
 	external.SetCatalogRegistry(tk.Session(), registry)
 	store := external.NewMaterializedCatalogTableStore()
 	external.SetMaterializedCatalogTableStore(tk.Session(), store)
+	invalidator := &recordingCatalogInvalidator{}
+	external.SetCatalogCacheInvalidator(tk.Session(), invalidator)
 	view := external.MaterializedExternalTable{TableInfo: &metamodel.TableInfo{ExternalCatalogProfile: "lake", ExternalNamespace: "analytics", ExternalTableName: "src"}}
 	require.NoError(t, store.Put(view))
 	tk.MustExec("REFRESH EXTERNAL CATALOG lake")
 	_, ok := store.Get("lake", "analytics", "src")
 	require.False(t, ok)
+	require.Equal(t, "refresh-1", invalidator.uuid)
 }
+
+type recordingCatalogInvalidator struct{ uuid string }
+
+func (i *recordingCatalogInvalidator) InvalidateCatalog(uuid string) { i.uuid = uuid }
 
 func TestExternalCountNull(t *testing.T) {
 	t.Run("global", func(t *testing.T) {

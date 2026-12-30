@@ -50,3 +50,12 @@ Converge/product acceptance remain explicit human gates; both T023 and T052 are 
 - Duplication count: 0
 - Critical issues: 0 (the former HIGH performance finding is resolved by T052)
 
+## Post-PR #57/#63 re-analysis (2026-12-30)
+
+The original report predates the P0/P1 repair tasks and is not sufficient as
+current-main evidence. The candidate re-analysis closes T065–T067 and T046–T048;
+the mixed-file/reused-field SQL+Hybrid comparison is now a checked-in executor
+regression. Product acceptance and the current-main real-environment gate remain
+outside this local analysis; SHOW CREATE remains a metadata-inspection surface
+and replayability is not required.
+

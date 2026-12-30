@@ -116,7 +116,7 @@ func (e *DDLExec) Next(ctx context.Context, _ *chunk.Chunk) (err error) {
 	case *ast.DropExternalCatalogStmt:
 		return e.executeDropExternalCatalog(s)
 	case *ast.RefreshExternalCatalogStmt:
-		return e.executeRefreshExternalCatalog(s)
+		return e.executeRefreshExternalCatalog(ctx, s)
 	case *ast.DropTableStmt:
 		if s.IsView {
 			break
@@ -414,7 +414,7 @@ func (e *DDLExec) executeDropExternalCatalog(s *ast.DropExternalCatalogStmt) err
 	return err
 }
 
-func (e *DDLExec) executeRefreshExternalCatalog(s *ast.RefreshExternalCatalogStmt) error {
+func (e *DDLExec) executeRefreshExternalCatalog(ctx context.Context, s *ast.RefreshExternalCatalogStmt) error {
 	if !external.LakeCapabilityEnabled() {
 		return external.ErrCapabilityDisabled
 	}
@@ -425,8 +425,12 @@ func (e *DDLExec) executeRefreshExternalCatalog(s *ast.RefreshExternalCatalogStm
 	if registry == nil {
 		return external.ErrCatalogResolverNotReady
 	}
-	if _, err := registry.Get(context.Background(), s.CatalogName.O); err != nil {
+	descriptor, err := registry.Get(ctx, s.CatalogName.O)
+	if err != nil {
 		return err
+	}
+	if invalidator := external.CatalogCacheInvalidatorFromContext(e.Ctx()); invalidator != nil {
+		invalidator.InvalidateCatalog(descriptor.UUID)
 	}
 	if store := external.MaterializedCatalogTableStoreFromContext(e.Ctx()); store != nil {
 		store.Clear()

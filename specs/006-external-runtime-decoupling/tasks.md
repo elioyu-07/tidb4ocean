@@ -235,9 +235,13 @@ Before the fix, both native variants returned no rows instead of id 2. After the
 
 ## P0 repair — [#55](https://github.com/elioyu-07/tidb4ocean/issues/55) (2026-12-30)
 
-- [ ] T065 Reproduce namesake mutations and DML errors in pkg/executor/external_table_test.go (FR-001/005/009).
-- [ ] T066 Guard Catalog mutation targets in pkg/planner/core preprocessing without a second walk (FR-001/005/008).
-- [ ] T067 Compare SQL controls, rejections and local side effects; record exclusions (FR-009/010).
+- [x] T065 Reproduce namesake mutations and DML errors in pkg/executor/external_table_test.go (FR-001/005/009).
+- [x] T066 Guard Catalog mutation targets in pkg/planner/core preprocessing without a second walk (FR-001/005/008).
+- [x] T067 Compare SQL controls, rejections and local side effects; record exclusions (FR-009/010).
+
+Evidence rerun for `ac62e923219ae52b9372fb6654b54fc25ed6d8a9` is recorded in
+[`evidence/p0-convergence-2026-12-30.md`](evidence/p0-convergence-2026-12-30.md).
+Issue closure and product acceptance remain separate gates.
 
 ## P1 compatibility and discovery repairs — 2026-12-30
 

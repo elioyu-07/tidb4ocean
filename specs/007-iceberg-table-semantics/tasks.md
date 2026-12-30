@@ -321,6 +321,10 @@ exact command/result evidence.
 
 ## P0 repair — [#56](https://github.com/elioyu-07/tidb4ocean/issues/56) (2026-12-30)
 
-- [ ] T046 Reproduce old-file misbinding at the reader boundary in pkg/external with real Parquet, including negative controls (FR-001/002/006).
-- [ ] T047 Bind pinned IDs through pkg/external/iceberg and map file projections and predicates in pkg/external/parquet (FR-002/006/007).
-- [ ] T048 Compare evolved scans, filters and Hybrid results; record evidence and exclusions (SC-003/004).
+- [x] T046 Reproduce old-file misbinding at the reader boundary in pkg/external with real Parquet, including negative controls (FR-001/002/006).
+- [x] T047 Bind pinned IDs through pkg/external/iceberg and map file projections and predicates in pkg/external/parquet (FR-002/006/007).
+- [x] T048 Compare evolved scans, filters and Hybrid results; record evidence and exclusions (SC-003/004).
+
+T046–T048 evidence is recorded in `evidence/p0-field-id.md` and the checked-in
+`pkg/executor/external_field_id_sql_test.go` regression. Product acceptance and
+the real release gate remain separate.

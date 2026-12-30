@@ -53,3 +53,17 @@ func TestLakeDisabledDoesNotInstallExternalSystemTables(t *testing.T) {
 	require.Error(t, tk.ExecToErr("SELECT COUNT(*) FROM mysql.tidb_external_catalog"))
 	require.Error(t, tk.ExecToErr("SELECT COUNT(*) FROM information_schema.tidb_external_scan_metrics"))
 }
+
+func TestLakeDisabledHidesExistingExternalSystemTables(t *testing.T) {
+	previous := external.LakeCapabilityEnabled()
+	external.SetLakeCapabilityEnabled(true)
+	store := testkit.CreateMockStore(t)
+	tk := testkit.NewTestKit(t, store)
+	// The mock store is bootstrapped with the optional table present, as an
+	// already-running Lake-enabled cluster would be.
+	require.NoError(t, tk.ExecToErr("SELECT COUNT(*) FROM mysql.tidb_external_catalog"))
+	external.SetLakeCapabilityEnabled(false)
+	t.Cleanup(func() { external.SetLakeCapabilityEnabled(previous) })
+	require.Error(t, tk.ExecToErr("SELECT COUNT(*) FROM mysql.tidb_external_catalog"))
+	tk.MustQuery("SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA='mysql' AND TABLE_NAME='tidb_external_catalog'").Check(testkit.Rows())
+}

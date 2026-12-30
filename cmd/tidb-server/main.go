@@ -420,6 +420,7 @@ func setupExternalConnector() {
 	// Install the Catalog-native planner hooks for every new SQL session. The
 	// session supplies its persistent registry, current principal, and SET
 	// CATALOG state; this factory only closes over server-side REST/S3 wiring.
+	metadataCache := iceberg.NewCatalogMetadataCache()
 	external.SetCatalogRuntimeFactory(func(runtime external.CatalogRuntimeContext) external.CatalogRuntime {
 		resolver := external.NewCatalogResolver(runtime.Registry, runtime.Authorizer)
 		adapter := iceberg.NewCatalogStatementResolverAdapter(resolver, func(ctx context.Context, descriptor external.ExternalCatalogDescriptor) (iceberg.CatalogProvider, error) {
@@ -442,10 +443,12 @@ func setupExternalConnector() {
 		})
 		adapter.PrincipalFunc = runtime.Principal
 		adapter.SessionFunc = runtime.Session
+		adapter.MetadataCache = metadataCache
 		return external.CatalogRuntime{
 			StatementResolver:     adapter,
 			ReferenceResolver:     adapter,
 			ReferenceMaterializer: adapter,
+			CacheInvalidator:      metadataCache,
 		}
 	})
 	logutil.BgLogger().Info("registered Iceberg external connector", zap.String("catalog_url", catalogURL), zap.String("bucket", bucket))
