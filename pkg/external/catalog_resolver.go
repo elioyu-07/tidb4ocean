@@ -20,6 +20,7 @@ var (
 	ErrCatalogPermissionDenied  = errors.New("external catalog permission denied")
 	ErrNativeTableReference     = errors.New("table reference belongs to native catalog")
 	ErrInvalidCatalogReference  = errors.New("invalid external catalog table reference")
+	ErrExternalTableReadOnly    = errors.New("external table is read-only")
 	ErrCatalogResolverNotReady  = errors.New("catalog resolver is not configured")
 )
 

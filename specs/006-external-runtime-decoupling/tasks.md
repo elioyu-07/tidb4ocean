@@ -232,3 +232,9 @@ Before the fix, both native variants returned no rows instead of id 2. After the
 - [x] T064 [US1] Run deterministic and local file-backed comparisons, race and native controls; record evidence and exclusions per issue (FR-010).
 
 [Local SQL and regression evidence for T060–064](evidence/sql-correctness.md). Full release and performance gates remain separate.
+
+## P0 repair — [#55](https://github.com/elioyu-07/tidb4ocean/issues/55) (2026-12-30)
+
+- [ ] T065 Reproduce namesake mutations and DML errors in pkg/executor/external_table_test.go (FR-001/005/009).
+- [ ] T066 Guard Catalog mutation targets in pkg/planner/core preprocessing without a second walk (FR-001/005/008).
+- [ ] T067 Compare SQL controls, rejections and local side effects; record exclusions (FR-009/010).

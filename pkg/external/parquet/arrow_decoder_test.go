@@ -6,6 +6,7 @@
 package parquet
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -14,10 +15,68 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	parquetformat "github.com/apache/arrow-go/v18/parquet"
+	"github.com/apache/arrow-go/v18/parquet/pqarrow"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
+	"github.com/pingcap/tidb/pkg/types"
 	"github.com/stretchr/testify/require"
 )
+
+func TestArrowDecoderMapsIcebergFieldIDsAcrossPhysicalReorder(t *testing.T) {
+	mem := memory.DefaultAllocator
+	// The file was written in v,id order, while the current Iceberg schema is
+	// id,v. Names are deliberately not used for the mapping: field IDs 1 and 2
+	// are the stable identity across a reorder.
+	fileSchema := arrow.NewSchema([]arrow.Field{
+		{Name: "v", Type: arrow.PrimitiveTypes.Int64, Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{"2"})},
+		{Name: "id", Type: arrow.PrimitiveTypes.Int64, Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{"1"})},
+	}, nil)
+	vBuilder := array.NewInt64Builder(mem)
+	vBuilder.AppendValues([]int64{111, 222}, nil)
+	vValues := vBuilder.NewInt64Array()
+	vBuilder.Release()
+	defer vValues.Release()
+	idBuilder := array.NewInt64Builder(mem)
+	idBuilder.AppendValues([]int64{1, 2}, nil)
+	idValues := idBuilder.NewInt64Array()
+	idBuilder.Release()
+	defer idValues.Release()
+	record := array.NewRecord(fileSchema, []arrow.Array{vValues, idValues}, 2)
+	defer record.Release()
+	var object bytes.Buffer
+	writer, err := pqarrow.NewFileWriter(fileSchema, &object, parquetformat.NewWriterProperties(), pqarrow.DefaultWriterProps())
+	require.NoError(t, err)
+	require.NoError(t, writer.Write(record))
+	require.NoError(t, writer.Close())
+	store := &memoryStore{objects: map[string][]byte{"reordered.parquet": object.Bytes()}}
+	footer, err := ReadFooter(context.Background(), store, "reordered.parquet", 0)
+	require.NoError(t, err)
+	batches, err := (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDs(
+		context.Background(), "reordered.parquet", footer, []int{0, 1}, nil, 0, []int{1, 2})
+	require.NoError(t, err)
+	require.Len(t, batches, 1)
+	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(111)}, {types.NewIntDatum(2), types.NewIntDatum(222)}}, batches[0].Rows)
+
+	// A field absent from an old file is nullable and must be materialized as
+	// NULL, never filled from a same-name or ordinal neighbor.
+	batches, err = (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDs(
+		context.Background(), "reordered.parquet", footer, []int{0, 1, 2}, nil, 0, []int{1, 2, 3})
+	require.NoError(t, err)
+	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(111), types.NewDatum(nil)}, {types.NewIntDatum(2), types.NewIntDatum(222), types.NewDatum(nil)}}, batches[0].Rows)
+}
+
+func TestArrowDecoderRejectsMissingIcebergFieldIDs(t *testing.T) {
+	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	require.NoError(t, err)
+	store := &memoryStore{objects: map[string][]byte{"legacy.parquet": data}}
+	footer, err := ReadFooter(context.Background(), store, "legacy.parquet", 0)
+	require.NoError(t, err)
+	_, err = (ArrowDecoder{Store: store, BatchSize: 64}).DecodeWithFieldIDs(
+		context.Background(), "legacy.parquet", footer, nil, nil, 0, []int{1})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "field ID")
+}
 
 func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
 	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")

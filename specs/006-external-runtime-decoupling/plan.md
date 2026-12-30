@@ -157,6 +157,31 @@ not approve any new optimization, release, or change to a persisted contract.
   withhold affected workloads. Real deployment, resource/performance checks
   and human product acceptance remain separate gates.
 
+### P0 repair #55 — Constitution v1.1.1 (2026-12-30)
+
+I–III, VII: bounded correction under ADR-0002 and the existing
+[human-reviewed requirements](checklists/requirements.md). Owner requested
+the reviewed P0 fixes in the architecture thread (1ad9287d9e78b5f28c84aaeeed19d994).
+No new product scope, persisted contract or acceptance sign-off.
+
+VI–VIII (A–D): The Connector cannot protect a local namesake after DDL strips Catalog
+identity. Reject Catalog-qualified mutation targets during existing SQL
+preprocessing before two-part lookup or side effects, including multi-target,
+temporary and prepared cases. Reject ambiguous multi-table mutation rather
+than guessing an alias. Preserve reads, including INSERT into a Native Table
+from a Lake SELECT. No new native walk, reader, operator or Catalog lookup.
+Test denied targets through SQL, unchanged local data/schema, permitted reads
+and the deterministic provider. No change to Catalog management.
+Keep one TiDB plan, residual checks, ownership and cancellation. No new
+optimization, runtime filter, wait or format logic in shared operators.
+Rollback must withhold affected queries rather than restore unsafe behavior.
+
+IV–V, VIII: red/green boundary tests, native baseline vs fork off/on (plans,
+errors, rows, affected rows, Catalog activity), local Lake and Hybrid SQL
+comparisons including fallback, failure and mock provider, focused race
+and dependency checks. Real deployment, performance/resource tolerances
+and human product acceptance remain separate; not claiming release readiness.
+
 ## Project Structure
 
 ### Documentation (this feature)

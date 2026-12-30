@@ -67,6 +67,30 @@ for field rename/reorder and missing metrics, and bounded metadata planning.
 | VI. Compatibility, Security, and Fail-Closed | Unknown metadata retains work or fails closed; no secrets/paths in diagnostics; Native-disabled path remains unchanged. | PASS |
 | VII. Human Quality Gates | Product owner approved proceeding to Plan in the feature thread; checklist records that approval. Plan review and product acceptance remain separate gates. | PASS |
 
+### P0 repair #56 — Constitution v1.1.1 (2026-12-30)
+
+I–III, VII: bounded correction under ADR-0002 and the existing
+[human-reviewed requirements](checklists/requirements.md). Owner requested
+the reviewed P0 fixes in the architecture thread (1ad9287d9e78b5f28c84aaeeed19d994).
+No new product scope, persisted contract or acceptance sign-off.
+
+VI–VIII (A–D): Carry ordered, statement-local field identity from the pinned schema through
+the provider to each split. Validate each flat Parquet footer before using
+physical ordinals. Project by field ID; missing optional columns without a
+default become NULL. Reject missing required, ambiguous or unsupported mappings
+as errors, never EOF. Remap safe pruning; retain work if uncertain. Test real
+Parquet with reordered and mixed files, name reuse, projected filters,
+incomplete identity and Hybrid output. No native engine change.
+Keep one TiDB plan, residual checks, ownership and cancellation. No new
+optimization, runtime filter, wait or format logic in shared operators.
+Rollback must withhold affected queries rather than restore unsafe behavior.
+
+IV–V, VIII: red/green boundary tests, native baseline vs fork off/on (plans,
+errors, rows, affected rows, Catalog activity), local Lake and Hybrid SQL
+comparisons including fallback, failure and mock provider, focused race
+and dependency checks. Real deployment, performance/resource tolerances
+and human product acceptance remain separate; not claiming release readiness.
+
 ## Existing-Feature Boundaries
 
 - **Spec 003** remains the owner of generic pushdown negotiation, residual

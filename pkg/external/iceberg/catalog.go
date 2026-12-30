@@ -180,7 +180,7 @@ func (p *Provider) PlanParallelScan(ctx context.Context, objectContext external.
 			fileIndex++
 		}
 	}
-	return snapshot, splits, icebergSplitReaderFactory{provider: p, files: files}, nil
+	return snapshot, splits, icebergSplitReaderFactory{provider: p, files: files, fieldIDs: append([]int(nil), objectContext.SchemaFieldIDs...), fieldRequired: append([]bool(nil), objectContext.SchemaFieldRequired...)}, nil
 }
 
 func nonEmptyAuthorizationRef(objectContext external.ExternalObjectContext) string {
@@ -207,6 +207,8 @@ func stableSplitID(snapshot int64, manifest, path string, index int) string {
 type icebergSplitReaderFactory struct {
 	provider           *Provider
 	files              map[string]string
+	fieldIDs           []int
+	fieldRequired      []bool
 	projection         []int
 	rowGroupPredicates []externalparquet.MetadataPredicate
 	columnarPredicates []externalparquet.MetadataPredicate
@@ -240,6 +242,8 @@ func (f icebergSplitReaderFactory) NewSplitReader(_ context.Context, split exter
 		CollectionColumn:   f.collectionColumn,
 		CollectionKeys:     f.collectionKeys,
 		DynamicFilter:      f.dynamicFilter,
+		FieldIDs:           append([]int(nil), f.fieldIDs...),
+		FieldRequired:      append([]bool(nil), f.fieldRequired...),
 		PreserveColumnar:   true,
 	}, f.provider.Decoder, f.provider.Retries)
 	return parquetSplitReader{reader: reader, split: split}, nil

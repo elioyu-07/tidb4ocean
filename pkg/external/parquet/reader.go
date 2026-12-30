@@ -787,6 +787,9 @@ type PushdownOptions struct {
 	// batches before any row materialization. They remain an optimization; the
 	// executor's residual conditions remain authoritative.
 	ColumnarPredicates []MetadataPredicate
+	// FieldIDs are pinned logical field IDs in SchemaColumns order.
+	FieldIDs      []int
+	FieldRequired []bool
 	// CollectionColumn is the projected column index used by an integer
 	// collection predicate. CollectionKeys is bounded by the external
 	// capability negotiation layer and is applied before rows leave the

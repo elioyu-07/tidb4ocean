@@ -630,3 +630,44 @@ func TestExternalPreparedPinsOneViewPerExecution(t *testing.T) {
 		require.Equal(t, before+1, provider.resolutions)
 	}
 }
+
+func TestExternalReadOnlyCatalogTargets(t *testing.T) {
+	tk, other, provider := setupCatalogScan(t)
+	tk.MustExec("create database analytics")
+	tk.MustExec("create table analytics.src(id bigint)")
+	tk.MustExec("insert into analytics.src values(42)")
+	tk.MustExec("create table guard(id bigint)")
+	tk.MustExec("insert into guard values(17)")
+	for _, sql := range []string{
+		"alter table lake.analytics.src add column extra int",
+		"truncate table lake.analytics.src",
+		"drop table if exists guard, lake.analytics.src",
+		"drop table lake.analytics.src",
+		"rename table lake.analytics.src to test.x",
+		"rename table guard to lake.analytics.x",
+		"alter table guard rename to lake.analytics.x",
+		"create index ix on lake.analytics.src(id)",
+		"drop index ix on lake.analytics.src",
+		"insert into lake.analytics.src values(1)",
+		"replace into lake.analytics.src values(1)",
+		"update lake.analytics.src set id=0",
+		"delete from lake.analytics.src",
+		"delete s from lake.analytics.src s join guard on s.id=guard.id",
+		"update guard join lake.analytics.src s on s.id=guard.id set s.id=0",
+		"drop table if exists lake.analytics.absent",
+		"prepare bad from 'delete from lake.analytics.src'",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			require.ErrorContains(t, tk.ExecToErr(sql), "external table is read-only")
+		})
+	}
+	require.Zero(t, provider.resolutions)
+	other.MustQuery("select * from analytics.src").Check(testkit.Rows("42"))
+	other.MustQuery("select * from test.guard").Check(testkit.Rows("17"))
+	tk.MustExec("create temporary table analytics.src(id bigint)")
+	tk.MustExec("insert into analytics.src values(31)")
+	require.ErrorContains(t, tk.ExecToErr("drop temporary table lake.analytics.src"), "external table is read-only")
+	tk.MustQuery("select * from analytics.src").Check(testkit.Rows("31"))
+	tk.MustExec("insert into guard select id from lake.analytics.src where id=99")
+	other.MustQuery("select * from test.guard order by id").Check(testkit.Rows("17", "99"))
+}

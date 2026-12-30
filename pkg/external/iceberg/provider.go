@@ -91,6 +91,8 @@ func ContextInputFromMetadata(metadata TableMetadata) (external.ExternalObjectCo
 		return external.ExternalObjectContextInput{}, err
 	}
 	var schemaColumns []string
+	var schemaFieldIDs []int
+	var schemaFieldRequired []bool
 	for _, schema := range metadata.Schemas {
 		if schema.SchemaID != metadata.CurrentSchemaID {
 			continue
@@ -98,17 +100,21 @@ func ContextInputFromMetadata(metadata TableMetadata) (external.ExternalObjectCo
 		schemaColumns = make([]string, 0, len(schema.Fields))
 		for _, field := range schema.Fields {
 			schemaColumns = append(schemaColumns, field.Name)
+			schemaFieldIDs = append(schemaFieldIDs, field.ID)
+			schemaFieldRequired = append(schemaFieldRequired, field.Required)
 		}
 		break
 	}
 	return external.ExternalObjectContextInput{
-		SchemaID:          metadata.CurrentSchemaID,
-		PartitionSpecID:   metadata.DefaultSpecID,
-		SchemaColumns:     schemaColumns,
-		SchemaFingerprint: fingerprint,
-		MetadataLocation:  metadata.MetadataLocation,
-		SnapshotID:        metadata.CurrentSnapshot,
-		ManifestList:      manifestPath,
+		SchemaID:            metadata.CurrentSchemaID,
+		PartitionSpecID:     metadata.DefaultSpecID,
+		SchemaColumns:       schemaColumns,
+		SchemaFieldIDs:      schemaFieldIDs,
+		SchemaFieldRequired: schemaFieldRequired,
+		SchemaFingerprint:   fingerprint,
+		MetadataLocation:    metadata.MetadataLocation,
+		SnapshotID:          metadata.CurrentSnapshot,
+		ManifestList:        manifestPath,
 	}, nil
 }
 
@@ -260,7 +266,7 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 		CurrentSnapshot:  objectContext.SnapshotID,
 		ManifestLists:    map[int64]string{objectContext.SnapshotID: objectContext.ManifestList},
 	}
-	batchReader, err := p.newReader(ctx, metadata)
+	batchReader, err := p.newReaderWithFieldIDs(ctx, metadata, objectContext.SchemaFieldIDs, objectContext.SchemaFieldRequired)
 	if err != nil {
 		return nil, err
 	}
