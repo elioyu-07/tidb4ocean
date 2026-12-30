@@ -323,8 +323,8 @@ exact command/result evidence.
 
 - [x] T046 Reproduce old-file misbinding at the reader boundary in pkg/external with real Parquet, including negative controls (FR-001/002/006).
 - [x] T047 Bind pinned IDs through pkg/external/iceberg and map file projections and predicates in pkg/external/parquet (FR-002/006/007).
-- [ ] T048 Compare evolved scans, filters and Hybrid results; record evidence and exclusions (SC-003/004).
+- [x] T048 Compare evolved scans, filters and Hybrid results; record evidence and exclusions (SC-003/004).
 
-T046/T047 focused evidence is recorded in `evidence/p0-field-id.md`. T048 remains
-open until the mixed-file/reused-field SQL and Hybrid comparison is reproducible
-from a checked-in command or fixture rather than an untracked local audit script.
+T046–T048 evidence is recorded in `evidence/p0-field-id.md` and the checked-in
+`pkg/executor/external_field_id_sql_test.go` regression. Product acceptance and
+the real release gate remain separate.

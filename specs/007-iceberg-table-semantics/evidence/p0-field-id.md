@@ -14,7 +14,9 @@ Pinned logical field IDs and requiredness travel through statement context and s
 - The same test file now has reproducible mixed physical-layout and
   same-name/new-field-ID cases (`TestArrowDecoderMapsMixedPhysicalLayoutsByFieldID`
   and `TestArrowDecoderDoesNotReuseSameNameWithNewFieldID`).
+- `go test -tags=intest ./pkg/executor -run '^TestExternalFieldIDEvolutionSQLAndHybrid$' -count=1`
+  (pass) exercises the decoded mixed files through ordinary SQL projection,
+  residual filtering, and a Native/External JOIN.
 - `bash tests/release-gate/check-external-dependencies.sh` (PASS).
-- The reproducible mixed-file/reused-field SQL + Hybrid comparison required by
-  T048 is still open; the previous `audit.py` statement referred to an
-  untracked local artifact and is not treated as release evidence.
+- The previous `audit.py` statement referred to an untracked local artifact and
+  has been replaced by the checked-in regression above.

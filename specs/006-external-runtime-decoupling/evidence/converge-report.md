@@ -18,8 +18,8 @@ The 12-27 convergence record is historical. Candidate
 `ac62e923219ae52b9372fb6654b54fc25ed6d8a9` adds the Lake-off persisted-table
 visibility regression, shared Catalog metadata-cache wiring, and REFRESH cache
 invalidation; focused parser/executor/session/external/race/dependency checks
-pass. T065–T067 and T046–T047 are now evidenced and checked off. T048 remains
-open pending a reproducible mixed-file/reused-field SQL+Hybrid comparison.
+pass. T065–T067 and T046–T048 are now evidenced and checked off, including the
+checked-in mixed-file/reused-field SQL+Hybrid comparison.
 
 This update does not declare release readiness: the current-main real
 Catalog/S3/TiKV journey, SHOW CREATE replayability decision, and human product
