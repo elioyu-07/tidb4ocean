@@ -516,6 +516,38 @@ func TestParallelControllerRetriesTransientBeforeFirstBatch(t *testing.T) {
 	}
 }
 
+type alwaysTransientFactory struct {
+	created int
+}
+
+type alwaysTransientReader struct{}
+
+func (f *alwaysTransientFactory) NewSplitReader(context.Context, ScanSplit) (SplitReader, error) {
+	f.created++
+	return alwaysTransientReader{}, nil
+}
+
+func (alwaysTransientReader) Open(context.Context, ScanSplit) error { return nil }
+func (alwaysTransientReader) Next(context.Context) (ExternalBatch, error) {
+	return ExternalBatch{}, fmt.Errorf("temporary page read failure: %w", ErrTransient)
+}
+func (alwaysTransientReader) Close() error { return nil }
+
+func TestParallelControllerRetriesTransientUntilExhausted(t *testing.T) {
+	split := testSplit("retry-exhausted")
+	consumer := &collectingConsumer{}
+	factory := &alwaysTransientFactory{}
+	cfg := testControllerConfig([]ScanSplit{split}, factory, consumer)
+	cfg.MaxAttempts = 2
+	controller, err := NewParallelController(cfg, 1)
+	require.NoError(t, err)
+	err = controller.Run(context.Background())
+	require.ErrorIs(t, err, ErrTransient)
+	require.Equal(t, 2, factory.created)
+	require.Empty(t, consumer.ids)
+	require.Equal(t, int64(0), cfg.Budget.Used(ResourceReaders))
+}
+
 func TestParallelControllerDoesNotRetryAfterDelivery(t *testing.T) {
 	split := testSplit("post-delivery")
 	consumer := &collectingConsumer{}

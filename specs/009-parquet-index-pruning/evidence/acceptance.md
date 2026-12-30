@@ -63,6 +63,41 @@ row-group-only reference on the same pinned snapshot.
   transition to terminal `released` ownership on success and failure, and a
   released range cannot be reused.
 
+## Lifecycle and compatibility regression (2026-12-30)
+
+- `TestPageManagerCancellationStopsInFlightRead`: PASS; an in-flight remote
+  range read exits on context cancellation and `PageManager.Close` drains the
+  manager without a stuck goroutine.
+- `TestParallelControllerCancellationCoversPlanningAdmissionOpenReadDeliveryAndRemoteRequest`:
+  PASS across all cancellation phases.
+- `TestParallelControllerRetriesTransientUntilExhausted`: PASS; retries are
+  bounded, no batch is delivered after exhaustion, and reader permits return to
+  zero. `TestParallelControllerRecordsBackpressureWhenReaderBudgetIsContended`
+  and `TestParallelControllerDoesNotRetryAfterDelivery` also pass.
+- `TestReaderLimitDoesNotOpenLaterFiles`,
+  `TestReaderCloseReleasesUndeliveredTypedBatches`, and
+  `TestPruneRowGroupsBoundedReleasesBudgetPermits`: PASS; LIMIT/early-close and
+  budget terminal paths release owned work without silent partial delivery.
+- Native/snapshot compatibility tests pass:
+  `TestLakeDisabledDoesNotInstallExternalSystemTables`,
+  `TestLakeDisabledHidesExistingExternalSystemTables`,
+  `TestExternalTableReaderExecKeepsPinnedSnapshotWhenProviderChanges`,
+  `TestProviderBuildsContextInputFromOnePinnedMetadataLoad`, and
+  `TestProviderContextInputRejectsDifferentIdentity`.
+
+Focused commands:
+
+```bash
+GOMAXPROCS=4 go test -p 2 ./pkg/external/parquet ./pkg/external/scan ./pkg/external/iceberg -count=1
+GOMAXPROCS=4 go test -race -p 2 ./pkg/external/parquet ./pkg/external/scan ./pkg/external/iceberg -count=1
+GOMAXPROCS=4 go test -tags=intest -p 2 ./pkg/executor -run 'External|Catalog|Iceberg|Parquet|Scan|Refresh|FieldID|TopN|Columnar' -count=1
+GOMAXPROCS=4 go test -tags=intest -p 2 ./pkg/session -run 'Test(LakeDisabled.*ExternalSystemTables|ExternalCatalogSystemTableRoundTrip)' -count=1
+bash tests/release-gate/check-external-dependencies.sh
+```
+
+All commands passed on the P0 safety branch. Real Catalog/S3 performance and
+release-gate evidence remains a separate pending task.
+
 - `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
   compose deployment has REST Catalog and TiDB containers but no available
   MinIO/S3 fixture service for this feature's object-store journey. No release

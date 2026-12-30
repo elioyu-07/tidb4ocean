@@ -187,3 +187,31 @@ func TestPageManagerPrefetchIsBoundedAndStopsOnClose(t *testing.T) {
 	require.Equal(t, int64(2), manager.Metrics().Prefetches)
 	manager.Close()
 }
+
+type blockingPageStore struct{}
+
+func (blockingPageStore) Size(context.Context, string) (int64, error) { return 64, nil }
+
+func (blockingPageStore) ReadRange(ctx context.Context, _ string, _ int64, _ int64) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestPageManagerCancellationStopsInFlightRead(t *testing.T) {
+	manager, err := NewPageManager(context.Background(), blockingPageStore{}, "object", 64, 0, ReadOptions{})
+	require.NoError(t, err)
+	defer manager.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, readErr := manager.ReadAt(ctx, make([]byte, 8), 0)
+		done <- readErr
+	}()
+	cancel()
+	select {
+	case readErr := <-done:
+		require.ErrorIs(t, readErr, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("page-manager read did not stop after cancellation")
+	}
+}
