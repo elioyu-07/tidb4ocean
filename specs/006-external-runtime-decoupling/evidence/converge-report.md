@@ -9,8 +9,9 @@
 The real Catalog/S3/TiKV journey, runtime isolation, lifecycle, redaction,
 dependency, and native-disabled requirements are implemented and evidenced.
 Converge appended only T052 under Phase 8; no other missing or contradictory
-requirements were found. Product acceptance remains blocked only on the strict
-SC-005 decision and the human quality gate.
+requirements were found. At the time of this historical report, product
+acceptance was the only remaining gate for the strict SC-005 decision; that
+gate was subsequently closed by the manual-closure addendum below.
 
 ## Post-PR #57/#63 convergence update (2026-12-30)
 
@@ -21,9 +22,10 @@ invalidation; focused parser/executor/session/external/race/dependency checks
 pass. T065–T067 and T046–T048 are now evidenced and checked off, including the
 checked-in mixed-file/reused-field SQL+Hybrid comparison.
 
-This update does not declare release readiness: the current-main real
-Catalog/S3/TiKV journey and human product acceptance remain outstanding in this
-historical report; SHOW CREATE is retained for Catalog-table metadata display.
+Historical note (superseded by the closure addendum below): this update did not
+declare release readiness while the current-main real Catalog/S3/TiKV journey
+and human product acceptance were still outstanding. SHOW CREATE remains
+supported for Catalog-table metadata display.
 
 ## Current-main release rerun and manual closure (2026-12-31)
 

@@ -115,12 +115,13 @@ bash tests/release-gate/check-external-dependencies.sh
 ```
 
 All commands passed on the P0 safety branch. Real Catalog/S3 performance and
-release-gate evidence remains a separate pending task.
+release-gate evidence was subsequently captured in the current-checkout section
+below and accepted during the 2026-12-31 manual closure.
 
 - `tests/release-gate/run.sh e2e` (2026-12-28): BLOCKED with exit 7; the
-  compose deployment has REST Catalog and TiDB containers but no available
-  MinIO/S3 fixture service for this feature's object-store journey. No release
-  latency or end-to-end result claim is made from this run.
+  compose deployment had REST Catalog and TiDB containers but no available
+  MinIO/S3 fixture service for that historical run. The current-checkout
+  release-gate capture below supersedes this blocked attempt.
 
 ## Same-snapshot three-way comparison (2026-12-28)
 
@@ -144,12 +145,12 @@ runs. These are local same-host measurements, not an SLA claim.
 | residual `(id+0)>=50000` | 838.7 / 962.5 | 910.3 / 1038.0 | 320.0 / 404.2 | yes | 1.09x slower |
 | `GROUP BY id%10` | 963.7 / 1010.3 | 1410.4 / 1428.5 | 508.2 / 524.0 | yes | 1.46x slower |
 
-The indexed run is therefore **not yet a performance win on this existing
+The indexed run is therefore **not a universal performance win on this existing
 snapshot**: most cases pay index inspection/adapter overhead, while full SUM
 was faster in this sample. Result hashes matched for every case. The current
-SQL metrics view exposed row-group/file counters but not page-level counters in
-this deployment, so page request/byte attribution still needs the final release
-image/schema gate before making a page-pruning claim.
+SQL metrics view exposes row-group/file counters but not typed page-level
+counters in this deployment; that observability limitation remains documented,
+and no page request/byte attribution is claimed.
 
 ## Current checkout release-gate capture (2026-12-31)
 

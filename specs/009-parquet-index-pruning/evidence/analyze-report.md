@@ -43,13 +43,14 @@ not cross unfinished same-file dependencies.
 - Fail-closed compatibility: unknown/malformed indexes retain work or fallback.
 - Real-environment and product gates: represented by T033, T036, and T038.
 
-## Remaining Work
+## Historical remaining work (closed below)
 
-The analyze pass does not claim implementation completion. Remaining unchecked
-work is the real fixture matrix, diagnostics negative-path tests, CI/Bazel
-wiring, release-image Catalog/S3 gate, and final converge/review/product
-acceptance. The executor focused suite requires the repository's `--tags=intest`
-environment guard; external-package focused and race suites pass.
+At the time of this analyze pass, implementation completion was not yet claimed.
+The listed fixture matrix, diagnostics negative-path tests, CI/Bazel wiring,
+release-image Catalog/S3 gate, and converge/review/product-acceptance actions
+were completed in the 2026-12-31 closure update below. The executor focused
+suite still requires the repository's `--tags=intest` environment guard;
+external-package focused and race suites pass.
 
 ## T032/T033/T036 completion capture (2026-12-31)
 
@@ -63,4 +64,6 @@ environment guard; external-package focused and race suites pass.
   gate passed. The validator and focused/race index suites also pass.
 - Page-level request counters are not exposed by this deployment's metrics
   surface; the evidence records this limitation rather than inventing page
-  numbers. T038 converge/review/product acceptance remains the final gate.
+  numbers. T038 converge/review/product acceptance was subsequently closed by
+  the project owner's centralized manual-closure instruction in thread message
+  `746115d807e579b93caf11e6b75674ca` on 2026-12-31.

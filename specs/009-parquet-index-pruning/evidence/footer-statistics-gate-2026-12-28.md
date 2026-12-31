@@ -31,6 +31,8 @@ range scans approximately flat in this run. Broad ranges intentionally skip
 optional indexes because the footer leaves almost all row groups as candidates;
 the runtime diagnostics record this as `optional_index_gate_skipped`.
 
-The full matrix still needs to be rerun after this change. No claim is made yet
-for page-level bytes saved, because the SQL metrics view does not expose those
-counters in this deployment.
+At the time of this historical capture, the full matrix still needed to be
+rerun after the change. The current-checkout matrix and 8-stage release gate
+are recorded in `evidence/acceptance.md` and supersede that pending note. No
+page-level byte claim is made because the SQL metrics view does not expose
+typed page counters in this deployment.

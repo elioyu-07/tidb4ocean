@@ -2,7 +2,9 @@
 
 **Date:** 2026-12-28  
 **Phase:** Final implementation/evidence analysis (T044)  
-**Status:** Findings resolved; product acceptance remains a human gate (T045).
+**Status:** Findings resolved. Product acceptance was the T045 human gate at
+the time of this report and was subsequently closed by the manual-closure
+addendum in `evidence/converge-report.md` on 2026-12-31.
 
 ## Inputs checked
 

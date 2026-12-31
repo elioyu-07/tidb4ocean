@@ -100,4 +100,8 @@ therefore CI-owned; target declarations and CI verification are present.
 - Parquet row-group predicates now remap logical Iceberg ordinals through each
   file footer's field IDs; missing/duplicate IDs conservatively fall back to a
   complete read instead of pruning the wrong physical column.
-- Remaining gate: human code review/product acceptance for the 003 feature.
+- Final closure: the former human code-review/product-acceptance gate was
+  closed by the project owner's centralized manual-closure instruction in
+  thread message `746115d807e579b93caf11e6b75674ca` on 2026-12-31. The
+  implementation and current-main release evidence above are accepted; this
+  report has no remaining implementation gate.

@@ -18,12 +18,12 @@ Review context `rcx_vpjhnqjshfsdo3` is attached to the feature thread at commit
 `b3e2b12`. The final focused and race commands were rerun after the context
 refresh.
 
-## Remaining gate
+## Historical remaining gate (closed below)
 
-T045 is intentionally not marked complete yet. It requires a fresh review
-context, code review, and explicit product-owner acceptance. No new
-implementation gap was found by the final analyze pass, and no untraceable task
-was added during converge.
+At the time of this report, T045 required a fresh review context, code review,
+and explicit product-owner acceptance. No new implementation gap was found by
+the final analyze pass, and no untraceable task was added during converge. The
+gate was closed by the manual-closure addendum below.
 
 ## Commands
 

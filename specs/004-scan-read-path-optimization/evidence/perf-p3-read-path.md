@@ -828,6 +828,10 @@ No universal speedup is claimed for non-selective LIMIT or broad scans.
 
 ### Closure status
 
-T048, T049, T059, and T060 now have current-main command/evidence coverage.
-T054/T061 remain human code-review, refreshed review-context, and product
-acceptance gates; no implementation gap was found in this rerun.
+T048, T049, T059, and T060 have current-main command/evidence coverage.
+T054/T061 were the remaining human code-review, refreshed review-context, and
+product-acceptance gates at the time of the original capture; the project owner
+closed them through the centralized manual-closure instruction in thread message
+`746115d807e579b93caf11e6b75674ca` on 2026-12-31. No implementation gap remains
+in this report. The typed remote-request/cache metric limitation is retained as
+an observability limitation, not a failed gate.

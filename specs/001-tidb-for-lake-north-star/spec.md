@@ -442,6 +442,16 @@ plan, contracts, checklist, tasks, analysis, implementation, convergence, and
 release evidence. Product scope changes update this charter first; technical
 choices belong in the phase plan and ADRs.
 
+## Closure status
+
+This document intentionally remains `Draft`: it is a roadmap charter rather
+than an implementation task list. The delivered implementation is tracked by
+the bounded feature specs 002–010, each of which has its own tasks, evidence,
+convergence record, and acceptance status. The Draft status therefore does not
+represent an unclosed code task. A future product decision may promote this
+charter to an accepted scope baseline without changing the completed feature
+specs.
+
 ### Roadmap sequencing
 
 The post-V1 roadmap deliberately separates scan efficiency from distributed

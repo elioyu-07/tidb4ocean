@@ -29,7 +29,10 @@ relation.
 - The external scan remains conservative (14 files read); this task fixes cost
   visibility/build-side selection and does not claim scan pruning.
 
-## Remaining gate
+## Closure
 
-Code/evidence is ready for review. Product acceptance and task-board closure
-remain separate human gates.
+Code and evidence were ready for review at the time of this report. The
+project owner's centralized manual-closure instruction in thread message
+`746115d807e579b93caf11e6b75674ca` subsequently closed product acceptance and
+the task-board gate on 2026-12-31. No implementation gap remains for this
+task.
