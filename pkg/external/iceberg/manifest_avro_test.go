@@ -42,6 +42,24 @@ func TestScanTaskRetainsPartitionSpecAndMetricsIdentity(t *testing.T) {
 	require.Equal(t, task.Metrics, decoded.Metrics)
 }
 
+func TestManifestFieldIDMapsResolveAgainstPinnedSchema(t *testing.T) {
+	metadata := TableMetadata{
+		CurrentSchemaID: 2,
+		Schemas:         []Schema{{SchemaID: 2, Fields: []Field{{ID: 2, Name: "customer_key"}}}},
+		PartitionSpecs:  []IcebergPartitionSpec{{SpecID: 1, Fields: []IcebergPartitionField{{SourceID: 2, FieldID: 1000, Name: "customer_day", Transform: "day"}}}},
+	}
+	resolver, err := manifestFieldResolverFor(metadata)
+	require.NoError(t, err)
+
+	partition := make(map[string]any)
+	mergeMetadataMap(partition, map[string]any{"1000": "2026-12-31"}, resolver.partition)
+	bounds := make(map[string]any)
+	mergeMetadataMap(bounds, map[string]any{"2": int64(42)}, resolver.data)
+
+	require.Equal(t, map[string]any{"customer_day": "2026-12-31"}, partition)
+	require.Equal(t, map[string]any{"customer_key": int64(42)}, bounds)
+}
+
 func readIcebergFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("testdata", name))

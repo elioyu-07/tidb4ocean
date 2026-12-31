@@ -266,6 +266,14 @@ func (p *Provider) NewReaderWithContext(ctx context.Context, objectContext exter
 		CurrentSnapshot:  objectContext.SnapshotID,
 		ManifestLists:    map[int64]string{objectContext.SnapshotID: objectContext.ManifestList},
 	}
+	if len(objectContext.SchemaColumns) > 0 && len(objectContext.SchemaColumns) == len(objectContext.SchemaFieldIDs) {
+		fields := make([]Field, 0, len(objectContext.SchemaColumns))
+		for index, name := range objectContext.SchemaColumns {
+			fields = append(fields, Field{ID: objectContext.SchemaFieldIDs[index], Name: name})
+		}
+		metadata.CurrentSchemaID = objectContext.SchemaID
+		metadata.Schemas = []Schema{{SchemaID: objectContext.SchemaID, Fields: fields}}
+	}
 	batchReader, err := p.newReaderWithFieldIDs(ctx, metadata, objectContext.SchemaFieldIDs, objectContext.SchemaFieldRequired)
 	if err != nil {
 		return nil, err

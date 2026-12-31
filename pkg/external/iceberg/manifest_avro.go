@@ -27,6 +27,23 @@ type AvroManifestLoader struct {
 }
 
 func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifestList string) ([]ScanTask, error) {
+	return l.plan(ctx, snapshotID, manifestList, manifestFieldResolver{})
+}
+
+// PlanWithMetadata resolves Iceberg's field-ID keyed partition and file-bound
+// maps against the pinned table schema before pruning.  The original Plan
+// method remains metadata-agnostic for callers that only need file discovery;
+// production Provider paths use this method so schema renames never turn
+// numeric manifest keys into silently unmatchable column names.
+func (l AvroManifestLoader) PlanWithMetadata(ctx context.Context, snapshotID int64, manifestList string, tableMetadata TableMetadata) ([]ScanTask, error) {
+	fieldNames, err := manifestFieldResolverFor(tableMetadata)
+	if err != nil {
+		return nil, err
+	}
+	return l.plan(ctx, snapshotID, manifestList, fieldNames)
+}
+
+func (l AvroManifestLoader) plan(ctx context.Context, snapshotID int64, manifestList string, fieldNames manifestFieldResolver) ([]ScanTask, error) {
 	if l.Store == nil {
 		return nil, errors.New("Iceberg Avro manifest loader requires an object store")
 	}
@@ -95,9 +112,9 @@ func (l AvroManifestLoader) Plan(ctx context.Context, snapshotID int64, manifest
 			// Iceberg manifests encode partition and bounds by field ID. The
 			// planner may provide a name-resolved adapter; for generic Avro
 			// manifests we preserve string keys and never infer unsafe names.
-			mergeMetadataMap(partitionValues, dataFile["partition"])
-			mergeMetadataMap(lowerBounds, dataFile["lower_bounds"])
-			mergeMetadataMap(upperBounds, dataFile["upper_bounds"])
+			mergeMetadataMap(partitionValues, dataFile["partition"], fieldNames.partition)
+			mergeMetadataMap(lowerBounds, dataFile["lower_bounds"], fieldNames.data)
+			mergeMetadataMap(upperBounds, dataFile["upper_bounds"], fieldNames.data)
 			if len(partitionValues) == 0 {
 				partitionValues = nil
 			}
@@ -147,7 +164,7 @@ func optionalRecordCount(value any) (int64, bool, error) {
 	return int64(count), true, nil
 }
 
-func mergeMetadataMap(target map[string]any, value any) {
+func mergeMetadataMap(target map[string]any, value any, fieldNames map[int]string) {
 	values := make(map[string]any)
 	switch typed := value.(type) {
 	case map[string]any:
@@ -173,8 +190,45 @@ func mergeMetadataMap(target map[string]any, value any) {
 		if !metadataScalar(item) {
 			continue
 		}
+		if fieldNames != nil {
+			if fieldID, err := strconv.Atoi(key); err == nil {
+				if name := fieldNames[fieldID]; name != "" {
+					key = name
+				}
+			}
+		}
 		target[key] = item
 	}
+}
+
+type manifestFieldResolver struct {
+	partition map[int]string
+	data      map[int]string
+}
+
+// manifestFieldResolverFor returns separate schema-name lookups for data-field
+// IDs (lower/upper bounds) and partition-field IDs (partition values). Iceberg
+// keeps these maps keyed by independent ID spaces, so combining them could
+// mis-map a valid partition field when its ID happens to equal a data field ID.
+func manifestFieldResolverFor(metadata TableMetadata) (manifestFieldResolver, error) {
+	schema, err := metadata.CurrentSchema()
+	if err != nil {
+		return manifestFieldResolver{}, err
+	}
+	data := make(map[int]string, len(schema.Fields))
+	for _, field := range schema.Fields {
+		data[field.ID] = field.Name
+	}
+	partition := make(map[int]string, 8)
+	for _, spec := range metadata.PartitionSpecs {
+		for _, field := range spec.Fields {
+			if strings.TrimSpace(field.Name) == "" {
+				return manifestFieldResolver{}, fmt.Errorf("%w: partition field %d has no name", ErrInvalidMetadata, field.FieldID)
+			}
+			partition[field.FieldID] = field.Name
+		}
+	}
+	return manifestFieldResolver{partition: partition, data: data}, nil
 }
 
 func numericMetricMap(value any) map[string]int64 {

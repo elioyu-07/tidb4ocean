@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apache/arrow-go/v18/parquet/metadata"
 	"github.com/pingcap/tidb/pkg/external"
 	externalscan "github.com/pingcap/tidb/pkg/external/scan"
 	"github.com/pingcap/tidb/pkg/types"
@@ -131,14 +132,49 @@ func NewReaderWithPushdown(store ObjectStore, files []string, options PushdownOp
 	}
 	rowGroupPredicates := append([]MetadataPredicate(nil), options.RowGroupPredicates...)
 	columnarPredicates := append([]MetadataPredicate(nil), options.ColumnarPredicates...)
-	// Predicate ordinals are not safe until each file's footer mapping has
-	// been applied. Keep the complete scan path when pinned IDs are enabled;
-	// SQL residual evaluation remains authoritative.
-	if len(options.FieldIDs) > 0 {
-		rowGroupPredicates = nil
-		columnarPredicates = nil
-	}
 	return &Reader{store: store, files: append([]string(nil), files...), projection: append([]int(nil), options.Projection...), decoder: decoder, retries: retries, filter: filter, limit: options.Limit, rowGroupPredicates: rowGroupPredicates, metadataWorkers: options.MetadataWorkers, metadataThreshold: options.MetadataThreshold, preserveColumnar: options.PreserveColumnar, columnarPredicates: columnarPredicates, fieldIDs: append([]int(nil), options.FieldIDs...), fieldRequired: append([]bool(nil), options.FieldRequired...), collectionColumn: options.CollectionColumn, collectionKeys: collectionKeys, snapshotID: options.SnapshotID, schemaFingerprint: options.SchemaFingerprint}
+}
+
+// remapRowGroupPredicates resolves logical Iceberg schema ordinals to the
+// physical Parquet ordinals in one file footer.  Field-ID decoding already
+// performs this mapping for projection; pruning must use the same identity or
+// it would either inspect the wrong column or, conservatively, skip pruning.
+func remapRowGroupPredicates(footer Footer, predicates []MetadataPredicate, fieldIDs []int) ([]MetadataPredicate, error) {
+	if len(predicates) == 0 || len(fieldIDs) == 0 {
+		return append([]MetadataPredicate(nil), predicates...), nil
+	}
+	metadataValue, err := metadata.NewFileMetaData(footer.Metadata, nil)
+	if err != nil {
+		return nil, err
+	}
+	physicalByID := make(map[int]int, metadataValue.NumColumns())
+	for physical := 0; physical < metadataValue.NumColumns(); physical++ {
+		id := int(metadataValue.Schema.Column(physical).SchemaNode().FieldID())
+		if id <= 0 {
+			return nil, fmt.Errorf("Parquet field ID is missing at physical column %d", physical)
+		}
+		if _, exists := physicalByID[id]; exists {
+			return nil, fmt.Errorf("duplicate Parquet field ID %d", id)
+		}
+		physicalByID[id] = physical
+	}
+	logicalToPhysical := make([]int, len(fieldIDs))
+	for logical, id := range fieldIDs {
+		physical, ok := physicalByID[id]
+		if !ok {
+			return nil, fmt.Errorf("Parquet field ID %d is missing", id)
+		}
+		logicalToPhysical[logical] = physical
+	}
+	remapped := make([]MetadataPredicate, len(predicates))
+	for index, predicate := range predicates {
+		if predicate.Column < 0 || predicate.Column >= len(logicalToPhysical) {
+			return nil, fmt.Errorf("logical predicate column %d is outside pinned schema", predicate.Column)
+		}
+		predicate.Column = logicalToPhysical[predicate.Column]
+		remapped[index] = predicate
+	}
+	return remapped, nil
 }
 
 const maxOptionalIndexCandidates = 4
@@ -297,9 +333,19 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 		if err != nil {
 			return external.ExternalBatch{}, err
 		}
+		rowGroupPredicates := r.rowGroupPredicates
+		if len(rowGroupPredicates) > 0 && len(r.fieldIDs) > 0 {
+			mapped, mapErr := remapRowGroupPredicates(footer, rowGroupPredicates, r.fieldIDs)
+			if mapErr != nil {
+				r.metrics.Fallbacks["row_group_field_id_mapping_unavailable"]++
+				rowGroupPredicates = nil
+			} else {
+				rowGroupPredicates = mapped
+			}
+		}
 		rowGroups := []int(nil)
 		var pageRanges []PageReadRange
-		if len(r.rowGroupPredicates) > 0 {
+		if len(rowGroupPredicates) > 0 {
 			// Footer min/max/null-count are already present in the tail range we
 			// fetched above. Use them as the cheap first pass before opening any
 			// optional Dictionary/Bloom/page-index ranges. Loading optional indexes
@@ -311,12 +357,12 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 				// all row groups and make the fallback visible to diagnostics.
 				r.metrics.Fallbacks["row_group_metadata_unavailable"]++
 			} else {
-				footerCandidates, _, candidateErr := PruneRowGroupsBounded(ctx, groups, r.rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold})
+				footerCandidates, _, candidateErr := PruneRowGroupsBounded(ctx, groups, rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold})
 				if candidateErr != nil {
 					return external.ExternalBatch{}, candidateErr
 				}
-				if shouldLoadOptionalIndexes(len(groups), len(footerCandidates), r.rowGroupPredicates) {
-					indexColumns := predicateColumns(r.rowGroupPredicates)
+				if shouldLoadOptionalIndexes(len(groups), len(footerCandidates), rowGroupPredicates) {
+					indexColumns := predicateColumns(rowGroupPredicates)
 					enriched, enrichErr := EnrichRowGroupsFromStore(ctx, r.store, key, footer, r.retries, groups, footerCandidates, indexColumns)
 					if enrichErr == nil {
 						groups = enriched
@@ -345,7 +391,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					r.metrics.MetadataThreshold = int64(r.metadataThreshold)
 				}
 				budget, _ := externalscan.BudgetFromContext(ctx)
-				rowGroups, decisions, err = PruneRowGroupsBounded(ctx, groups, r.rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold, Budget: budget})
+				rowGroups, decisions, err = PruneRowGroupsBounded(ctx, groups, rowGroupPredicates, MetadataPruneOptions{Workers: r.metadataWorkers, Threshold: r.metadataThreshold, Budget: budget})
 				external.RecordScanPhase(ctx, external.ScanPhaseRowGroupPrune, time.Since(pruneStarted))
 				if err != nil {
 					return external.ExternalBatch{}, err
@@ -372,7 +418,7 @@ func (r *Reader) Next(ctx context.Context) (external.ExternalBatch, error) {
 					continue
 				}
 				var selectedPages, prunedPages, uncertainPages int64
-				pageRanges, selectedPages, prunedPages, uncertainPages = selectPageRangesForReader(groups, rowGroups, r.rowGroupPredicates, r.snapshotID)
+				pageRanges, selectedPages, prunedPages, uncertainPages = selectPageRangesForReader(groups, rowGroups, rowGroupPredicates, r.snapshotID)
 				r.metrics.SelectedPages += selectedPages
 				r.metrics.PrunedPages += prunedPages
 				r.metrics.RetainedUncertainPages += uncertainPages

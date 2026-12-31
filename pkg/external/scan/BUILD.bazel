@@ -35,3 +35,26 @@ test_suite(
     name = "p3_scan_contract_suite",
     tests = [":scan_test"],
 )
+
+# Named entry points consumed by the P3 filter-scan CI matrix.  They all point
+# at the same small package-level test binary so Bazel users can run one
+# capability/diagnostics/race contract target without pulling executor tests.
+# The race mode is selected by the invoking Bazel configuration (`--config=race`)
+# rather than by duplicating the Go test sources.
+test_suite(
+    name = "p3_capability_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "capability"],
+)
+
+test_suite(
+    name = "p3_diagnostics_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "diagnostics"],
+)
+
+test_suite(
+    name = "p3_race_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "race"],
+)

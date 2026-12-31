@@ -27,6 +27,14 @@ type parquetSplitReader struct {
 	split  externalscan.ScanSplit
 }
 
+// MetadataManifestLoader is an optional extension of ManifestLoader.  It lets
+// production loaders resolve Iceberg field-ID keyed manifest maps using the
+// same pinned schema that planned the statement, while preserving the small
+// metadata-agnostic loader seam used by deterministic tests.
+type MetadataManifestLoader interface {
+	PlanWithMetadata(context.Context, int64, string, TableMetadata) ([]ScanTask, error)
+}
+
 func (r parquetSplitReader) Open(ctx context.Context, split externalscan.ScanSplit) error {
 	if split.SplitID != r.split.SplitID || split.SnapshotID != r.split.SnapshotID {
 		return externalscan.ErrSnapshotMismatch
@@ -155,7 +163,11 @@ func (p *Provider) planTasks(ctx context.Context, metadata TableMetadata) ([]Sca
 	var tasks []ScanTask
 	if p.Manifests != nil {
 		started = time.Now()
-		tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		if metadataLoader, ok := p.Manifests.(MetadataManifestLoader); ok && len(metadata.Schemas) > 0 {
+			tasks, err = metadataLoader.PlanWithMetadata(ctx, metadata.CurrentSnapshot, manifestPath, metadata)
+		} else {
+			tasks, err = p.Manifests.Plan(ctx, metadata.CurrentSnapshot, manifestPath)
+		}
 		external.RecordScanPhase(ctx, external.ScanPhaseManifest, time.Since(started))
 		if err != nil {
 			return nil, 0, "", err

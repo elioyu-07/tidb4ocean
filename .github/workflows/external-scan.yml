@@ -14,7 +14,10 @@ on:
       - "pkg/executor/external_table*"
       - "pkg/executor/infoschema_reader.go"
       - "specs/002-external-scan-parallel/**"
+      - "specs/003-filter-scan-optimization/**"
       - "specs/009-parquet-index-pruning/**"
+      - "pkg/external/scan/BUILD.bazel"
+      - "pkg/executor/BUILD.bazel"
   pull_request:
     paths:
       - "pkg/external/scan/**"
@@ -26,6 +29,7 @@ on:
       - "pkg/executor/external_table*"
       - "pkg/executor/infoschema_reader.go"
       - "specs/002-external-scan-parallel/**"
+      - "specs/003-filter-scan-optimization/**"
       - "specs/009-parquet-index-pruning/**"
 
 permissions:
@@ -49,6 +53,19 @@ jobs:
       - name: Race-check controller and external readers
         run: go test -race -tags=intest ./pkg/external/... -run 'TestParallel|TestExternal' -count=1
       - name: Verify focused Bazel target declaration
-        run: grep -q 'name = "scan_test"' pkg/external/scan/BUILD.bazel
+        run: |
+          grep -q 'name = "p3_scan_contract_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_capability_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_diagnostics_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_race_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_executor_contract_suite"' pkg/executor/BUILD.bazel
+      - name: P3 filter-scan acceptance matrix
+        run: |
+          GOMAXPROCS=4 go test -tags=intest ./pkg/external/... ./pkg/executor \
+            -run 'External|Iceberg|Parquet|Scan|Catalog|Pushdown|Prun' -count=1
+      - name: P3 external race matrix
+        run: |
+          GOMAXPROCS=4 go test -race ./pkg/external/... \
+            -run 'Test.*(Pushdown|Prun|Scan|External|Catalog)' -count=1
       - name: Validate Parquet index-pruning evidence schema
         run: python3 specs/009-parquet-index-pruning/evidence/validate.py

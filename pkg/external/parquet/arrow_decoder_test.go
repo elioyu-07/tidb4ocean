@@ -68,6 +68,34 @@ func TestArrowDecoderMapsIcebergFieldIDsAcrossPhysicalReorder(t *testing.T) {
 	require.Equal(t, [][]types.Datum{{types.NewIntDatum(1), types.NewIntDatum(111), types.NewDatum(nil)}, {types.NewIntDatum(2), types.NewIntDatum(222), types.NewDatum(nil)}}, batches[0].Rows)
 }
 
+func TestReaderRemapsRowGroupPredicatesThroughParquetFieldIDs(t *testing.T) {
+	mem := memory.DefaultAllocator
+	schema := arrow.NewSchema([]arrow.Field{{
+		Name:     "id",
+		Type:     arrow.PrimitiveTypes.Int64,
+		Metadata: arrow.NewMetadata([]string{"PARQUET:field_id"}, []string{"1"}),
+	}}, nil)
+	builder := array.NewInt64Builder(mem)
+	builder.AppendValues([]int64{1, 2}, nil)
+	values := builder.NewInt64Array()
+	builder.Release()
+	defer values.Release()
+	record := array.NewRecord(schema, []arrow.Array{values}, 2)
+	defer record.Release()
+	var object bytes.Buffer
+	writer, err := pqarrow.NewFileWriter(schema, &object, parquetformat.NewWriterProperties(), pqarrow.DefaultWriterProps())
+	require.NoError(t, err)
+	require.NoError(t, writer.Write(record))
+	require.NoError(t, writer.Close())
+
+	store := &memoryStore{objects: map[string][]byte{"field-id.parquet": object.Bytes()}}
+	footer, err := ReadFooter(context.Background(), store, "field-id.parquet", 0)
+	require.NoError(t, err)
+	mapped, err := remapRowGroupPredicates(footer, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(1)}}, []int{1})
+	require.NoError(t, err)
+	require.Equal(t, []MetadataPredicate{{Column: 0, Operation: PredicateEqual, Value: int64(1)}}, mapped)
+}
+
 func TestArrowDecoderMapsMixedPhysicalLayoutsByFieldID(t *testing.T) {
 	mem := memory.DefaultAllocator
 	makeFile := func(t *testing.T, fields []arrow.Field, values []arrow.Array) []byte {

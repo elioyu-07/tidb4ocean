@@ -51,6 +51,25 @@ func TestProviderUsesPinnedContextWithoutReloadingCatalog(t *testing.T) {
 	require.Equal(t, []ScanTask{{SnapshotID: "101", Manifest: "manifest-file-101", DataFiles: []string{"file-manifest-file-101.parquet"}}}, reader.Tasks())
 }
 
+func TestProviderPassesPinnedSchemaToMetadataManifestLoader(t *testing.T) {
+	loader := &metadataAwareManifestLoader{}
+	provider := &Provider{Namespace: "analytics", Table: "orders", Manifests: loader}
+	identity := mustPinnedIdentity(t, "catalog-1", []string{"analytics"}, "orders")
+	objectContext, err := external.NewExternalObjectContext(identity, external.ExternalObjectContextInput{
+		DatabaseName: identity.NamespaceKey(), SchemaID: 7, SchemaFingerprint: "schema-v7",
+		SchemaColumns: []string{"id"}, SchemaFieldIDs: []int{42},
+		MetadataLocation: "metadata-101.json", SnapshotID: 101, ManifestList: "manifest-101",
+		Provider: "iceberg-rest", CredentialProfile: "cred-lake",
+	})
+	require.NoError(t, err)
+
+	_, err = provider.NewReaderWithContext(context.Background(), objectContext)
+	require.NoError(t, err)
+	require.True(t, loader.called)
+	require.Equal(t, "id", loader.schema.Fields[0].Name)
+	require.Equal(t, 42, loader.schema.Fields[0].ID)
+}
+
 func TestProviderRejectsPinnedContextIdentityMismatch(t *testing.T) {
 	provider := &Provider{Namespace: "analytics", Table: "orders"}
 	identity := mustPinnedIdentity(t, "catalog-1", []string{"sales"}, "orders")
@@ -79,6 +98,21 @@ func TestProviderPinnedContextRejectsInvalidSnapshotBeforeOpeningReader(t *testi
 type countingCatalog struct {
 	metadata TableMetadata
 	loads    int64
+}
+
+type metadataAwareManifestLoader struct {
+	called bool
+	schema Schema
+}
+
+func (l *metadataAwareManifestLoader) Plan(context.Context, int64, string) ([]ScanTask, error) {
+	return []ScanTask{{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"file.parquet"}}}, nil
+}
+
+func (l *metadataAwareManifestLoader) PlanWithMetadata(_ context.Context, _ int64, _ string, metadata TableMetadata) ([]ScanTask, error) {
+	l.called = true
+	l.schema, _ = metadata.CurrentSchema()
+	return []ScanTask{{SnapshotID: "101", Manifest: "manifest", DataFiles: []string{"file.parquet"}}}, nil
 }
 
 func (c *countingCatalog) LoadTable(context.Context, string, string) (TableMetadata, error) {

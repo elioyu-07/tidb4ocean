@@ -531,3 +531,13 @@ go_test(
         "@org_uber_go_zap//zaptest/observer",
     ],
 )
+
+# Focused P3 contract entry point.  The Go test binary remains the canonical
+# executor target; this suite gives CI/release jobs a stable label alongside
+# the external scan and diagnostics suites without creating a second test
+# implementation or bypassing the package's normal test setup.
+test_suite(
+    name = "p3_executor_contract_suite",
+    tests = [":executor_test"],
+    tags = ["p3", "executor", "diagnostics"],
+)
