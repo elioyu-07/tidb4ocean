@@ -20,6 +20,7 @@ import (
 	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/planner/core/base"
 	"github.com/pingcap/tidb/pkg/planner/core/operator/logicalop"
+	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/util/filter"
 	"github.com/pingcap/tidb/pkg/util/intest"
 	"github.com/pingcap/tidb/pkg/util/intset"
@@ -145,7 +146,11 @@ func (c *columnStatsUsageCollector) collectPredicateColumnsForDataSource(ds *log
 		c.visitedtbls[tblID] = struct{}{}
 	}
 	c.visitedPhysTblIDs.Insert(int(tblID))
-	if tblID != ds.PhysicalTableID {
+	// The third return value is consumed only by static partition pruning. In
+	// dynamic mode the runtime partition set is not known at plan construction;
+	// exposing physical IDs here causes callers to treat dynamic plans as static
+	// and leaves stale partition-expansion state behind.
+	if variable.PartitionPruneMode(ds.SCtx().GetSessionVars().PartitionPruneMode.Load()) != variable.Dynamic && tblID != ds.PhysicalTableID {
 		c.tblID2PartitionIDs[tblID] = append(c.tblID2PartitionIDs[tblID], ds.PhysicalTableID)
 	}
 	for _, col := range ds.Schema().Columns {
