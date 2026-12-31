@@ -1309,6 +1309,17 @@ var tableTiDBExternalScanMetricsCols = []columnInfo{
 	{name: "SELECTED_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
 	{name: "PRUNED_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
 	{name: "RETAINED_UNCERTAIN_ROW_GROUPS", tp: mysql.TypeLonglong, size: 21},
+	{name: "SELECTED_PAGES", tp: mysql.TypeLonglong, size: 21},
+	{name: "PRUNED_PAGES", tp: mysql.TypeLonglong, size: 21},
+	{name: "RETAINED_UNCERTAIN_PAGES", tp: mysql.TypeLonglong, size: 21},
+	{name: "REMOTE_REQUESTS", tp: mysql.TypeLonglong, size: 21},
+	{name: "REMOTE_BYTES", tp: mysql.TypeLonglong, size: 21},
+	{name: "PREFETCHES", tp: mysql.TypeLonglong, size: 21},
+	{name: "CACHE_HITS", tp: mysql.TypeLonglong, size: 21},
+	{name: "CACHE_MISSES", tp: mysql.TypeLonglong, size: 21},
+	{name: "CACHE_EVICTIONS", tp: mysql.TypeLonglong, size: 21},
+	{name: "METADATA_WORKERS", tp: mysql.TypeLonglong, size: 21},
+	{name: "METADATA_THRESHOLD", tp: mysql.TypeLonglong, size: 21},
 	{name: "FALLBACKS", tp: mysql.TypeVarchar, size: 1024},
 }
 

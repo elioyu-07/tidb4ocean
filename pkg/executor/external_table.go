@@ -1411,6 +1411,14 @@ func (e *ExternalTableReaderExec) publishMetrics() {
 			metrics.SelectedPages = sourceMetrics.SelectedPages
 			metrics.PrunedPages = sourceMetrics.PrunedPages
 			metrics.RetainedUncertainPages = sourceMetrics.RetainedUncertainPages
+			metrics.RemoteRequests = sourceMetrics.RemoteRequests
+			metrics.RemoteBytes = sourceMetrics.RemoteBytes
+			metrics.Prefetches = sourceMetrics.Prefetches
+			metrics.CacheHits = sourceMetrics.CacheHits
+			metrics.CacheMisses = sourceMetrics.CacheMisses
+			metrics.CacheEvictions = sourceMetrics.CacheEvictions
+			metrics.MetadataWorkers = sourceMetrics.MetadataWorkers
+			metrics.MetadataThreshold = sourceMetrics.MetadataThreshold
 			metrics.Fallbacks = sourceMetrics.Fallbacks
 			if sourceMetrics.PushedDown != "" {
 				metrics.PushedDown = sourceMetrics.PushedDown

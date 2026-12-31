@@ -235,6 +235,17 @@ func (h *Handle) getStatsByPhysicalID(physicalTableID int64, tblInfo *model.Tabl
 		return tbl, true
 	}
 
+	// A nil session pool means that system-table classification cannot be
+	// performed. This occurs in lightweight planner tests and must be treated as
+	// an unknown classification rather than dereferencing the nil pool below.
+	// Production handles normally install a pool, so this is a defensive
+	// fallback that preserves pseudo-table statistics without changing the
+	// classification when a pool is available.
+	if h.SPool() == nil {
+		h.UpdateStatsCache(types.CacheUpdate{Updated: []*statistics.Table{tbl}})
+		return tbl, true
+	}
+
 	// In some test cases, we may need to skip the system table check.
 	if intest.InTest {
 		// The failpoint to skip system table check, for testing only.
@@ -246,11 +257,6 @@ func (h *Handle) getStatsByPhysicalID(physicalTableID int64, tblInfo *model.Tabl
 			}
 		})
 
-		// In some test environments, the session pool may be nil.
-		// In such cases, we cannot determine if it's a system table, so we skip the check.
-		if h.SPool() == nil {
-			skipSystemTableCheck = true
-		}
 		if skipSystemTableCheck {
 			h.UpdateStatsCache(types.CacheUpdate{
 				Updated: []*statistics.Table{tbl},

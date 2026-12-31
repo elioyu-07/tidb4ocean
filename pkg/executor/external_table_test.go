@@ -149,6 +149,12 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 		}},
 		PushedDown: "projection",
 		Residual:   "filter,limit,aggregate",
+		Metrics: external.ScanMetrics{
+			SelectedPages: 2, PrunedPages: 3, RetainedUncertainPages: 1,
+			RemoteRequests: 4, RemoteBytes: 4096, Prefetches: 1,
+			CacheHits: 5, CacheMisses: 2, CacheEvictions: 1,
+			MetadataWorkers: 2, MetadataThreshold: 8,
+		},
 	})
 	t.Cleanup(func() { external.UnregisterProvider(tableInfo.Meta().ID) })
 
@@ -180,6 +186,9 @@ func TestMockExternalTableEndToEnd(t *testing.T) {
 	require.Equal(t, "2", metricRows[0][5])
 	require.Equal(t, "projection", metricRows[0][7])
 	require.Equal(t, "filter,limit,aggregate", metricRows[0][8])
+	pageMetrics := tk.MustQuery("SELECT selected_pages, pruned_pages, retained_uncertain_pages, remote_requests, remote_bytes, prefetches, cache_hits, cache_misses, cache_evictions, metadata_workers, metadata_threshold FROM information_schema.tidb_external_scan_metrics WHERE table_id = " + fmt.Sprint(tableInfo.Meta().ID)).Rows()
+	require.Len(t, pageMetrics, 1)
+	require.Equal(t, []any{"2", "3", "1", "4", "4096", "1", "5", "2", "1", "2", "8"}, pageMetrics[0])
 	external.SetScanDiagnostic(tableInfo.Meta().ID, external.ScanDiagnostic{
 		SourceIdentity: externalscan.SourceIdentity{CatalogUUID: "catalog-uuid", Namespace: []string{"analytics"}, Table: "orders"},
 		SnapshotID:     "snapshot-101", SplitCount: 2, ReadFiles: 2, Concurrency: 2, Retries: 1,

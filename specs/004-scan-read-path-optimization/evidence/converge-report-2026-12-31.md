@@ -37,3 +37,13 @@ closed with the documented metrics limitation retained.
 ## Manual closure
 
 Under the project owner's explicit instruction in thread message `746115d807e579b93caf11e6b75674ca`, the attached review context and current-main evidence are accepted for the task ledger. T054/T061 are closed; the observability limitation remains documented and is not treated as a fabricated metric.
+
+## P1 observability follow-up (2027-01-01)
+
+The previously unavailable typed page/request/cache fields are now exposed by
+`information_schema.tidb_external_scan_metrics`: selected/pruned/uncertain
+pages, remote requests/bytes, prefetches, cache hits/misses/evictions, and
+metadata worker/threshold values. The existing 2026-12-31 capture remains a
+historical `n/a` snapshot from the older image; no values are retroactively
+invented for it. Focused executor coverage verifies the new columns and their
+source-metric propagation.

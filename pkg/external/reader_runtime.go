@@ -415,6 +415,7 @@ type MockProvider struct {
 	SchemaColumns []*model.ColumnInfo
 	PushedDown    string
 	Residual      string
+	Metrics       ScanMetrics
 }
 
 // NewReader implements TableProvider.
@@ -446,7 +447,10 @@ func (p MockProvider) NewReader(context.Context, *model.TableInfo) (BatchReader,
 		}
 		batches[i].Columnar = clone
 	}
-	return &mockBatchReader{batches: batches, metrics: ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}}, nil
+	metrics := p.Metrics
+	metrics.PushedDown = p.PushedDown
+	metrics.Residual = p.Residual
+	return &mockBatchReader{batches: batches, metrics: metrics}, nil
 }
 
 func cloneColumnVector(original ColumnVector) ColumnVector {
@@ -485,7 +489,10 @@ func (p MockProvider) Schema(context.Context, ExternalIdentity) ([]*model.Column
 }
 
 func (p MockProvider) ScanPlan() ScanMetrics {
-	return ScanMetrics{PushedDown: p.PushedDown, Residual: p.Residual}
+	metrics := p.Metrics
+	metrics.PushedDown = p.PushedDown
+	metrics.Residual = p.Residual
+	return metrics
 }
 
 type mockBatchReader struct {

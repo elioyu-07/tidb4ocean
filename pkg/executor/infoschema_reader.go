@@ -120,6 +120,10 @@ func (e *externalScanMetricsRetriever) retrieve(_ context.Context, _ sessionctx.
 			diagnostic.Concurrency, diagnostic.Retries, diagnostic.Cancellation,
 			diagnostic.BackpressureEvents, diagnostic.ResourceLimitEvents, string(diagnostic.FinalState),
 			metric.SelectedRowGroups, metric.PrunedRowGroups, metric.RetainedUncertainRowGroups,
+			metric.SelectedPages, metric.PrunedPages, metric.RetainedUncertainPages,
+			metric.RemoteRequests, metric.RemoteBytes, metric.Prefetches,
+			metric.CacheHits, metric.CacheMisses, metric.CacheEvictions,
+			metric.MetadataWorkers, metric.MetadataThreshold,
 			fmt.Sprint(metric.Fallbacks),
 		))
 	}
