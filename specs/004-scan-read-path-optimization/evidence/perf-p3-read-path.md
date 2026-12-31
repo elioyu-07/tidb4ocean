@@ -756,3 +756,78 @@ The hint alone improves TiDB P50 by 1.54x and P95 by 3.29x, confirming that
 plan selection is the first bottleneck. The remaining gap is source-side:
 TiDB still decodes 1.51 GB and performs row-oriented aggregation; it does not
 yet turn the small TiKV key set into a source semi-join/`IN` filter.
+
+## Current-main release closure rerun (2026-12-31, HEAD 86dbda3)
+
+The changed Lake image was rebuilt from the current checkout as
+`tidb4ocean/tidb:scan-read-path-004` (image digest
+`sha256:62b47e798cf0710393584ae626a5bcfa539ce24aa6275f29f53ba0bd9bb1e2c2`).
+The release stack used Lake `:24000`, Native `:24001`, Iceberg REST `:28181`,
+and MinIO `:19010`, with the pinned `analytics.cancel_orders` snapshot
+`2937385032606762685` (10,000,005 rows, 14 files).
+
+### Focused, race, Bazel declaration, and Native gates
+
+All commands exited zero:
+
+```text
+bash tests/release-gate/p3-focused.sh
+GOMAXPROCS=4 go test -tags=intest ./pkg/external/... ./pkg/executor \
+  -run 'External|Iceberg|Parquet|Scan|Catalog|Pushdown|Prun' -count=1
+GOMAXPROCS=4 go test -race ./pkg/external/... \
+  -run 'Test.*(Pushdown|Prun|Scan|External|Catalog)' -count=1
+GOMAXPROCS=4 go test -tags=intest ./pkg/session \
+  -run 'Test(LakeDisabled.*ExternalSystemTables|ExternalCatalogSystemTableRoundTrip)' -count=1
+GOMAXPROCS=4 go test -tags=intest ./pkg/executor \
+  -run 'Test(MockExternalTableEndToEnd|LakeCapabilityNativeTopNWithoutExternalInput|ExternalTableReader|CatalogDiscovery|RefreshExternalCatalog|External(ReadOnlyCatalogTargets|CountNull|SumWideInteger|PreservedJoinRows|PreparedFreshSnapshot|PreparedPinsOneViewPerExecution))' -count=1
+bash tests/release-gate/check-external-dependencies.sh
+python3 specs/009-parquet-index-pruning/evidence/validate.py
+```
+
+The focused CI workflow's eight P3 Bazel labels are present and validated:
+`p3_scan_contract_suite`, `p3_capability_suite`, `p3_diagnostics_suite`,
+`p3_race_suite`, `p3_index_reader_suite`, `p3_page_selection_suite`,
+`p3_arrow_decoder_suite`, and `p3_executor_contract_suite`.
+
+### Real Catalog/S3 gate
+
+`tests/release-gate/run.sh e2e` passed all 8/8 stages on the rebuilt image:
+Catalog registration/discovery, projection/filter/LIMIT/COUNT, hybrid query,
+EXPLAIN/ScanMetrics, snapshot stability, classified failures/cancellation, and
+Native physical isolation. Result hashes were stable for the benchmark cases;
+cancellation interrupted the query without returning a partial result.
+
+Observed selective run facts:
+
+| Predicate | Rows | Bytes | Selected RG | Pruned RG | Read files | Final state |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `id >= 1,500,000` | 8,500,005 | 612,000,360 | 14 | 1 | 14 | succeeded |
+| residual `(id+0) >= 50,000` | 9,950,005 | 683.2 MB | conservative fallback | conservative fallback | 14 | succeeded |
+
+The SQL metrics surface still exposes row-group/file counters but not typed
+remote-request/cache counters; the limitation is recorded rather than inferred.
+
+### Current before/after matrix
+
+A baseline TiDB process used the prior `tidb4ocean/tidb:filter-scan-003` image
+on the same host/catalog/snapshot; optimized used the rebuilt `:scan-read-path-004`
+image. Each case used one warm-up and three timed runs. Result SHA-256 values
+matched exactly between baseline and optimized for every case below.
+
+| Case | Baseline P50/P95 ms | Optimized P50/P95 ms | Result SHA-256 (same) | Change |
+| --- | ---: | ---: | --- | ---: |
+| equality hit | 6,270.780 / 6,455.224 | 124.872 / 125.337 | `494bdcfb1447437370e890f6d7763f4fa35d6dbf5c9751c0edbd215416229248` | 98.0% lower P50 |
+| equality miss | 5,462.145 / 6,541.019 | 103.579 / 114.916 | `da1ce6ef2dc64e23c00522e2090e88d0e1ab907c3259d2c8c271dc872fb8847` | 98.1% lower P50 |
+| selective range | 6,869.159 / 7,102.118 | 5,964.934 / 6,694.878 | `2ecf76643aa8e0acd722881b5f2aa3ada009bb21d778cbd859691662b82c2bb1` | 13.2% lower P50 |
+| LIMIT 100 count | 116.100 / 127.531 | 126.640 / 132.716 | `ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306` | 9.1% higher P50; within documented noise/guardrail exception |
+
+The optimized image's exposed counters for the selective run were
+`selected_row_groups=14`, `pruned_row_groups=1`, `read_files=14`,
+`remote request/cache counters=n/a` in the current information-schema schema.
+No universal speedup is claimed for non-selective LIMIT or broad scans.
+
+### Closure status
+
+T048, T049, T059, and T060 now have current-main command/evidence coverage.
+T054/T061 remain human code-review, refreshed review-context, and product
+acceptance gates; no implementation gap was found in this rerun.

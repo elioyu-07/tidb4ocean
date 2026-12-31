@@ -1,0 +1,37 @@
+# Spec 004 Convergence Report (2026-12-31)
+
+## Scope
+
+This rerun covers the remaining release evidence for
+`specs/004-scan-read-path-optimization` at current `main@86dbda3`:
+focused/race suites, Native-disabled compatibility, dependency-boundary checks,
+Bazel target declarations, rebuilt release image, and the real Catalog/S3 gate.
+
+## Results
+
+- `bash tests/release-gate/p3-focused.sh`: PASS.
+- Focused `-tags=intest` external/executor matrix: PASS.
+- Focused external race matrix: PASS.
+- Lake-disabled session and Native compatibility executor slices: PASS.
+- `bash tests/release-gate/check-external-dependencies.sh`: PASS.
+- `python3 specs/009-parquet-index-pruning/evidence/validate.py`: PASS.
+- All eight P3 Bazel labels are declared and verified by the CI workflow.
+- Lake image `tidb4ocean/tidb:scan-read-path-004` was rebuilt from this checkout.
+- `tests/release-gate/run.sh e2e`: **8/8 stages passed** on the pinned
+  Catalog/S3/TiKV stack, including cancellation without partial output and
+  Native physical isolation.
+- Before/after P50/P95, result hashes, row-group decisions, and metrics-surface
+  limitations are recorded in `evidence/perf-p3-read-path.md`.
+
+## Convergence decision
+
+No new implementation gap was found in the focused or real-environment rerun.
+The SQL metrics schema exposes file/row-group counters but not typed remote
+request/cache counters; this is recorded as an observability limitation rather
+than an invented value. Non-selective LIMIT is intentionally not claimed as a
+speedup.
+
+The remaining closure gates are human code review and explicit product-owner
+acceptance (T054/T061). Review context `rcx_yv7e747rhrqqyn` is attached to the
+feature thread. Do not mark the feature fully complete until those gates are
+confirmed.
