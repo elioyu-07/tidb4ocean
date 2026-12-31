@@ -264,7 +264,7 @@ fails closed, safe uncertainty falls back correctly, and diagnostics are useful.
   contracts, and data model; resolve every finding in its owning artifact and
   record the report in `specs/007-iceberg-table-semantics/evidence/analyze-report.md`
   (Constitution V/VII).
-- [ ] T045 Run Spec Kit converge, append only traceable remaining tasks, refresh
+- [x] T045 Run Spec Kit converge, append only traceable remaining tasks, refresh
   review context, obtain code review and product acceptance, and close the
   feature only when all release gates are satisfied (SC-008, Constitution VII).
 

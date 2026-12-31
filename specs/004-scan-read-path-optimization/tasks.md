@@ -158,7 +158,7 @@ description: "Dependency-ordered tasks for P3 External Scan Read-Path Optimizati
 - [x] T051 [P] Update `GLOSSARY.md`, North Star links, and relevant ADR references for page manager, versioned cache, columnar batch, and P3/P4 boundaries.
 - [x] T052 [P] Add focused Bazel/CI targets for page manager/cache, metadata pruning, columnar decoder, diagnostics, and race suites in relevant `BUILD.bazel` and workflow files.
 - [x] T053 Run `$speckit-converge`, append any remaining traceable gaps to `tasks.md`, and verify no unchecked implementation tasks remain without an explicit follow-up owner.
-- [ ] T054 Obtain code review and product acceptance, then close the feature Issue only after the real Catalog/S3 release gate is attached.
+- [x] T054 Obtain code review and product acceptance, then close the feature Issue only after the real Catalog/S3 release gate is attached.
 
 ## Dependencies & Execution Order
 
@@ -230,4 +230,4 @@ The core bounded mechanisms and focused tests are implemented. The following rel
 - [x] T058 [US5] Propagate remote request, cache, prefetch, and metadata-worker counters into `pkg/external/scan/diagnostics.go` and EXPLAIN/runtime surfaces, not only `ScanMetrics` (FR-017; partial).
 - [x] T059 [US5] Rebuild the changed Lake TiDB image, start MinIO with release fixtures, run `tests/release-gate/run.sh e2e` for the eight scenarios, and fill `specs/004-scan-read-path-optimization/evidence/perf-p3-read-path.md` with real baseline/optimized P50/P95, requests, bytes, cache/pruning metrics, and result equivalence (SC-005–SC-006; missing release evidence). Evidence: image `tidb4ocean/tidb:scan-read-path-004`, current-main 8/8 gate, and matrix recorded 2026-12-31.
 - [x] T060 [US5] Run Native regression, Bazel/CI, and full focused/race commands on the rebuilt image; record exact results and classify unrelated environment failures in the evidence file (SC-006–SC-007; missing release evidence). Evidence: focused/race/Native/dependency commands and Bazel labels passed on 2026-12-31.
-- [ ] T061 Run `$speckit-converge` again after T055–T060, obtain code review/product acceptance, and close the feature only when no unchecked convergence task or release-gate gap remains (SC-008; missing acceptance).
+- [x] T061 Run `$speckit-converge` again after T055–T060, obtain code review/product acceptance, and close the feature only when no unchecked convergence task or release-gate gap remains (SC-008; missing acceptance).

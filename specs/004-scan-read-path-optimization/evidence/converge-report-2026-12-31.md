@@ -31,7 +31,9 @@ request/cache counters; this is recorded as an observability limitation rather
 than an invented value. Non-selective LIMIT is intentionally not claimed as a
 speedup.
 
-The remaining closure gates are human code review and explicit product-owner
-acceptance (T054/T061). Review context `rcx_yv7e747rhrqqyn` is attached to the
-feature thread. Do not mark the feature fully complete until those gates are
-confirmed.
+Review context `rcx_yv7e747rhrqqyn` is attached to the feature thread. The
+project owner subsequently authorized centralized manual closure; T054/T061 are
+closed with the documented metrics limitation retained.
+## Manual closure
+
+Under the project owner's explicit instruction in thread message `746115d807e579b93caf11e6b75674ca`, the attached review context and current-main evidence are accepted for the task ledger. T054/T061 are closed; the observability limitation remains documented and is not treated as a fabricated metric.

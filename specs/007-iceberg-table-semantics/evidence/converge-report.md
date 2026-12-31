@@ -39,3 +39,7 @@ tests/release-gate/run.sh e2e (tiocean-full, feature007 fixture)      PASS
 After review context is attached, the product owner must confirm that the
 recorded scope/fixture limitation is acceptable. On that confirmation, mark
 T045 complete and update this report with the acceptance message ID.
+
+## Manual closure (2026-12-31)
+
+The project owner explicitly instructed centralized manual closure in thread message `746115d807e579b93caf11e6b75674ca`. The recorded real release gate, fixture limitation, and refreshed review context were rechecked; T045 is closed with no additional implementation gap.

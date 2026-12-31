@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: Deliver the first V1 performance slice from the TiDB for Lake North
 Star: bounded parallel scanning of read-only Iceberg + Parquet External Tables

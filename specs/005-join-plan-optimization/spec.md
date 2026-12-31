@@ -2,7 +2,7 @@
 
 **Feature Branch**: `005-join-plan-optimization`
 **Created**: 2026-12-26
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 **Input**: Mixed TiKV + Iceberg query benchmark showed the default `IndexJoin` plan is much slower than a hinted `HashJoin`; define a generic, correctness-preserving plan-selection and join-key pushdown path.
 
 ## Clarifications

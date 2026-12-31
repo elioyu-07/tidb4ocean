@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "Implement production Parquet dictionary filtering, Bloom-filter pruning, and page-index range reads for the single-TiDB Iceberg scan path."
 

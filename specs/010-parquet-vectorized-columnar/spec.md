@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "以 OceanBase 的 Iceberg/Parquet 语义实现为主参考，吸收 Spark 的 columnar batch、向量化解码、late materialization 和 partial aggregation 思路，补齐 tidb4ocean 的 Parquet 向量化解码与列式聚合路径。"
 

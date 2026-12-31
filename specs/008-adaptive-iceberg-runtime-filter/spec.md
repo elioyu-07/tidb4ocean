@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "为 Iceberg 混合 Join 增加真正可自适应的 runtime filter：小规模 key 使用精确 key 集合，超过集合上限时根据 key 的规模和分布切换为范围或摘要过滤；始终保持结果正确，并参考成熟引擎的动态过滤机制。"
 

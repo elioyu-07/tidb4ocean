@@ -273,3 +273,6 @@ append-only and must be completed before the feature can be declared converged.
 The implementation/evidence review verified the checked tasks against the current code, focused/race tests, PR #37 comments, and the real Catalog/S3 gate. T002/T007/T009 test helpers are implemented in `parallel_controller_test.go` rather than the originally named files; this is a path drift, not an unimplemented behavior.
 
 All implementation and evidence tasks are now checked after the ledger reconciliation; remaining closure gates are human review/product acceptance and PR merge.
+## Manual closure (2026-12-31)
+
+The implementation/evidence ledger was already complete. The remaining human-review/product-acceptance/merge note is closed under the project owner's explicit manual-closure instruction in thread message `746115d807e579b93caf11e6b75674ca`; no new implementation gap was found.

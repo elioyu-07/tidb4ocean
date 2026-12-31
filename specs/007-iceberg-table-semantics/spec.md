@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: Use Iceberg partition transforms, field IDs, and manifest data-file
 metrics in TiDB planning and execution without changing Native behavior.

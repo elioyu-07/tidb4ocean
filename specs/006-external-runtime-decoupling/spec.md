@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-27
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "Refactor the current TiDB for Lake implementation so connector boundaries, runtime state, batch ownership, and planner/executor integration are decoupled enough for additional connectors and cluster operation, while preserving current behavior."
 

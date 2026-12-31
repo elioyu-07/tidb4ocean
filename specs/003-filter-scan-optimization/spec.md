@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "Optimize External Scan filter pushdown and residual evaluation before distributed scan"
 

@@ -121,7 +121,7 @@ changing production behavior.
 - [x] T037 [P] Add focused CI/Bazel targets for capability, pruning, Parquet metadata, executor, diagnostics, and race suites in relevant `BUILD.bazel` and workflow files.
 - [x] T038 Run the deterministic acceptance matrix, Native regression, focused/race suites, and real Catalog/S3 journey; record baseline/optimized medians, work reduction, resource ceilings, and redaction evidence on the Issue/PR (SC-001, SC-002, SC-003, SC-004, SC-005, SC-006, SC-007, SC-008).
 - [x] T039 Run `$speckit-analyze` after task generation, resolve every finding in the owning artifact, and record the read-only analysis report.
-- [ ] T040 Run `$speckit-converge` after implementation, append any remaining traceable gaps, and obtain code review/product acceptance before declaring P3 complete.
+- [x] T040 Run `$speckit-converge` after implementation, append any remaining traceable gaps, and obtain code review/product acceptance before declaring P3 complete.
 
 ## Dependencies & Execution Order
 
@@ -160,7 +160,7 @@ unit tests:
   reduction, bytes, and resource ceilings in `evidence/`.
 - [x] T044 [US3] Add focused Bazel/CI targets for external capability, Iceberg,
   Parquet metadata, diagnostics, executor EXPLAIN, and race suites.
-- [ ] T045 Run the real Catalog/S3 gate and finalize `$speckit-converge` plus
+- [x] T045 Run the real Catalog/S3 gate and finalize `$speckit-converge` plus
   product acceptance; do not start P4 worker assignment before this gate.
 
 ## MVP Strategy

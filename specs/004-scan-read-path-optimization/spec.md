@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-26
 
-**Status**: Draft
+**Status**: Accepted (2026-12-31 manual closure)
 
 **Input**: User description: "Use Spec Kit to complete the OceanBase-inspired page management, versioned page cache, bounded metadata pruning, columnar batch, and real Catalog/S3 acceptance improvements for the P3 single-TiDB external scan."
 

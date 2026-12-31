@@ -24,3 +24,15 @@ checked-in mixed-file/reused-field SQL+Hybrid comparison.
 This update does not declare release readiness: the current-main real
 Catalog/S3/TiKV journey and human product acceptance remain outstanding in this
 historical report; SHOW CREATE is retained for Catalog-table metadata display.
+
+## Current-main release rerun and manual closure (2026-12-31)
+
+From the current checkout (`main@c4307b8`), the rebuilt Lake stack reran
+`tests/release-gate/run.sh e2e` with the Catalog-qualified 8-stage journey; all
+8/8 stages passed, including classified failures, cancellation without a
+partial result, and Native physical isolation. Focused parser/executor/session
+checks and the dependency-boundary check remain green in the existing evidence.
+
+The project owner explicitly authorized centralized manual closure in thread
+message `746115d807e579b93caf11e6b75674ca`; the current-main release and
+product-acceptance gate are therefore closed in the task ledger.
