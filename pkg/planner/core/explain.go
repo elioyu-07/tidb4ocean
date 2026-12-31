@@ -17,6 +17,7 @@ package core
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -869,49 +870,44 @@ func mixedJoinExplainInfo(join *basePhysicalJoin, method string, buildSide int) 
 	return info
 }
 
-// externalJoinRuntimeMetrics returns only metrics that were actually recorded
-// by the external scan. A missing diagnostic is intentionally not rendered as
-// zero: EXPLAIN must distinguish "not observed" from a zero-row scan.
+// externalJoinRuntimeMetrics prefers statement-pinned planner facts over
+// runtime diagnostics. Runtime diagnostics can describe a previous execution
+// (or an early-cancelled attempt), while ExternalPlannerStats is bound to the
+// exact Catalog snapshot used to build this plan. Legacy providers without
+// planner facts still use the last recorded scan diagnostic as a fallback.
 func externalJoinRuntimeMetrics(join *basePhysicalJoin) (rows, bytes int64, ok bool) {
 	if join == nil {
 		return 0, 0, false
 	}
-	ids := make(map[int64]struct{})
-	collectExternalScanTableIDs(join, ids)
-	for id := range ids {
-		diagnostic, found := lakeexternal.LastScanDiagnostic(id)
-		if !found {
-			continue
+	for _, scan := range collectExternalScans(join) {
+		rowsKnown, bytesKnown := false, false
+		if stats := scan.ExternalPlannerStats; stats != nil {
+			if stats.RowsKnown {
+				rows += int64(math.Round(stats.Rows))
+				rowsKnown = true
+			}
+			if stats.BytesKnown {
+				bytes += stats.Bytes
+				bytesKnown = true
+			}
 		}
-		rows += diagnostic.Rows
-		bytes += diagnostic.Bytes
-		ok = true
+		if scan.Table != nil && scan.Table.ID != 0 && (!rowsKnown || !bytesKnown) {
+			if diagnostic, found := lakeexternal.LastScanDiagnostic(scan.Table.ID); found {
+				if !rowsKnown {
+					rows += diagnostic.Rows
+					rowsKnown = true
+				}
+				if !bytesKnown {
+					bytes += diagnostic.Bytes
+					bytesKnown = true
+				}
+			}
+		}
+		if rowsKnown || bytesKnown {
+			ok = true
+		}
 	}
 	return rows, bytes, ok
-}
-
-func collectExternalScanTableIDs(plan base.PhysicalPlan, ids map[int64]struct{}) {
-	if plan == nil {
-		return
-	}
-	if scan, ok := plan.(*PhysicalTableScan); ok {
-		if scan.Table != nil && scan.Table.IsExternal && scan.Table.ID != 0 {
-			ids[scan.Table.ID] = struct{}{}
-		}
-	}
-	if reader, ok := plan.(*PhysicalTableReader); ok {
-		for _, child := range reader.TablePlans {
-			collectExternalScanTableIDs(child, ids)
-		}
-	}
-	if reader, ok := plan.(*PhysicalIndexReader); ok {
-		for _, child := range reader.IndexPlans {
-			collectExternalScanTableIDs(child, ids)
-		}
-	}
-	for _, child := range plan.Children() {
-		collectExternalScanTableIDs(child, ids)
-	}
 }
 
 func physicalPlanHasExternalScan(plan base.PhysicalPlan) bool {
@@ -947,12 +943,18 @@ func physicalPlanHasStaleStats(plan base.PhysicalPlan) bool {
 	if plan == nil {
 		return true
 	}
-	stats := plan.StatsInfo()
-	if _, isTableScan := plan.(*PhysicalTableScan); isTableScan && (stats == nil || stats.StatsVersion == statistics.PseudoVersion) {
-		return true
-	}
-	if stats != nil && stats.StatsVersion == statistics.PseudoVersion {
-		return true
+	if scan, isTableScan := plan.(*PhysicalTableScan); isTableScan {
+		// This diagnostic is about the external side of a mixed join. Native
+		// children can have pseudo stats while the external side is still safe
+		// to cost from pinned manifest facts.
+		if scan.Table == nil || !scan.Table.IsExternal {
+			return false
+		}
+		stats := scan.StatsInfo()
+		if stats != nil && stats.StatsVersion != statistics.PseudoVersion {
+			return false
+		}
+		return scan.ExternalPlannerStats == nil || !scan.ExternalPlannerStats.RowsKnown
 	}
 	if reader, ok := plan.(*PhysicalTableReader); ok {
 		for _, child := range reader.TablePlans {
@@ -960,6 +962,7 @@ func physicalPlanHasStaleStats(plan base.PhysicalPlan) bool {
 				return true
 			}
 		}
+		return false
 	}
 	if reader, ok := plan.(*PhysicalIndexReader); ok {
 		for _, child := range reader.IndexPlans {
@@ -967,6 +970,7 @@ func physicalPlanHasStaleStats(plan base.PhysicalPlan) bool {
 				return true
 			}
 		}
+		return false
 	}
 	for _, child := range plan.Children() {
 		if physicalPlanHasStaleStats(child) {

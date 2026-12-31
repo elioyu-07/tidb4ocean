@@ -114,6 +114,13 @@ func TestMixedJoinExplainInfoTracksStaleStatistics(t *testing.T) {
 	right.SetStats(&property.StatsInfo{StatsVersion: statistics.PseudoVersion})
 	require.True(t, physicalPlanHasStaleStats(join))
 	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:true")
+
+	right.ExternalPlannerStats = &external.ExternalPlannerStats{
+		Rows: 10000005, RowsKnown: true, Bytes: 22045578, BytesKnown: true,
+		SnapshotID: "2937385032606762685", SchemaFingerprint: "schema-v1",
+	}
+	require.False(t, physicalPlanHasStaleStats(join), "pinned manifest rows make pseudo external stats trustworthy")
+	require.Contains(t, mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0), "stale-statistics:false")
 }
 
 func TestMixedJoinExplainInfoIncludesRecordedSourceMetrics(t *testing.T) {
@@ -127,6 +134,14 @@ func TestMixedJoinExplainInfoIncludesRecordedSourceMetrics(t *testing.T) {
 	info := mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0)
 	require.Contains(t, info, "join-est-rows:10")
 	require.Contains(t, info, "source-rows:123, source-bytes:4567")
+
+	externalTable.ExternalPlannerStats = &external.ExternalPlannerStats{
+		Rows: 10000005, RowsKnown: true, Bytes: 22045578, BytesKnown: true,
+		SnapshotID: "2937385032606762685", SchemaFingerprint: "schema-v1",
+	}
+	info = mixedJoinExplainInfo(&join.basePhysicalJoin, "hash", 0)
+	require.Contains(t, info, "source-rows:10000005, source-bytes:22045578")
+	require.NotContains(t, info, "source-rows:123")
 }
 
 func TestFilterStaleExternalIndexJoinCandidates(t *testing.T) {
@@ -180,6 +195,10 @@ func TestFilterUnsafeExternalIndexJoinCandidatesRecordsUnknownCost(t *testing.T)
 
 func TestExternalJoinSafetyFilterGatePreservesHintsAndNativePlans(t *testing.T) {
 	p := &logicalop.LogicalJoin{}
+	p.SetChildren(
+		&logicalop.DataSource{TableInfo: &model.TableInfo{IsExternal: true}},
+		&logicalop.DataSource{TableInfo: &model.TableInfo{}},
+	)
 	external.SetLakeCapabilityEnabled(false)
 	require.False(t, shouldFilterExternalIndexJoinCandidates(p))
 

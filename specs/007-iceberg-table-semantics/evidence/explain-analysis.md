@@ -250,3 +250,55 @@ this run; stable measurements and workload definitions are in
 `spark-large-workloads.md/json`. The 37.2s wrong-build-side run is documented
 as a diagnostic experiment, not included in the headline benchmark table.
 All measurements are single-node and include local scheduling/result transfer.
+
+## Current-main P0 rerun: task 15954 (2026-12-31)
+
+The initial implementation already carried `ExternalPlannerStats` through the
+Catalog resolver and physical scan, but EXPLAIN still preferred a stale
+runtime diagnostic and labeled the mixed plan `stale-statistics:true`. The
+current-main fix makes statement-pinned manifest rows/bytes authoritative for
+join diagnostics and ignores pseudo statistics on native children when the
+external side has pinned planner facts.
+
+### Verification
+
+- Focused external/Iceberg planner-stat tests: PASS.
+- Focused planner EXPLAIN/join safety/memory-side tests: PASS.
+- Lake image rebuilt as `tidb4ocean/tidb:join-costing-15954`
+  (`sha256:4d10be8e432595f46e4717b4e66be17aebc1f35bcb79f0ee00746bcdd9537f60`).
+- Pinned environment: Lake `:24000`, Catalog REST `:28181`, MinIO `:19010`,
+  snapshot `2937385032606762685`, Iceberg `analytics.cancel_orders` with
+  10,000,005 rows and 14 files.
+
+### EXPLAIN plan facts
+
+For the 10M TiKV + 10M Iceberg join:
+
+```text
+HashJoin ... join-method:hash, build:left, probe:right,
+  stale-statistics:false, join-est-rows:7.992003996e+06,
+  source-rows:10000005, source-bytes:22045578
+```
+
+For the filtered 1M TiKV + 10M Iceberg join (`status < 10`):
+
+```text
+HashJoin ... join-method:hash, build:left, probe:right,
+  stale-statistics:false, join-est-rows:1.271660966e+06,
+  source-rows:10000005, source-bytes:22045578
+```
+
+`EXPLAIN ANALYZE` confirmed the same build/probe choice and pinned source
+facts at runtime. The full join returned 10,000,000 rows; the filtered join
+returned 1,000,000 rows. Both Iceberg scans reported the pinned snapshot and
+14/14 files, with no fabricated pruning claim.
+
+### Implementation detail
+
+`mixedJoinExplainInfo` now prefers `PhysicalTableScan.ExternalPlannerStats`
+over `LastScanDiagnostic`, preventing an early-cancelled or previous query's
+zero/partial diagnostic from overwriting statement-start manifest facts.
+`physicalPlanHasStaleStats` only treats an external scan as stale when pinned
+planner rows are absent; pseudo stats on native children no longer obscure the
+external cost decision. Regression coverage was added for planner-stat
+precedence, stale-stat suppression, and the Lake-enabled logical safety gate.
