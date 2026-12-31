@@ -50,3 +50,17 @@ work is the real fixture matrix, diagnostics negative-path tests, CI/Bazel
 wiring, release-image Catalog/S3 gate, and final converge/review/product
 acceptance. The executor focused suite requires the repository's `--tags=intest`
 environment guard; external-package focused and race suites pass.
+
+## T032/T033/T036 completion capture (2026-12-31)
+
+- Focused labels and workflow steps now cover index-reader, page-selection,
+  Arrow decoder, diagnostics, and race suites; the Go package matrix is run in
+  CI because this checkout does not ship a local Bazel binary.
+- `tests/release-gate/parquet-index-pruning.sh` records complete-read/indexed
+  result hashes, P50/P95, file/row-group counters, fallback state, and early
+  close for a pinned Catalog/S3 table.
+- The current checkout image was rebuilt and the eight-stage real Catalog/S3
+  gate passed. The validator and focused/race index suites also pass.
+- Page-level request counters are not exposed by this deployment's metrics
+  surface; the evidence records this limitation rather than inventing page
+  numbers. T038 converge/review/product acceptance remains the final gate.

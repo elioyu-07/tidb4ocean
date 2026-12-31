@@ -151,6 +151,41 @@ SQL metrics view exposed row-group/file counters but not page-level counters in
 this deployment, so page request/byte attribution still needs the final release
 image/schema gate before making a page-pruning claim.
 
+## Current checkout release-gate capture (2026-12-31)
+
+The Lake image was rebuilt from the current checkout as
+`tidb4ocean/tidb:filter-scan-003` and the existing Catalog/MinIO stack was
+restarted against the pinned `analytics.cancel_orders` snapshot
+(`2937385032606762685`). The new `tests/release-gate/parquet-index-pruning.sh`
+scenario runner performed one warm-up and three timed repetitions per case.
+The full `tests/release-gate/run.sh e2e` journey also passed all eight stages
+(Catalog discovery, filter/projection/LIMIT/COUNT, hybrid query, EXPLAIN,
+metrics, cancellation/failure classification, and Native isolation).
+Result hashes matched between each complete-read/indexed pair:
+
+| Scenario | Mode | P50/P95 ms | Result SHA-256 | Files read | Selected/pruned RG | Final state |
+|---|---|---:|---|---:|---:|---|
+| selective range `id>=1500000` | complete-read | 7704 / 8167 | `85362be4587df6c20f04d0d2e09a48e5f88a6ba59da210d53b2c5705290d42e4` | 14 | 0 / 0 | succeeded |
+| selective range `id>=1500000` | indexed | 5960 / 5982 | `85362be4587df6c20f04d0d2e09a48e5f88a6ba59da210d53b2c5705290d42e4` | 14 | 14 / 1 | succeeded |
+| equality miss `id=12345678` | complete-read | 5554 / 5611 | `27a786ccae3a8c68f63139a3ad532a119d0d943c3a92d3130e75b1633e510041` | 14 | 0 / 0 | succeeded |
+| equality miss `id=12345678` | indexed | 101 / 108 | `27a786ccae3a8c68f63139a3ad532a119d0d943c3a92d3130e75b1633e510041` | 0 | 0 / 15 | succeeded |
+| residual `ABS(id)>=50000` | complete-read | 7664 / 7972 | `bc35f1f95b6b51016cb142a39c2b2c596db814e2ea71411127d8bfde1772100f` | 14 | 0 / 0 | succeeded |
+| `LIMIT 100`, indexed | indexed | 247 / 249 | `eea8254c7500ba3de996aa8ad6af399183f04e17d4a8102fde539dbc93a90012` | 0 | 0 / 0 | cancelled/early-close |
+
+The deployment exposes file/row-group counters but not typed page request
+counters in `tidb_external_scan_metrics`; page-level columns remain `n/a` in
+this capture. The indexed equality miss demonstrates an empty-pruning result
+with zero data files read, and the LIMIT row records the intentional
+cancellation/early-close path rather than a successful full scan.
+
+Commands:
+
+```bash
+INDEX_PRUNING_TABLE=lake.analytics.cancel_orders LAKE_TIDB_PORT=24000 \
+  tests/release-gate/parquet-index-pruning.sh
+python3 specs/009-parquet-index-pruning/evidence/validate.py
+```
+
 ### Reader-reuse follow-up
 
 Commit `c8bd67c` reuses one Arrow ParquetReader across optional-index loads in a

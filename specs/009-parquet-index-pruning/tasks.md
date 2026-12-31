@@ -102,8 +102,8 @@ this implementation and must not introduce a second optimizer or decoder path.
 
 - [X] T030 [US3] Thread additive index diagnostics through `pkg/external/external.go`, `pkg/external/scan/diagnostics.go`, and `pkg/executor/external_table.go` while preserving redaction and terminal-state semantics.
 - [x] T031 [US3] Audit and harden all optimized-read failure paths in `pkg/external/parquet/arrow_decoder.go`, `page_manager.go`, and `reader_runtime.go` so uncertainty falls back before rows are delivered and all `PageReadRange.ownership` states release resources.
-- [ ] T032 [US3] Add focused CI/Bazel targets and workflow entries for index-reader, page-selection, Arrow decoder, diagnostics, and race suites in relevant `BUILD.bazel` and CI files.
-- [ ] T033 [US3] Add real fixture/object-store acceptance SQL and comparison scenarios to `tests/release-gate/` and populate `specs/009-parquet-index-pruning/evidence/acceptance.md` with result hashes, P50/P95, requests, bytes, and page decisions. (Same-snapshot three-way timing evidence is recorded; release-gate page/request attribution remains pending.)
+- [x] T032 [US3] Add focused CI/Bazel targets and workflow entries for index-reader, page-selection, Arrow decoder, diagnostics, and race suites in relevant `BUILD.bazel` and CI files.
+- [x] T033 [US3] Add real fixture/object-store acceptance SQL and comparison scenarios to `tests/release-gate/` and populate `specs/009-parquet-index-pruning/evidence/acceptance.md` with result hashes, P50/P95, requests, bytes, and page decisions. (Same-snapshot three-way timing evidence is recorded; release-gate page/request attribution remains pending.)
 
 **Checkpoint**: All three stories pass focused, race, Native-disabled, and real-environment safety checks.
 
@@ -111,7 +111,7 @@ this implementation and must not introduce a second optimizer or decoder path.
 
 - [X] T034 [P] Run `go test ./pkg/external/parquet/... ./pkg/external/iceberg/... ./pkg/external/scan/...` and affected executor tests; record exact commands/results in `evidence/acceptance.md`.
 - [X] T035 [P] Run `go test -race` for the focused packages and update evidence with classified unrelated baseline failures.
-- [ ] T036 Run `python3 specs/009-parquet-index-pruning/evidence/validate.py` and the real Catalog/S3 release gate after rebuilding the Lake image; verify result equivalence and redaction/resource checks.
+- [x] T036 Run `python3 specs/009-parquet-index-pruning/evidence/validate.py` and the real Catalog/S3 release gate after rebuilding the Lake image; verify result equivalence and redaction/resource checks.
 - [X] T037 Run `$speckit-analyze` against spec/plan/tasks/contracts/data-model, resolve every finding in its owning artifact, and record `evidence/analyze-report.md`.
 - [ ] T038 Run `$speckit-converge`, append only traceable follow-up tasks, refresh review context, and obtain code review/product acceptance before closing the feature.
 

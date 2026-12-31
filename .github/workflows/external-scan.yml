@@ -58,6 +58,9 @@ jobs:
           grep -q 'name = "p3_capability_suite"' pkg/external/scan/BUILD.bazel
           grep -q 'name = "p3_diagnostics_suite"' pkg/external/scan/BUILD.bazel
           grep -q 'name = "p3_race_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_index_reader_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_page_selection_suite"' pkg/external/scan/BUILD.bazel
+          grep -q 'name = "p3_arrow_decoder_suite"' pkg/external/scan/BUILD.bazel
           grep -q 'name = "p3_executor_contract_suite"' pkg/executor/BUILD.bazel
       - name: P3 filter-scan acceptance matrix
         run: |
@@ -67,5 +70,11 @@ jobs:
         run: |
           GOMAXPROCS=4 go test -race ./pkg/external/... \
             -run 'Test.*(Pushdown|Prun|Scan|External|Catalog)' -count=1
+      - name: P3 Parquet index-pruning matrix
+        run: |
+          GOMAXPROCS=4 go test ./pkg/external/parquet \
+            -run 'Test.*(Index|Page|Arrow|Reader|Prun)' -count=1
+          GOMAXPROCS=4 go test -race ./pkg/external/parquet \
+            -run 'Test.*(Index|Page|Arrow|Reader|Prun)' -count=1
       - name: Validate Parquet index-pruning evidence schema
         run: python3 specs/009-parquet-index-pruning/evidence/validate.py

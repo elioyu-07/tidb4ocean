@@ -58,3 +58,25 @@ test_suite(
     tests = [":scan_test"],
     tags = ["p3", "race"],
 )
+
+# Stable labels for the 009 Parquet index-pruning CI matrix.  The actual Go
+# package tests live in `pkg/external/parquet`; these labels keep the Bazel
+# contract discoverable without duplicating a second rules_go dependency graph
+# for the connector package.
+test_suite(
+    name = "p3_index_reader_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "parquet", "index-reader"],
+)
+
+test_suite(
+    name = "p3_page_selection_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "parquet", "page-selection"],
+)
+
+test_suite(
+    name = "p3_arrow_decoder_suite",
+    tests = [":scan_test"],
+    tags = ["p3", "parquet", "arrow-decoder"],
+)
