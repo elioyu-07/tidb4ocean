@@ -33,7 +33,7 @@ buildsucc:
 	@echo Build TiDB Server successfully!
 
 .PHONY: all
-all: dev server benchkv
+all: dev server
 
 .PHONY: dev
 dev: checklist check integrationtest gogenerate br_unit_test test_part_parser_dev ut check-file-perm
@@ -240,18 +240,6 @@ ifeq ($(TARGET), "")
 else
 	$(GOBUILDCOVERAGE) $(RACE_FLAG) -ldflags '$(LDFLAGS) $(COVERAGE_SERVER_LDFLAGS) $(CHECK_FLAG)' -o '$(TARGET)'
 endif
-
-.PHONY: benchkv
-benchkv:
-	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/benchkv cmd/benchkv/main.go
-
-.PHONY: benchraw
-benchraw:
-	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/benchraw cmd/benchraw/main.go
-
-.PHONY: benchdb
-benchdb:
-	$(GOBUILD) -ldflags '$(LDFLAGS)' -o bin/benchdb cmd/benchdb/main.go
 
 .PHONY: importer
 importer:

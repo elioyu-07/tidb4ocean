@@ -91,3 +91,13 @@ Fork 基线有 6,523 个文件，当前有 6,627 个文件；共有 720 条变�
 5. 对任何候选删除运行依赖边界检查、`go list`、Bazel query、`p3-focused.sh` 和相应 Native 回归；通过后再进入范围裁剪阶段。
 
 **结论：** 当前最明确的上游遗留候选是独立 bench/importer/ddltest 工具和 BR/Dumpling/Lightning 的专用测试/发布入口；核心 `pkg/`、Native 运行时依赖和回归测试不能仅凭“来自 TiDB”或“未被 Lake 修改”删除。
+
+## 8. 盘点后的低风险收口
+
+盘点完成后，已先收口一批不在 server 运行时依赖图、且没有产品发布入口的工具（另一个独立清理提交记录）：
+
+- 删除 `cmd/benchdb`、`cmd/benchkv`、`cmd/benchraw` 及对应 Bazel 目标；
+- 删除 Makefile 的 `benchdb`、`benchkv`、`benchraw` 目标，并从默认 `make all` 移除 `benchkv`；
+- 删除 `cmd/pluginpkg` 及 Bazel 目标，同时移除唯一的 nogo 排除项。
+
+`cmd/importer`、`cmd/ddltest`、`cmd/mirror` 仍保留，等待 Native 工具和 Bazel/Make 入口的范围决策。上面的数量表是盘点快照（`c0a5ff1`）；后续清理不回写历史快照数字。
