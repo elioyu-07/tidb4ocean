@@ -211,7 +211,6 @@
       "pkg/util/etcd/": "util/etcd/ code",
       "pkg/util/expensivequery/": "util/expensivequery/ code",
       "pkg/util/filter/": "util/filter/ code",
-      "pkg/util/importer/": "util/importer/ code",
       "pkg/util/keydecoder/": "util/keydecoder/ code",
       "pkg/util/kvcache/": "util/kvcache/ code",
       "pkg/util/localpool/": "util/localpool/ code",
@@ -458,15 +457,6 @@
       "/cgo/": "ignore cgo code",
       ".*_test\\.go$": "ignore generated code",
       "external/": "no need to vet third party code",
-      ".*_generated\\.go$": "ignore generated code"
-    }
-  },
-  "mirror": {
-    "exclude_files": {
-      "pkg/parser/parser.go": "parser/parser.go code",
-      "/cgo/": "ignore cgo code",
-      "external/": "no need to vet third party code",
-      "tools/": "ignore tools code",
       ".*_generated\\.go$": "ignore generated code"
     }
   },

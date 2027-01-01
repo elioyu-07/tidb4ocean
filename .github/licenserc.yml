@@ -49,7 +49,6 @@ header:
     - "pkg/lightning/manual/manual_nocgo.go"
     - "pkg/lightning/mydump/bytes.go"
     - "pkg/lightning/mydump/examples/metadata"
-    - "tests/_utils/config/"
     - "**/tidb-slow.log"
     - "**/tidb-slow-*.log"
     - "**/metadata"

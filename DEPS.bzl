@@ -650,13 +650,6 @@ def go_deps():
         version = "v0.3.0",
     )
     go_repository(
-        name = "com_github_butuzov_mirror",
-        build_file_proto_mode = "disable_global",
-        importpath = "github.com/butuzov/mirror",
-        sum = "h1:9YVK1qIjNspaqWutSv8gsge2e/Xpq1eqEkslEUHy5cs=",
-        version = "v1.2.0",
-    )
-    go_repository(
         name = "com_github_cakturk_go_netstat",
         build_file_proto_mode = "disable_global",
         importpath = "github.com/cakturk/go-netstat",
