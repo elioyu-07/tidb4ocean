@@ -101,3 +101,13 @@ Fork 基线有 6,523 个文件，当前有 6,627 个文件；共有 720 条变�
 - 删除 `cmd/pluginpkg` 及 Bazel 目标，同时移除唯一的 nogo 排除项。
 
 `cmd/importer`、`cmd/ddltest`、`cmd/mirror` 仍保留，等待 Native 工具和 Bazel/Make 入口的范围决策。上面的数量表是盘点快照（`c0a5ff1`）；后续清理不回写历史快照数字。
+
+## 9. 产品范围裁剪第二批
+
+在低风险工具收口后，继续移除不在 `tidb-server` 运行时依赖图中的独立入口：
+
+- 删除 `cmd/importer`、`cmd/ddltest`、`cmd/mirror` 及对应 Bazel targets；
+- 从 Makefile 移除 importer/ddltest 构建目标、Bazel importer 产物复制和 mirror/DEPS 生成目标；
+- 从 `Makefile.common` 移除 `IMPORTER_PATH`，从 nogo 配置移除 mirror 专用排除项。
+
+`br/pkg`、`pkg/lightning`、BR/Lightning/Dumpling 的 Native 兼容代码和 `tests/realtikvtest` 未删除；这些仍属于运行时或回归边界，后续需要单独的 Native 支持决策。

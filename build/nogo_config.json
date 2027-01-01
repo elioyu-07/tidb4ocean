@@ -313,7 +313,6 @@
       "/cgo/": "ignore cgo code",
       "/rules_go_work-*": "ignore generated code",
       "tools/check/ut.go": "ignore tools/check code",
-      "cmd/mirror": "ignore cmd/mirror code",
       "tools/check/xprog/xprog.go": "ignore tools/check code",
       "tools/check/xprog.go:": "ignore tools/check code",
       "tests/integrationtest/main.go": "ignore tests/integrationtest code",
@@ -1271,7 +1270,6 @@
   "prealloc": {
     "exclude_files": {
       "pkg/parser/parser.go": "parser/parser.go code",
-      "cmd/mirror": "cmd/mirror code",
       "external/": "no need to vet third party code",
       ".*_generated\\.go$": "ignore generated code",
       ".*mock.go$": "ignore generated code",
@@ -1282,7 +1280,6 @@
   "predeclared": {
     "exclude_files": {
       "external/": "no need to vet third party code",
-      "cmd/mirror": "no need to mirror",
       ".*_generated\\.go$": "ignore generated code",
       ".*mock.go$": "ignore generated code",
       "pkg/parser/yy_parser.go": "ignore generated code",
