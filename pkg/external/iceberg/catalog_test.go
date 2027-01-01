@@ -194,7 +194,7 @@ func TestProviderPrunesManifestTasksBeforeReader(t *testing.T) {
 }
 
 func TestProviderUsesProductionParquetDecoder(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("../parquet/testdata/test.parquet")
 	require.NoError(t, err)
 	store := icebergFixtureStore{data: data}
 	provider := &Provider{

@@ -16,7 +16,7 @@ type columnarFixture struct {
 
 func columnarFixtureManifest() []columnarFixture {
 	return []columnarFixture{
-		{Name: "primitive", Path: "../../../lightning/pkg/importer/testdata/test.parquet", Tags: []string{"primitive", "null"}},
+		{Name: "primitive", Path: "testdata/test.parquet", Tags: []string{"primitive", "null"}},
 		{Name: "dictionary_page_index", Path: "testdata/indexed_dictionary_bloom_page_index.parquet", Tags: []string{"dictionary", "bloom", "page-index"}},
 		{Name: "multi_page", Path: "testdata/indexed_multi_page.parquet", Tags: []string{"multi-page", "page-v1"}},
 		{Name: "multi_page_v2", Path: "testdata/indexed_multi_page_v2.parquet", Tags: []string{"multi-page", "page-v2"}},

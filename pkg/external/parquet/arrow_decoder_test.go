@@ -183,7 +183,7 @@ func TestArrowDecoderDoesNotReuseSameNameWithNewFieldID(t *testing.T) {
 }
 
 func TestArrowDecoderRejectsMissingIcebergFieldIDs(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"legacy.parquet": data}}
 	footer, err := ReadFooter(context.Background(), store, "legacy.parquet", 0)
@@ -195,7 +195,7 @@ func TestArrowDecoderRejectsMissingIcebergFieldIDs(t *testing.T) {
 }
 
 func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"test.parquet": data}}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -208,7 +208,7 @@ func TestArrowDecoderReadsRealParquetFixture(t *testing.T) {
 }
 
 func TestArrowDecoderHonorsLimit(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := fixtureStore{data: data}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -223,7 +223,7 @@ func TestArrowDecoderHonorsLimit(t *testing.T) {
 }
 
 func TestArrowDecoderOptionalColumnarBatchMatchesRows(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := fixtureStore{data: data}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -242,7 +242,7 @@ func TestArrowDecoderOptionalColumnarBatchMatchesRows(t *testing.T) {
 }
 
 func TestArrowDecoderReadOptionsUseBoundedPageManager(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &countingPageStore{data: data, version: "v1"}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -259,7 +259,7 @@ func TestArrowDecoderReadOptionsUseBoundedPageManager(t *testing.T) {
 }
 
 func TestArrowDecoderRejectsInvalidPageRangeBeforeDecode(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := fixtureStore{data: data}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -269,7 +269,7 @@ func TestArrowDecoderRejectsInvalidPageRangeBeforeDecode(t *testing.T) {
 }
 
 func TestArrowDecoderDirectReadsAcquireRemoteBudget(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"test.parquet": data}}
 	foot, err := ReadFooter(context.Background(), store, "test.parquet", 0)
@@ -311,7 +311,7 @@ func TestArrowDecoderPageRangesMatchCompleteReadForSparsePages(t *testing.T) {
 }
 
 func TestReaderFallbackProjectionResidualFilterAndLimit(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"test.parquet": data}}
 	decoder := ArrowDecoder{Store: store, BatchSize: 64}

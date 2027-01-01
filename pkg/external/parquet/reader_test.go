@@ -146,7 +146,7 @@ func (d *rowGroupRecordingDecoder) DecodeRowGroupsWithLimit(_ context.Context, _
 }
 
 func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"orders.parquet": data}}
 	decoder := &rowGroupRecordingDecoder{batch: external.ExternalBatch{Rows: [][]types.Datum{{types.NewIntDatum(1)}}}}
@@ -160,7 +160,7 @@ func TestReaderPassesSelectedRowGroupsToDecoder(t *testing.T) {
 }
 
 func TestReaderAppliesBoundedJoinKeyCollection(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"orders.parquet": data}}
 	rows := [][]types.Datum{

@@ -36,7 +36,7 @@ buildsucc:
 all: dev server
 
 .PHONY: dev
-dev: checklist check integrationtest gogenerate br_unit_test test_part_parser_dev ut check-file-perm
+dev: checklist check integrationtest gogenerate test_part_parser_dev ut check-file-perm
 	@>&2 echo "Great, all tests passed."
 
 # Install the check tools.
@@ -77,7 +77,6 @@ errdoc:tools/bin/errdoc-gen
 lint:tools/bin/revive
 	@echo "linting"
 	@tools/bin/revive -formatter friendly -config tools/check/revive.toml $(FILES_TIDB_TESTS)
-	@tools/bin/revive -formatter friendly -config tools/check/revive.toml ./lightning/...
 	go run tools/dashboard-linter/main.go pkg/metrics/grafana/overview.json
 	go run tools/dashboard-linter/main.go pkg/metrics/grafana/performance_overview.json
 	go run tools/dashboard-linter/main.go pkg/metrics/grafana/tidb.json
@@ -126,7 +125,7 @@ test: test_part_1 test_part_2
 test_part_1: checklist integrationtest
 
 .PHONY: test_part_2
-test_part_2: test_part_parser ut gogenerate br_unit_test dumpling_unit_test
+test_part_2: test_part_parser ut gogenerate
 
 .PHONY: test_part_parser
 test_part_parser: parser_yacc test_part_parser_dev
@@ -151,11 +150,6 @@ parser_unit_test:
 	@cd pkg/parser && make test
 
 .PHONY: test_part_br
-test_part_br: br_unit_test br_integration_test
-
-.PHONY: test_part_dumpling
-test_part_dumpling: dumpling_unit_test dumpling_integration_test
-
 .PHONY: integrationtest
 integrationtest: server_check
 	@mkdir -p $(TEST_COVERAGE_DIR)
@@ -329,96 +323,6 @@ bench-daily:
 		-commit `git log -n1 --pretty=format:%h` \
 		-outfile $(TO)
 
-.PHONY: build_tools
-build_tools: build_br build_lightning build_lightning-ctl
-
-.PHONY: build_br
-build_br:
-	CGO_ENABLED=1 $(GOBUILD) -tags codes $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG)' -o $(BR_BIN) ./br/cmd/br
-
-.PHONY: build_lightning
-build_lightning:
-	CGO_ENABLED=1 $(GOBUILD) -tags codes $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG)' -o $(LIGHTNING_BIN) ./lightning/cmd/tidb-lightning
-
-.PHONY: build_lightning-ctl
-build_lightning-ctl:
-	CGO_ENABLED=1 $(GOBUILD) $(RACE_FLAG) -ldflags '$(LDFLAGS) $(CHECK_FLAG)' -o $(LIGHTNING_CTL_BIN) ./lightning/cmd/tidb-lightning-ctl
-
-.PHONY: build_for_lightning_integration_test
-build_for_lightning_integration_test:
-	@make failpoint-enable
-	($(GOTEST) -c -cover -covermode=count \
-		-coverpkg=github.com/pingcap/tidb/lightning/...,github.com/pingcap/tidb/pkg/lightning/... \
-		-o $(LIGHTNING_BIN).test \
-		github.com/pingcap/tidb/lightning/cmd/tidb-lightning && \
-	$(GOTEST) -c -cover -covermode=count \
-		-coverpkg=github.com/pingcap/tidb/lightning/...,github.com/pingcap/tidb/pkg/lightning/... \
-		-o $(LIGHTNING_CTL_BIN).test \
-		github.com/pingcap/tidb/lightning/cmd/tidb-lightning-ctl && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/fake-oauth tools/fake-oauth/main.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/parquet_gen tools/gen-parquet/main.go \
-	) || (make failpoint-disable && exit 1)
-	@make failpoint-disable
-
-.PHONY: lightning_integration_test
-lightning_integration_test: build_lightning build_for_lightning_integration_test
-	lightning/tests/run.sh
-
-.PHONY: lightning_integration_test_debug
-lightning_integration_test_debug:
-	lightning/tests/run.sh --no-tiflash
-
-.PHONY: build_for_br_integration_test
-build_for_br_integration_test:
-	@make failpoint-enable
-	($(GOTEST) -c -cover -covermode=count \
-		-coverpkg=github.com/pingcap/tidb/br/... \
-		-o $(BR_BIN).test \
-		github.com/pingcap/tidb/br/cmd/br && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/locker br/tests/br_key_locked/*.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/gc br/tests/br_z_gc_safepoint/*.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/fake-oauth tools/fake-oauth/main.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/rawkv br/tests/br_rawkv/*.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/txnkv br/tests/br_txn/*.go && \
-	$(GOBUILD) $(RACE_FLAG) -o bin/utils br/tests/utils.go \
-	) || (make failpoint-disable && exit 1)
-	@make failpoint-disable
-
-.PHONY: br_unit_test
-br_unit_test: export ARGS=$$($(BR_PACKAGES))
-br_unit_test:
-	@make failpoint-enable
-	@export TZ='Asia/Shanghai';
-	$(GOTEST) --tags=deadlock,intest $(RACE_FLAG) -ldflags '$(LDFLAGS)' $(ARGS) -coverprofile=coverage.txt || ( make failpoint-disable && exit 1 )
-	@make failpoint-disable
-
-.PHONY: br_unit_test_in_verify_ci
-br_unit_test_in_verify_ci: export ARGS=$$($(BR_PACKAGES))
-br_unit_test_in_verify_ci: tools/bin/gotestsum
-	@make failpoint-enable
-	@export TZ='Asia/Shanghai';
-	@mkdir -p $(TEST_COVERAGE_DIR)
-	CGO_ENABLED=1 tools/bin/gotestsum --junitfile "$(TEST_COVERAGE_DIR)/br-junit-report.xml" -- --tags=deadlock,intest $(RACE_FLAG) -ldflags '$(LDFLAGS)' \
-	$(ARGS) -coverprofile="$(TEST_COVERAGE_DIR)/br_cov.unit_test.out" || ( make failpoint-disable && exit 1 )
-	@make failpoint-disable
-
-.PHONY: br_integration_test
-br_integration_test: br_bins build_br build_for_br_integration_test
-	@cd br && tests/run.sh
-
-.PHONY: br_integration_test_debug
-br_integration_test_debug:
-	@cd br && tests/run.sh --no-tiflash
-
-.PHONY: br_compatibility_test_prepare
-br_compatibility_test_prepare:
-	@cd br && tests/run_compatible.sh prepare
-
-.PHONY: br_compatibility_test
-br_compatibility_test:
-	@cd br && tests/run_compatible.sh run
-
-# mock interface for lightning and IMPORT INTO
 .PHONY: mock_lightning
 mock_lightning: mockgen
 	tools/bin/mockgen -package mock github.com/pingcap/tidb/pkg/lightning/backend Backend,EngineWriter,TargetInfoGetter,ChunkFlushStatus > br/pkg/mock/backend.go
@@ -448,21 +352,6 @@ ifeq ("$(GOOS)", "freebsd")
 endif
 
 # TODO: adjust bins when br integraion tests reformat.
-.PHONY: br_bins
-br_bins:
-	@which bin/tidb-server
-	@which bin/tikv-server
-	@which bin/pd-server
-	@which bin/pd-ctl
-	@which bin/go-ycsb
-	@which bin/minio
-	@which bin/tiflash
-	@which bin/libtiflash_proxy.so
-	@which bin/cdc
-	@which bin/fake-gcs-server
-	@which bin/tikv-importer
-	if [ ! -d bin/flash_cluster_manager ]; then echo "flash_cluster_manager not exist"; exit 1; fi
-
 %_generated.go: %.rl
 	ragel -Z -G2 -o tmp_parser.go $<
 	@echo '// Code generated by ragel DO NOT EDIT.' | cat - tmp_parser.go | sed 's|//line |//.... |g' > $@
@@ -471,38 +360,6 @@ br_bins:
 .PHONY: data_parsers
 data_parsers: pkg/lightning/mydump/parser_generated.go
 	PATH="$(GOPATH)/bin":"$(PATH)":"$(TOOLS)" protoc -I. -I"$(GOMODCACHE)" pkg/lightning/checkpoints/checkpointspb/file_checkpoints.proto --gogofaster_out=.
-
-.PHONY: build_dumpling
-build_dumpling:
-	$(DUMPLING_GOBUILD) $(RACE_FLAG) -tags codes -o $(DUMPLING_BIN) dumpling/cmd/dumpling/main.go
-
-.PHONY: dumpling_unit_test
-dumpling_unit_test: export DUMPLING_ARGS=$$($(DUMPLING_PACKAGES))
-dumpling_unit_test: failpoint-enable
-	$(DUMPLING_GOTEST) $(RACE_FLAG) -coverprofile=coverage.txt -covermode=atomic $(DUMPLING_ARGS) || ( make failpoint-disable && exit 1 )
-	@make failpoint-disable
-
-.PHONY: dumpling_unit_test_in_verify_ci
-dumpling_unit_test_in_verify_ci: export DUMPLING_ARGS=$$($(DUMPLING_PACKAGES))
-dumpling_unit_test_in_verify_ci: failpoint-enable tools/bin/gotestsum
-	@mkdir -p $(TEST_COVERAGE_DIR)
-	CGO_ENABLED=1 tools/bin/gotestsum --junitfile "$(TEST_COVERAGE_DIR)/dumpling-junit-report.xml" -- $(DUMPLING_ARGS) \
-	$(RACE_FLAG) -coverprofile="$(TEST_COVERAGE_DIR)/dumpling_cov.unit_test.out" || ( make failpoint-disable && exit 1 )
-	@make failpoint-disable
-
-.PHONY: dumpling_integration_test
-dumpling_integration_test: dumpling_bins failpoint-enable
-	@make build_dumpling
-	@make failpoint-disable
-	./dumpling/tests/run.sh $(CASE)
-
-.PHONY: dumpling_bins
-dumpling_bins:
-	@which bin/tidb-server
-	@which bin/minio
-	@which bin/mc
-	@which bin/tidb-lightning
-	@which bin/sync_diff_inspector
 
 .PHONY: generate_grafana_scripts
 generate_grafana_scripts:

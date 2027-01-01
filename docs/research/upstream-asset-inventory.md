@@ -111,3 +111,17 @@ Fork 基线有 6,523 个文件，当前有 6,627 个文件；共有 720 条变�
 - 从 `Makefile.common` 移除 `IMPORTER_PATH`，从 nogo 配置移除 mirror 专用排除项。
 
 `br/pkg`、`pkg/lightning`、BR/Lightning/Dumpling 的 Native 兼容代码和 `tests/realtikvtest` 未删除；这些仍属于运行时或回归边界，后续需要单独的 Native 支持决策。
+
+
+## 10. standalone 组件外围清理
+
+继续移除了不属于 tidb-server Lake/Native 核心运行时的 standalone 资产：
+
+- 删除顶层 `lightning/` 与 `dumpling/`（保留 `pkg/lightning/`，它仍被 DDL/Executor/DistTask 使用）；
+- 删除 `br/cmd`、`br/tests`、`br/compatibility`、`br/docker`、`br/docs`、`br/metrics` 及 BR 专用根配置（保留 `br/pkg`）；
+- 删除只覆盖 BR/Dumpling/TiCDC 的 `tests/integrationtest2/`；
+- 同步收口 Makefile、Makefile.common、license/nogo 配置，默认测试不再调用这些 standalone 入口。
+
+这一步不触碰 `br/pkg`、`pkg/lightning`、`tests/integrationtest`、`tests/realtikvtest` 和 Lake release gate。
+
+为保持 Lake Parquet 回归自包含，原先误放在 standalone Lightning importer 下的 `test.parquet` fixture 已迁移到 `pkg/external/parquet/testdata/`，相关 Iceberg/Parquet 测试路径已同步更新。

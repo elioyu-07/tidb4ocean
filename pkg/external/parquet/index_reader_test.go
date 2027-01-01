@@ -178,7 +178,7 @@ func (s *shortBloomStore) ReadRange(ctx context.Context, key string, offset, len
 }
 
 func TestLoadIndexMetadataAllowsMissingBloomFilter(t *testing.T) {
-	data, err := os.ReadFile("../../../lightning/pkg/importer/testdata/test.parquet")
+	data, err := os.ReadFile("testdata/test.parquet")
 	require.NoError(t, err)
 	store := &memoryStore{objects: map[string][]byte{"plain.parquet": data}}
 	footer, err := ReadFooter(context.Background(), store, "plain.parquet", 0)
