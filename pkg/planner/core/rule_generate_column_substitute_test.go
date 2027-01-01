@@ -37,7 +37,7 @@ import (
 // Entering interactive mode (type "help" for commands, "o" for options)
 // (pprof) list BenchmarkSubstituteExpression
 // Total: 1.40GB
-// ROUTINE ======================== github.com/pingcap/tidb/pkg/planner/core_test.BenchmarkSubstituteExpression in /home/arenatlx/go/src/github.com/pingcap/tidb/pkg/planner/core/rule_generate_column_substitute_test.go
+// ROUTINE ======================== github.com/pingcap/tidb/pkg/planner/core_test.BenchmarkSubstituteExpression in <repo-root>/pkg/planner/core/rule_generate_column_substitute_test.go
 //
 //	0   173.44MB (flat, cum) 12.12% of Total
 //	.          .     29:func BenchmarkSubstituteExpression(b *testing.B) {
@@ -127,7 +127,7 @@ import (
 // Entering interactive mode (type "help" for commands, "o" for options)
 // (pprof) list BenchmarkSubstituteExpression
 // Total: 1.41GB
-// ROUTINE ======================== github.com/pingcap/tidb/pkg/planner/core_test.BenchmarkSubstituteExpression in /home/arenatlx/go/src/github.com/pingcap/tidb/pkg/planner/core/rule_generate_column_substitute_test.go
+// ROUTINE ======================== github.com/pingcap/tidb/pkg/planner/core_test.BenchmarkSubstituteExpression in <repo-root>/pkg/planner/core/rule_generate_column_substitute_test.go
 //
 //	0   172.22MB (flat, cum) 11.90% of Total
 //	.          .     29:func BenchmarkSubstituteExpression(b *testing.B) {

@@ -73,7 +73,7 @@ func getPackageInfo(dir string) string {
 	defer f.Close()
 
 	r := bufio.NewReader(f)
-	// packagefile github.com/pingcap/tidb/pkg/session.test=/home/genius/.cache/go-build/fb/fb1587cce5727fa9461131eab8260a52878da04f5c8da49dd3c7b2d941430c63-d
+	// packagefile github.com/pingcap/tidb/pkg/session.test=<go-build-cache>/fb/...-d
 	line, _, err := r.ReadLine()
 	if err != nil {
 		os.Exit(-2)

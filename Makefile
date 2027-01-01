@@ -44,10 +44,14 @@ dev: checklist check integrationtest gogenerate test_part_parser_dev ut check-fi
 check-setup:tools/bin/revive
 
 .PHONY: precheck
-precheck: fmt bazel_prepare
+precheck: fmt bazel_prepare repo-hygiene
+
+.PHONY: repo-hygiene
+repo-hygiene:
+	./tools/check/check-repo-hygiene.sh
 
 .PHONY: check
-check: check-bazel-prepare parser_yacc check-parallel lint tidy testSuite errdoc license bazel_check_abi
+check: check-bazel-prepare parser_yacc check-parallel lint tidy testSuite errdoc license bazel_check_abi repo-hygiene
 
 .PHONY: fmt
 fmt:
