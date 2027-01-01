@@ -1,11 +1,11 @@
 # Catalog-native Iceberg 方案一手证据报告
 
 **研究日期：** 2026-12-24  
-**范围：** `/home/yoy/repo/oceanbase`、`/home/yoy/repo/tidb4ocean` 当前源码；OceanBase 官方文档；Apache Iceberg 官方规范/源码。仅记录可追溯的一手证据，不修改业务代码。
+**范围：** OceanBase 与本仓库当前源码、OceanBase 官方文档、Apache Iceberg 官方规范/源码。源码行号均相对于各自 checkout 根目录；仅记录可追溯的一手证据，不修改业务代码。
 
 ## 结论摘要
 
-1. **OceanBase 已实现一等 Catalog-native 路径。** MySQL 语法直接提供 `CREATE EXTERNAL CATALOG ... PROPERTIES`、`SET CATALOG`，三段式 `catalog.database.table` 在解析器中被编码并在 resolver 中映射到外部 Catalog/database/table。证据：`/home/yoy/repo/oceanbase/src/sql/parser/sql_parser_mysql_mode.y:5261-5296,16323-16361`；`/home/yoy/repo/oceanbase/src/sql/resolver/ddl/ob_catalog_resolver.cpp:152-181`；`/home/yoy/repo/oceanbase/src/sql/resolver/ob_stmt_resolver.cpp:190-286`。
+1. **OceanBase 已实现一等 Catalog-native 路径。** MySQL 语法直接提供 `CREATE EXTERNAL CATALOG ... PROPERTIES`、`SET CATALOG`，三段式 `catalog.database.table` 在解析器中被编码并在 resolver 中映射到外部 Catalog/database/table。证据（相对于 OceanBase checkout 根目录）：`src/sql/parser/sql_parser_mysql_mode.y:5261-5296,16323-16361`；`src/sql/resolver/ddl/ob_catalog_resolver.cpp:152-181`；`src/sql/resolver/ob_stmt_resolver.cpp:190-286`。
 2. **OceanBase REST Catalog 实现了动态 namespace/table 元数据加载。** REST `/v1/{prefix}namespaces`、`/tables` 端点返回 namespace/table；load-table 响应中的 `metadata-location`、Iceberg metadata 与可选 vended credentials 被转换成 `ObIcebergTableMetadata`。证据：`src/share/catalog/rest/ob_rest_catalog.h:19-72`、`src/share/catalog/rest/ob_rest_catalog.cpp:65-120,158-255`。
 3. **tidb4ocean 当前实现是 `CREATE EXTERNAL TABLE` 注册对象 + Connector seam，而不是 Catalog DDL。** DDL 保存 connector/profile/namespace/table 引用；无列时从 Connector `Schema` 动态解析。证据：`pkg/parser/parser.y:4535-4628`、`pkg/parser/ast/ddl.go:1107-1121,1137-1212,1260-1274`、`pkg/ddl/create_table.go:774-841`、`pkg/external/external.go:62-85,264-345`。
 4. **Iceberg Provider 已有 REST load、schema 映射、manifest planning 和快照字段，但快照在 `NewReader`（执行侧）加载，而非已证明的 planner-time pin。** 证据：`pkg/external/iceberg/catalog.go:66-114,179-256`。因此不能把现状描述为“规划时固定 snapshot”；需在目标方案中明确 statement-start pin 和跨 worker 传递。
@@ -91,7 +91,7 @@
 
 ## 7. 主要一手来源索引
 
-* OceanBase parser/resolver/catalog source: paths cited above under `/home/yoy/repo/oceanbase`.
+* OceanBase parser/resolver/catalog source: paths cited above, relative to the OceanBase checkout root.
 * OceanBase official docs: [Catalog加载Iceberg](https://www.oceanbase.com/docs/common-oceanbase-database-standalone-1000000006338116), [CREATE EXTERNAL CATALOG](https://www.oceanbase.com/docs/common-oceanbase-database-cn-1000000005286499), [Catalog与外部表](https://www.oceanbase.com/docs/common-oceanbase-database-standalone-1000000006338115).
 * Apache Iceberg: [Table spec](https://iceberg.apache.org/spec/), [REST Catalog spec](https://iceberg.apache.org/rest-catalog-spec/), [REST OpenAPI](https://github.com/apache/iceberg/blob/main/open-api/rest-catalog-open-api.yaml).
-* tidb4ocean source/design: paths cited above under `/home/yoy/repo/tidb4ocean`; release gate `docs/release-gate.md:3-18,23-37,50-54`。
+* tidb4ocean source/design: paths cited above, relative to this repository root; release gate `docs/release-gate.md:3-18,23-37,50-54`。

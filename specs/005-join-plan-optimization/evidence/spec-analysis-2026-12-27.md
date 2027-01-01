@@ -4,7 +4,7 @@ Prerequisite command:
 
 ```text
 .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks --include-tasks
-FEATURE_DIR=/home/yoy/repo/tidb4ocean/specs/005-join-plan-optimization
+FEATURE_DIR="$(git rev-parse --show-toplevel)/specs/005-join-plan-optimization"
 ```
 
 ## Coverage

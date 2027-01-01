@@ -154,7 +154,7 @@ Before TDD implementation begins, a prototype should prove the narrowest vertica
 
 ### Prototype verdict (2026-12-24)
 
-The throwaway browser/Node prototype was captured outside the main checkout at `/tmp/catalog-native-prototype-repo`, commit `02fe92800069dcaaa7d0db42fca6dd9319b24340`. Running the embedded logic with Node produced all invariant checks: explicit catalog resolution selected `lake.analytics/sales.orders`; the length-prefixed namespace encoding round-tripped without segment collisions; the Virtual Object ID stayed stable; a refresh advanced the remote snapshot without changing the already-created context; a failed refresh rejected a new plan (fail-closed); and the serialized context contained only `credentialRef`, not the secret. This validates the state shape and leaves the production implementation to TDD at the seams above.
+The throwaway browser/Node prototype was captured in an external checkout (commit `02fe92800069dcaaa7d0db42fca6dd9319b24340`; the local checkout path is intentionally omitted). Running the embedded logic with Node produced all invariant checks: explicit catalog resolution selected `lake.analytics/sales.orders`; the length-prefixed namespace encoding round-tripped without segment collisions; the Virtual Object ID stayed stable; a refresh advanced the remote snapshot without changing the already-created context; a failed refresh rejected a new plan (fail-closed); and the serialized context contained only `credentialRef`, not the secret. This validates the state shape and leaves the production implementation to TDD at the seams above.
 
 ### First TDD tracer bullet
 

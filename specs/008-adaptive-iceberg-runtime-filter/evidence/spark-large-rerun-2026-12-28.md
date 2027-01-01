@@ -13,9 +13,9 @@
 Spark invocation required the local JDBC/Iceberg/AWS jars and `AWS_REGION=us-east-1`:
 
 ```bash
-JDBC=/home/yoy/.ivy2/cache/com.mysql/mysql-connector-j/jars/mysql-connector-j-8.4.0.jar
-ICE=/home/yoy/.ivy2/cache/org.apache.iceberg/iceberg-spark-runtime-3.5_2.12/jars/iceberg-spark-runtime-3.5_2.12-1.5.2.jar
-AWS=/home/yoy/.ivy2/cache/org.apache.iceberg/iceberg-aws-bundle/jars/iceberg-aws-bundle-1.5.2.jar
+JDBC="${JDBC:?set path to mysql-connector-j 8.4.0 jar}"
+ICE="${ICE:?set path to iceberg-spark-runtime-3.5_2.12 1.5.2 jar}"
+AWS="${AWS:?set path to iceberg-aws-bundle 1.5.2 jar}"
 AWS_REGION=us-east-1 PYSPARK_SUBMIT_ARGS="--jars $JDBC,$ICE,$AWS pyspark-shell" \
   python3 tests/release-gate/benchmark_spark_large.py
 ```
